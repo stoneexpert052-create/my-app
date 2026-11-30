@@ -1,6 +1,6 @@
 {
   "engines": {
-    "node": "20.x"
+    "node": "26.x"
   },
   "name": "nextn",
   "version": "0.1.0",
