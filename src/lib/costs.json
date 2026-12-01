@@ -14,5 +14,42 @@
     "halfDiamond": 120,
     "litacSimple": 250,
     "litacGroove": 300
-  }
+  },
+  "fixingRates": {
+    "simpleFloor": {
+      "label": "Simple floor — 12x24, 4-sutar marble",
+      "min": 60,
+      "max": 60,
+      "note": "Rate may go up/down after site visit"
+    },
+    "counterSillCopingStairs": {
+      "label": "6-sutar counter slab, window sill, coping, stairs",
+      "min": 150,
+      "max": 200
+    },
+    "gangsawFloor": {
+      "label": "Flooring, big gangsaw sheet (bigger than counter)",
+      "min": 250,
+      "max": 350,
+      "note": "Expensive end is book-match"
+    },
+    "mechanicalLabour": {
+      "label": "Mechanical fixing — labour only",
+      "min": 200,
+      "max": 250
+    },
+    "mechanicalClips": {
+      "label": "Mechanical fixing — with ordinary clips",
+      "min": 300,
+      "max": 350,
+      "note": "Better clips/bolts/jelly: rate decided on site"
+    },
+    "wallGangsaw": {
+      "label": "Big gangsaw sheet on a WALL — labour only",
+      "min": 350,
+      "max": 500,
+      "note": "Frame/backlight material extra"
+    }
+  },
+  "bondPerSqft": 50
 }

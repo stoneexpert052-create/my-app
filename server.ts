@@ -288,6 +288,7 @@ function buildFullAppSummary(snapshot: FullAppSnapshot): string {
 
   const costs = snapshot.costsConfig || {};
   const edge = costs.edgeProfilePrices || {};
+  const fr = costs.fixingRates || {};
   const cfg = snapshot.businessConfig || {};
   const branches = Array.isArray(cfg.cardAddresses)
     ? cfg.cardAddresses.map((b: any) => `${b.title}: ${b.address}`).join(' | ')
@@ -312,6 +313,8 @@ ${repsLine || 'None'}
 - Fabrication, Cutting, Wastage & Delivery Rules:
   Sink Cut: Rs.${costs.sinkCutCost || 3000}, Stove Cut: Rs.${costs.stoveCutCost || 3000}, Inner Cut: Rs.${costs.innerCutRft || 30}/rft, Wastage: ${costs.wastagePercentage || 15}%, Delivery: Rs.${costs.deliveryCostPerTrip || 5000} per ${costs.sqftPerDeliveryTrip || 200} sqft.
   Edge Profiles (PKR/rft): Tukker Rs.${edge.tukker || 60}, Half-Gola Rs.${edge.halfGola || 90}, Full-Gola Rs.${edge.gola || 120}, Diamond Rs.${edge.diamond || 150}, Litac Simple Rs.${edge.litacSimple || 250}, Litac Groove Rs.${edge.litacGroove || 300}.
+  Fixing Labour (client provides marble, PKR/sqft): Simple floor 12x24 4-sutar Rs.${fr.simpleFloor?.min || 60} (rate may change after site visit); Counter/sill/coping/stairs 6-sutar Rs.${fr.counterSillCopingStairs?.min || 150}-${fr.counterSillCopingStairs?.max || 200}; Big gangsaw sheet floor Rs.${fr.gangsawFloor?.min || 250}-${fr.gangsawFloor?.max || 350} (book-match is the expensive end); Mechanical fixing labour Rs.${fr.mechanicalLabour?.min || 200}-${fr.mechanicalLabour?.max || 250}, with ordinary clips Rs.${fr.mechanicalClips?.min || 300}-${fr.mechanicalClips?.max || 350} (better clips/bolts/jelly decided on site); Big gangsaw sheet on wall, labour only Rs.${fr.wallGangsaw?.min || 350}-${fr.wallGangsaw?.max || 500} (frame/backlight extra). With normal market bond (e.g. Extreme) add Rs.${costs.bondPerSqft || 50}/sqft.
+  On-Site AutoCAD Service: When Stone Expert supplies marble, our team visits the client's site, makes an AutoCAD drawing on site, shows the client the layout/design and piece sizes, and takes the client's agreement before starting work — a service ordinary fixers do not offer.
 
 - Branches & Contacts:
   CEO: ${cfg.ceoName || 'Fida Hussain'} (${cfg.ceoPhone || '0300-3634052'}), WhatsApp: ${cfg.businessWhatsAppNumber || '923003634052'}

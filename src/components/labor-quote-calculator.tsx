@@ -11,6 +11,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Separator } from './ui/separator';
 import { Checkbox } from './ui/checkbox';
+import costsData from '@/lib/costs.json';
+
+type FixingTypeKey = keyof typeof costsData.fixingRates;
+const FIXING_TYPES = Object.entries(costsData.fixingRates) as [
+  FixingTypeKey,
+  { label: string; min: number; max: number; note?: string },
+][];
 
 interface LaborQuoteCalculatorProps {
   onSave: (data: { total: number; details: any }) => void;
@@ -29,11 +36,13 @@ export function LaborQuoteCalculator({ onSave, initialState, marble, variant, on
   const [useExpertFlat, setUseExpertFlat] = useState<boolean>(false);
   const [expertLaborFlatCost, setExpertLaborFlatCost] = useState<string>('15000');
 
-  // Fixing Labor fields
-  const [fixingLaborRate, setFixingLaborRate] = useState<string>('80'); // PKR/sqft
+  // Fixing Labor fields (official Stone Expert rates — client provides the marble)
+  const [fixingType, setFixingType] = useState<FixingTypeKey>('simpleFloor');
+  const [fixingLaborRate, setFixingLaborRate] = useState<string>('60'); // PKR/sqft
   const [fixingLaborArea, setFixingLaborArea] = useState<string>('100'); // sqft
   const [useFixingFlat, setUseFixingFlat] = useState<boolean>(false);
   const [fixingLaborFlatCost, setFixingLaborFlatCost] = useState<string>('8000');
+  const [bondIncluded, setBondIncluded] = useState<boolean>(false); // normal market bond +Rs.50/sqft
 
   // Additional services
   const [grindingCost, setGrindingCost] = useState<string>('5000');
@@ -58,10 +67,12 @@ export function LaborQuoteCalculator({ onSave, initialState, marble, variant, on
       setUseExpertFlat(!!initialState.useExpertFlat);
       setExpertLaborFlatCost(String(initialState.expertLaborFlatCost ?? '15000'));
 
-      setFixingLaborRate(String(initialState.fixingLaborRate ?? '80'));
+      setFixingType((initialState.fixingType as FixingTypeKey) ?? 'simpleFloor');
+      setFixingLaborRate(String(initialState.fixingLaborRate ?? '60'));
       setFixingLaborArea(String(initialState.fixingLaborArea ?? '100'));
       setUseFixingFlat(!!initialState.useFixingFlat);
       setFixingLaborFlatCost(String(initialState.fixingLaborFlatCost ?? '8000'));
+      setBondIncluded(!!initialState.bondIncluded);
 
       setGrindingCost(String(initialState.grindingCost ?? '5000'));
       setFoldingCost(String(initialState.foldingCost ?? '3000'));
@@ -88,7 +99,9 @@ export function LaborQuoteCalculator({ onSave, initialState, marble, variant, on
     const fixingRateVal = parseFloat(fixingLaborRate) || 0;
     const fixingAreaVal = parseFloat(fixingLaborArea) || 0;
     const fixingFlatVal = parseFloat(fixingLaborFlatCost) || 0;
-    const fixingTotal = useFixingFlat ? fixingFlatVal : fixingRateVal * fixingAreaVal;
+    const bondPerSqft = costsData.bondPerSqft ?? 50;
+    const bondTotal = bondIncluded && !useFixingFlat ? bondPerSqft * fixingAreaVal : 0;
+    const fixingTotal = (useFixingFlat ? fixingFlatVal : fixingRateVal * fixingAreaVal) + bondTotal;
 
     const grindingVal = parseFloat(grindingCost) || 0;
     const foldingVal = parseFloat(foldingCost) || 0;
@@ -104,6 +117,7 @@ export function LaborQuoteCalculator({ onSave, initialState, marble, variant, on
     return {
       expertTotal,
       fixingTotal,
+      bondTotal,
       grindingVal,
       foldingVal,
       poundTotalGBP,
@@ -115,10 +129,12 @@ export function LaborQuoteCalculator({ onSave, initialState, marble, variant, on
     expertLaborArea,
     useExpertFlat,
     expertLaborFlatCost,
+    fixingType,
     fixingLaborRate,
     fixingLaborArea,
     useFixingFlat,
     fixingLaborFlatCost,
+    bondIncluded,
     grindingCost,
     foldingCost,
     enablePoundLabor,
@@ -142,6 +158,11 @@ export function LaborQuoteCalculator({ onSave, initialState, marble, variant, on
         useFixingFlat,
         fixingLaborFlatCost: parseFloat(fixingLaborFlatCost) || 0,
         fixingLaborTotal: calculations.fixingTotal,
+        fixingType,
+        fixingTypeLabel: costsData.fixingRates[fixingType]?.label,
+        bondIncluded,
+        bondPerSqft: costsData.bondPerSqft ?? 50,
+        bondTotal: calculations.bondTotal,
 
         grindingCost: parseFloat(grindingCost) || 0,
         foldingCost: parseFloat(foldingCost) || 0,
@@ -162,6 +183,8 @@ export function LaborQuoteCalculator({ onSave, initialState, marble, variant, on
       },
     });
   };
+
+  const selectedFixingType = FIXING_TYPES.find(([key]) => key === fixingType)?.[1];
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto p-1 text-foreground" id="labor-quote-panel">
@@ -291,34 +314,85 @@ export function LaborQuoteCalculator({ onSave, initialState, marble, variant, on
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <>
                 <div className="space-y-2">
-                  <Label htmlFor="fixing-rate">
-                    {language === 'ur' ? 'فکسنگ ریٹ (PKR / sq.ft):' : 'Fixing Rate (PKR / sq.ft)'}
+                  <Label htmlFor="fixing-type">
+                    {language === 'ur' ? 'فکسنگ کی قسم (سرکاری ریٹ):' : 'Fixing Type (Official Rate)'}
                   </Label>
-                  <Input
-                    id="fixing-rate"
-                    type="number"
-                    value={fixingLaborRate}
-                    onChange={(e) => setFixingLaborRate(e.target.value)}
-                    className="h-10"
-                    placeholder="e.g. 80"
-                  />
+                  <Select
+                    value={fixingType}
+                    onValueChange={(value) => {
+                      const key = value as FixingTypeKey;
+                      setFixingType(key);
+                      setFixingLaborRate(String(costsData.fixingRates[key].min));
+                    }}
+                  >
+                    <SelectTrigger id="fixing-type" className="h-10">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FIXING_TYPES.map(([key, rate]) => (
+                        <SelectItem key={key} value={key}>
+                          {rate.label} — Rs.{rate.min}
+                          {rate.max !== rate.min ? `–${rate.max}` : ''}/sqft
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedFixingType && (
+                    <p className="text-xs text-muted-foreground">
+                      {language === 'ur' ? 'سرکاری ریٹ:' : 'Official rate:'} Rs.{selectedFixingType.min}
+                      {selectedFixingType.max !== selectedFixingType.min ? `–${selectedFixingType.max}` : ''}/sqft
+                      {selectedFixingType.note ? ` — ${selectedFixingType.note}` : ''}
+                    </p>
+                  )}
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="fixing-area">
-                    {language === 'ur' ? 'کل رقبہ (Sq.Ft):' : 'Total Area (Sq.Ft)'}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="fixing-rate">
+                      {language === 'ur' ? 'فکسنگ ریٹ (PKR / sq.ft):' : 'Fixing Rate (PKR / sq.ft)'}
+                    </Label>
+                    <Input
+                      id="fixing-rate"
+                      type="number"
+                      value={fixingLaborRate}
+                      onChange={(e) => setFixingLaborRate(e.target.value)}
+                      className="h-10"
+                      placeholder="e.g. 60"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="fixing-area">
+                      {language === 'ur' ? 'کل رقبہ (Sq.Ft):' : 'Total Area (Sq.Ft)'}
+                    </Label>
+                    <Input
+                      id="fixing-area"
+                      type="number"
+                      value={fixingLaborArea}
+                      onChange={(e) => setFixingLaborArea(e.target.value)}
+                      className="h-10"
+                      placeholder="e.g. 100"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="bond-included"
+                    checked={bondIncluded}
+                    onCheckedChange={(checked) => setBondIncluded(!!checked)}
+                  />
+                  <Label htmlFor="bond-included" className="text-xs cursor-pointer select-none">
+                    {language === 'ur'
+                      ? `نارمل مارکیٹ بانڈ (جیسے Extreme) سے لگائیں — +Rs.${costsData.bondPerSqft ?? 50}/sqft`
+                      : `Fix with normal market bond (e.g. Extreme) — +Rs.${costsData.bondPerSqft ?? 50}/sqft`}
                   </Label>
-                  <Input
-                    id="fixing-area"
-                    type="number"
-                    value={fixingLaborArea}
-                    onChange={(e) => setFixingLaborArea(e.target.value)}
-                    className="h-10"
-                    placeholder="e.g. 100"
-                  />
+                  {bondIncluded && (
+                    <span className="text-xs font-semibold text-primary ml-auto">
+                      +PKR {calculations.bondTotal.toLocaleString()}
+                    </span>
+                  )}
                 </div>
-              </div>
+              </>
             )}
             <div className="text-right text-sm font-bold text-muted-foreground">
               {language === 'ur' ? 'مجموعی فکسنگ لیبر:' : 'Fixing Labor Subtotal:'}{' '}

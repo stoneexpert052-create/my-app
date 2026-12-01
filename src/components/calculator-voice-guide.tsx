@@ -523,12 +523,16 @@ export const CALCULATOR_GUIDES: Record<GuidedCalculatorType, CalculatorGuideSpec
         shortUr: 'سروس چنیں',
         titleEn: 'Pick Fixing / Polishing Service Type',
         titleUr: 'فکسنگ یا پالش سروس منتخب کریں',
-        instructionEn: 'Choose marble fixing, chemical polishing, or complete labor service.',
-        instructionUr: 'ماربل فکسنگ، کیمیکل پالش یا مکمل لیبر سروس منتخب کریں۔',
-        exampleEn: 'Example: Floor Fixing + Mirror Polish',
-        exampleUr: 'مثال: فلور فکسنگ + مرر پالش',
-        speechEn: 'Step 1. Select the fixing or polishing service you need.',
-        speechUr: 'مرحلہ ایک۔ اپنی مطلوبہ فکسنگ یا پالش سروس منتخب کریں۔',
+        instructionEn:
+          'Choose the fixing type first — Simple floor Rs.60/sqft, Counter/sill/coping/stairs 6-sutar Rs.150-200, Big gangsaw sheet floor Rs.250-350 (book-match is the expensive end), Mechanical fixing labour Rs.200-250 (ordinary clips Rs.300-350), Big gangsaw sheet on wall Rs.350-500 labour only. With normal market bond add Rs.50/sqft.',
+        instructionUr:
+          'پہلے فکسنگ کی قسم چنیں — سادہ فرش 60 روپے فی فٹ، کاؤنٹر/سل/کوپنگ/سیڑھی 6 ستر 150 سے 200، بڑی گینگسا شیٹ فرش 250 سے 350 (بک میچ سب سے مہنگا)، میکینیکل فکسنگ مزدوری 200 سے 250 (عام کلپس 300 سے 350)، دیوار پر بڑی شیٹ 350 سے 500 روپے مزدوری۔ نارمل بانڈ کے ساتھ 50 روپے فی فٹ اضافی۔',
+        exampleEn: 'Example: Simple Floor Fixing Rs.60/sqft',
+        exampleUr: 'مثال: سادہ فرش فکسنگ 60 روپے فی فٹ',
+        speechEn:
+          'Step 1. Pick your fixing type — simple floor 60 rupees per square foot, counter and stairs 150 to 200, big gangsaw sheet floor 250 to 350, mechanical fixing 200 to 250, or wall sheet 350 to 500 labour only.',
+        speechUr:
+          'مرحلہ ایک۔ فکسنگ کی قسم چنیں — سادہ فرش ساٹھ روپے فی فٹ، کاؤنٹر اور سیڑھی ڈیڑھ سو سے دو سو، بڑی شیٹ فرش ڈھائی سو سے ساڑھے تین سو، میکینیکل فکسنگ دو سو سے ڈھائی سو، یا دیوار پر شیٹ ساڑھے تین سو سے پانچ سو روپے مزدوری۔',
       },
       {
         stepNumber: 2,

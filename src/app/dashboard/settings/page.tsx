@@ -315,6 +315,22 @@ function ManageCosts() {
       }));
     }
   };
+
+  const handleFixingRateChange = (type: keyof typeof costs.fixingRates, field: 'min' | 'max', value: string) => {
+    const numValue = Number(value);
+    if (!isNaN(numValue)) {
+      setCosts(prev => {
+        const fixingRates = prev.fixingRates ?? costsConfig.fixingRates;
+        return {
+          ...prev,
+          fixingRates: {
+            ...fixingRates,
+            [type]: { ...fixingRates[type], [field]: numValue },
+          },
+        };
+      });
+    }
+  };
   
   const handleSave = async () => {
     setIsSaving(true);
@@ -374,6 +390,44 @@ function ManageCosts() {
                 <Input id="sqftPerDeliveryTrip" type="number" value={costs.sqftPerDeliveryTrip} onChange={e => handleInputChange('sqftPerDeliveryTrip', e.target.value)} />
             </div>
            </div>
+        </div>
+        <Separator />
+        <div>
+          <h4 className="font-semibold mb-2">Fixing Labour Rates (PKR/sqft)</h4>
+          <p className="text-sm text-muted-foreground mb-3">Official Stone Expert fixing labour rates — the client provides the marble. Used in the Fixing &amp; Polish Labor calculator and quoted by the live assistant.</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {(Object.entries(costs.fixingRates ?? costsConfig.fixingRates) as [string, { label: string; min: number; max: number; note?: string }][]).map(([type, rate]) => (
+              <div key={type} className="space-y-1 rounded-md border p-3">
+                <Label className="font-medium">{rate.label}</Label>
+                {rate.note && <p className="text-xs text-muted-foreground">{rate.note}</p>}
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label htmlFor={`fixing-${type}-min`} className="text-xs">Min (PKR/sqft)</Label>
+                    <Input
+                      id={`fixing-${type}-min`}
+                      type="number"
+                      value={rate.min}
+                      onChange={e => handleFixingRateChange(type as keyof typeof costs.fixingRates, 'min', e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor={`fixing-${type}-max`} className="text-xs">Max (PKR/sqft)</Label>
+                    <Input
+                      id={`fixing-${type}-max`}
+                      type="number"
+                      value={rate.max}
+                      onChange={e => handleFixingRateChange(type as keyof typeof costs.fixingRates, 'max', e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+            <div className="space-y-1 rounded-md border p-3">
+              <Label htmlFor="bondPerSqft" className="font-medium">Normal market bond (e.g. Extreme) — add per sqft (PKR)</Label>
+              <p className="text-xs text-muted-foreground">Added per sqft when fixing with normal market bond.</p>
+              <Input id="bondPerSqft" type="number" value={costs.bondPerSqft ?? costsConfig.bondPerSqft} onChange={e => handleInputChange('bondPerSqft', e.target.value)} />
+            </div>
+          </div>
         </div>
         <Separator />
         <div>
