@@ -9,7 +9,8 @@ export type SocialPostType =
   | 'featured-stone'
   | 'special-discount'
   | 'new-arrival'
-  | 'home-package';
+  | 'home-package'
+  | 'video';
 
 export interface SocialPostSlot {
   id: string;
@@ -22,6 +23,11 @@ export interface SocialPostSlot {
   customHeadlineEn?: string;
   customHeadlineUr?: string;
   customNote?: string;
+  // Video posts: public HTTPS link to the video file (MP4). The route
+  // publishes it to Facebook Page video, Instagram Reels and TikTok.
+  videoUrl?: string;
+  // Optional cover/thumbnail image shown as the video poster in the preview.
+  videoCoverUrl?: string;
   platforms: SocialPlatform[];
   lastPublishedDate?: string; // "YYYY-MM-DD"
 }
@@ -99,6 +105,14 @@ export const SOCIAL_POST_TYPE_META: Record<
     badgeUr: 'مکمل گھر پیکیج',
     accentClass: 'text-purple-300 border-purple-400/50 bg-purple-500/20',
     gradientClass: 'from-slate-950 via-purple-950/85 to-slate-900',
+  },
+  video: {
+    labelEn: 'Video Post (Reel / TikTok)',
+    labelUr: 'ویڈیو پوسٹ (ریل / ٹک ٹاک)',
+    badgeEn: 'VIDEO REEL',
+    badgeUr: 'ویڈیو',
+    accentClass: 'text-rose-300 border-rose-400/50 bg-rose-500/20',
+    gradientClass: 'from-slate-950 via-rose-950/90 to-slate-900',
   },
 };
 
@@ -265,6 +279,14 @@ function normalizeConfig(raw: any): SocialAutoPostConfig {
           customHeadlineEn: typeof s?.customHeadlineEn === 'string' ? s.customHeadlineEn : '',
           customHeadlineUr: typeof s?.customHeadlineUr === 'string' ? s.customHeadlineUr : '',
           customNote: typeof s?.customNote === 'string' ? s.customNote : '',
+          videoUrl:
+            typeof s?.videoUrl === 'string' && s.videoUrl.trim().startsWith('https://')
+              ? s.videoUrl.trim().slice(0, 2000)
+              : undefined,
+          videoCoverUrl:
+            typeof s?.videoCoverUrl === 'string' && s.videoCoverUrl.trim().startsWith('https://')
+              ? s.videoCoverUrl.trim().slice(0, 2000)
+              : undefined,
           platforms: sanitizePlatforms(s?.platforms),
           lastPublishedDate: typeof s?.lastPublishedDate === 'string' ? s.lastPublishedDate : undefined,
         }))
@@ -384,6 +406,8 @@ export interface GeneratedSocialPost {
   dateEn: string;
   dateUr: string;
   imageUrl?: string;
+  // Public HTTPS link of the video (only for 'video' slots).
+  videoUrl?: string;
 }
 
 export function generateSocialPostContent(
@@ -687,6 +711,44 @@ export function generateSocialPostContent(
       ``,
       ...highlightRows.map((r) => `• ${r.name} (${r.detail}) — ${formatRowPriceText(r)}`),
     ];
+  } else if (slot.postType === 'video') {
+    // Video post (Reel / TikTok): same live app prices as a featured stone,
+    // but the caption tells customers to watch the video of the real stone.
+    const targetName = featuredMarble?.name || 'Premium Stone';
+    titleEn = titleEn || `Watch Video: ${targetName} — Real Slab, Cutting & Polish`;
+    titleUr = titleUr || `ویڈیو دیکھیں: ${targetName} — اصل سلیب، کٹنگ اور پالش`;
+    subtitleEn = `Real Stone Expert Video • Watch the actual stone before you buy`;
+    subtitleUr = `اصل پتھر کی ویڈیو • خریدنے سے پہلے پتھر خود ویڈیو میں دیکھیں`;
+
+    const validVars = (featuredMarble?.variants || [])
+      .filter((v) => typeof v?.price === 'number' && v.price > 0)
+      .slice(0, 5);
+
+    highlightRows = validVars.map((v) => {
+      const p = featuredMarble
+        ? computeExactAppVariantPrice(featuredMarble, v.price)
+        : { originalPrice: Math.round(v.price), finalPrice: Math.round(v.price), isOnSale: false };
+      if (p.isOnSale) hasActiveAppSale = true;
+      return {
+        name: targetName,
+        detail: `${v.size || 'Standard'} • ${v.thickness || '6-Sutar'}`,
+        price: p.originalPrice,
+        discountedPrice: p.isOnSale ? p.finalPrice : undefined,
+        saleLabel: p.saleLabel,
+        unitLabel: featuredMarble ? getUnitLabel(featuredMarble) : '/Sq.Ft',
+      };
+    });
+
+    bodyLines = [
+      `🎬 *WATCH THE VIDEO / ویڈیو دیکھیں*`,
+      `🪨 *${targetName}* — اصل سلیب، کٹنگ اور پالش ویڈیو میں دیکھیں!`,
+      ``,
+      ...highlightRows.map((r) =>
+        r.discountedPrice
+          ? `• ${r.detail} — ~PKR ${r.price.toLocaleString()}~ ➝ *PKR ${r.discountedPrice.toLocaleString()}${r.unitLabel}*`
+          : `• ${r.detail} — *PKR ${r.price.toLocaleString()}${r.unitLabel}*`
+      ),
+    ];
   } else {
     // featured-stone
     const targetName = featuredMarble?.name || 'Premium Stone';
@@ -755,6 +817,19 @@ export function generateSocialPostContent(
       ? featuredMarble.imageUrl
       : undefined;
 
+  // Video posts: the route publishes the video link; the cover image (if set)
+  // is only the poster shown in the admin preview.
+  const safeVideoUrl =
+    slot.postType === 'video' &&
+    typeof slot.videoUrl === 'string' &&
+    slot.videoUrl.trim().startsWith('https://')
+      ? slot.videoUrl.trim()
+      : undefined;
+  const safeCoverUrl =
+    typeof slot.videoCoverUrl === 'string' && slot.videoCoverUrl.trim().startsWith('https://')
+      ? slot.videoCoverUrl.trim()
+      : undefined;
+
   return {
     titleEn,
     titleUr,
@@ -767,6 +842,7 @@ export function generateSocialPostContent(
     hashtags,
     dateEn,
     dateUr,
-    imageUrl: safeImageUrl,
+    imageUrl: safeCoverUrl || safeImageUrl,
+    videoUrl: safeVideoUrl,
   };
 }

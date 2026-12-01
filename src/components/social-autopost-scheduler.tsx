@@ -31,6 +31,8 @@ import {
   LogOut,
   ShieldCheck,
   UserCheck,
+  Video,
+  Link2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -373,6 +375,18 @@ export function SocialAutoPostScheduler() {
       const todayKey = getLocalTodayDateKey();
       const post = generateSocialPostContent(slot, activeAppMarbles, fixingList, storeUrl, slotIdx);
 
+      // Video slots need a public video link attached first — otherwise the
+      // platforms have nothing to publish.
+      if (slot.postType === 'video' && !post.videoUrl) {
+        toast({
+          title: 'پہلے ویڈیو کا لنک لگائیں',
+          description:
+            'اس سلاٹ کی قسم ویڈیو ہے لیکن کوئی ویڈیو لنک نہیں لگا۔ نیچے ویڈیو کا پبلک لنک (MP4) لگائیں اور پھر پوسٹ کریں۔',
+          variant: 'destructive',
+        });
+        return;
+      }
+
       try {
         setPublishingSlotId(slot.id);
         const res = await fetch('/api/social-autopost', {
@@ -387,6 +401,7 @@ export function SocialAutoPostScheduler() {
             platforms: slot.platforms,
             linkUrl: `${storeUrl}/brochure?type=price-list`,
             imageUrl: post.imageUrl,
+            videoUrl: post.videoUrl,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -1242,6 +1257,7 @@ export function SocialAutoPostScheduler() {
                         <option value="special-discount">🔥 App Sale Offers / ایپ سیل آفرز</option>
                         <option value="new-arrival">✨ New Stock Arrival / نیا مٹیریل</option>
                         <option value="home-package">🏠 Home Package / اپنا گھر پیکیج</option>
+                        <option value="video">🎬 Video Post / ویڈیو پوسٹ (ریل / ٹک ٹاک)</option>
                       </select>
                     </div>
 
@@ -1341,6 +1357,61 @@ export function SocialAutoPostScheduler() {
                     </div>
                   )}
 
+                  {/* Video attach block: shown for video slots */}
+                  {slot.postType === 'video' && (
+                    <div className="mt-3 pt-3 border-t border-dashed space-y-2.5">
+                      <div className="flex items-center gap-2 text-xs font-extrabold text-foreground">
+                        <Video className="w-4 h-4 text-rose-500" />
+                        <span>ویڈیو لگائیں • Attach Video (Facebook, Instagram Reels, TikTok)</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
+                            <Link2 className="w-3 h-3" />
+                            <span>ویڈیو کا پبلک لنک (MP4) — ضروری</span>
+                          </label>
+                          <Input
+                            type="url"
+                            placeholder="https://.../video.mp4"
+                            value={slot.videoUrl || ''}
+                            onChange={(e) => updateSlot(slot.id, { videoUrl: e.target.value })}
+                            className="h-9 text-xs font-mono"
+                            dir="ltr"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-semibold text-muted-foreground block">
+                            کور تصویر کا لنک (اختیاری — ویڈیو کا تھمب نیل)
+                          </label>
+                          <Input
+                            type="url"
+                            placeholder="https://.../cover.jpg"
+                            value={slot.videoCoverUrl || ''}
+                            onChange={(e) => updateSlot(slot.id, { videoCoverUrl: e.target.value })}
+                            className="h-9 text-xs font-mono"
+                            dir="ltr"
+                          />
+                        </div>
+                      </div>
+                      {slot.videoUrl?.trim().startsWith('https://') ? (
+                        <video
+                          src={slot.videoUrl}
+                          controls
+                          preload="metadata"
+                          poster={slot.videoCoverUrl || undefined}
+                          className="w-full max-h-52 rounded-xl border bg-slate-950 object-contain"
+                        />
+                      ) : (
+                        <div className="text-[11px] text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-2.5 py-1.5 font-bold" dir="rtl">
+                          ویڈیو پوسٹ کے لیے اوپر ویڈیو کا پبلک لنک لگانا ضروری ہے، ورنہ یہ سلاٹ پوسٹ نہیں ہوگی۔
+                        </div>
+                      )}
+                      <p className="text-[11px] text-muted-foreground leading-relaxed" dir="rtl">
+                        ویڈیو MP4 ہونی چاہیے اور پبلک لنک پر موجود ہو (فیس بک، انسٹاگرام اور ٹک ٹاک ویڈیو وہیں سے اٹھاتے ہیں)۔ ریلز کے لیے 90 سیکنڈ یا اس سے کم بہترین ہے۔ لمبی ویڈیو پر انسٹاگرام کو پروسیس کرنے میں چند منٹ لگ سکتے ہیں — ایسی صورت میں &quot;آٹو پوسٹ چلائیں&quot; ایک منٹ بعد دوبارہ دبائیں۔
+                      </p>
+                    </div>
+                  )}
+
                   {/* Platform Pills */}
                   <div className="flex flex-wrap items-center gap-1.5 pt-3">
                     {PLATFORM_OPTIONS.map((p) => {
@@ -1433,6 +1504,8 @@ export function SocialAutoPostScheduler() {
                   <div className="flex items-center gap-2 text-[10.5px] font-mono text-amber-300 font-bold">
                     {activeGeneratedPost.hasActiveAppSale ? (
                       <Flame className="w-3.5 h-3.5 text-rose-400" />
+                    ) : activeSlot.postType === 'video' ? (
+                      <Video className="w-3.5 h-3.5 text-rose-400" />
                     ) : activeSlot.postType === 'home-package' ? (
                       <Home className="w-3.5 h-3.5 text-purple-300" />
                     ) : activeSlot.postType === 'daily-rates' ? (
@@ -1453,9 +1526,23 @@ export function SocialAutoPostScheduler() {
                   <p className="text-[11px] text-slate-300">{activeGeneratedPost.subtitleEn}</p>
                 </div>
 
+                {/* Video preview for video slots */}
+                {activeSlot.postType === 'video' && activeGeneratedPost.videoUrl && (
+                  <div className="relative z-10 rounded-xl overflow-hidden border border-white/20 bg-slate-900">
+                    <video
+                      src={activeGeneratedPost.videoUrl}
+                      poster={activeGeneratedPost.imageUrl}
+                      controls
+                      preload="metadata"
+                      className="w-full max-h-64 object-contain"
+                    />
+                  </div>
+                )}
+
                 {/* Featured Stone Photo */}
                 {activeSlot.postType !== 'daily-rates' &&
                   activeSlot.postType !== 'home-package' &&
+                  activeSlot.postType !== 'video' &&
                   activeGeneratedPost.imageUrl && (
                     <div className="relative z-10 rounded-xl overflow-hidden border border-white/20 h-36 bg-slate-900">
                       <img

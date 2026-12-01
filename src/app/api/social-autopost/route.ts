@@ -94,6 +94,12 @@ export async function POST(req: NextRequest) {
       typeof body?.imageUrl === 'string' && isSafeHttpsExternalUrl(body.imageUrl)
         ? body.imageUrl
         : undefined;
+    // Video posts: public HTTPS link to the video file (MP4). When present,
+    // Facebook/Instagram/TikTok all publish the video instead of a photo.
+    const videoUrl =
+      typeof body?.videoUrl === 'string' && isSafeHttpsExternalUrl(body.videoUrl)
+        ? body.videoUrl
+        : undefined;
 
     const rawPlatforms: unknown[] = Array.isArray(body?.platforms) ? body.platforms : [];
     const platforms = rawPlatforms.filter(
@@ -116,17 +122,43 @@ export async function POST(req: NextRequest) {
     const igAccountId = session.meta?.instagramAccountId || '';
     const tiktokToken = session.tiktok?.accessToken || '';
 
+    // Meta error #210 means a user token was given where a Page token is
+    // needed — resolve the real Page token once and retry with it.
+    const resolvePageAccessToken = async (tokenToUse: string): Promise<string | null> => {
+      try {
+        const pageTokenRes = await fetch(
+          `https://graph.facebook.com/v20.0/${encodeURIComponent(fbPageId)}?fields=access_token&access_token=${encodeURIComponent(tokenToUse)}`
+        );
+        const pageTokenData = await pageTokenRes.json().catch(() => ({}));
+        if (
+          pageTokenRes.ok &&
+          typeof pageTokenData?.access_token === 'string' &&
+          pageTokenData.access_token
+        ) {
+          return pageTokenData.access_token;
+        }
+      } catch {
+        // ignore — caller falls back to the original error
+      }
+      return null;
+    };
+
     const results: Array<{ channel: string; success: boolean; detail: string }> = [];
 
     // 1. Facebook Page Auto-Post (via Logged-In Session or Server Token)
+    // Video posts go to /{page-id}/videos with the public video file URL.
     if (platforms.includes('facebook') && fbPageId && fbPageToken) {
       try {
-        const endpoint = imageUrl
+        const endpoint = videoUrl
+          ? `https://graph.facebook.com/v20.0/${encodeURIComponent(fbPageId)}/videos`
+          : imageUrl
           ? `https://graph.facebook.com/v20.0/${encodeURIComponent(fbPageId)}/photos`
           : `https://graph.facebook.com/v20.0/${encodeURIComponent(fbPageId)}/feed`;
 
         const publishToFacebook = async (tokenToUse: string) => {
-          const payload = imageUrl
+          const payload = videoUrl
+            ? { file_url: videoUrl, description: caption, access_token: tokenToUse }
+            : imageUrl
             ? { url: imageUrl, caption, access_token: tokenToUse }
             : { message: caption, link: linkUrl, access_token: tokenToUse };
           const res = await fetch(endpoint, {
@@ -142,12 +174,9 @@ export async function POST(req: NextRequest) {
 
         // If Meta responds with #210 (User token given instead of Page token), try resolving the Page token automatically
         if (!fbRes.ok && fbData?.error?.code === 210) {
-          const pageTokenRes = await fetch(
-            `https://graph.facebook.com/v20.0/${encodeURIComponent(fbPageId)}?fields=access_token&access_token=${encodeURIComponent(fbPageToken)}`
-          );
-          const pageTokenData = await pageTokenRes.json().catch(() => ({}));
-          if (pageTokenRes.ok && typeof pageTokenData?.access_token === 'string' && pageTokenData.access_token) {
-            const retry = await publishToFacebook(pageTokenData.access_token);
+          const pageToken = await resolvePageAccessToken(fbPageToken);
+          if (pageToken) {
+            const retry = await publishToFacebook(pageToken);
             fbRes = retry.res;
             fbData = retry.data;
           }
@@ -176,8 +205,83 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. Instagram Business Auto-Post (requires public HTTPS image URL + connected IG Business account)
+    // Video posts publish as Reels: the container must finish processing
+    // before media_publish, so we poll its status (up to ~45s).
     if (platforms.includes('instagram') && igAccountId && fbPageToken) {
-      if (!imageUrl) {
+      if (videoUrl) {
+        try {
+          const createRes = await fetch(
+            `https://graph.facebook.com/v20.0/${encodeURIComponent(igAccountId)}/media`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                media_type: 'REELS',
+                video_url: videoUrl,
+                caption,
+                access_token: fbPageToken,
+              }),
+            }
+          );
+          const createData = await createRes.json().catch(() => ({}));
+          if (!createRes.ok || !createData?.id) {
+            throw new Error(createData?.error?.message || `Instagram Reels container failed (${createRes.status})`);
+          }
+
+          // Wait for Meta to finish processing the video before publishing.
+          let containerReady = false;
+          const deadline = Date.now() + 45000;
+          while (Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 5000));
+            try {
+              const statusRes = await fetch(
+                `https://graph.facebook.com/v20.0/${encodeURIComponent(createData.id)}?fields=status_code&access_token=${encodeURIComponent(fbPageToken)}`
+              );
+              const statusData = await statusRes.json().catch(() => ({}));
+              if (statusData?.status_code === 'FINISHED') {
+                containerReady = true;
+                break;
+              }
+              if (statusData?.status_code === 'ERROR') break;
+            } catch {
+              // keep waiting until the deadline
+            }
+          }
+          if (!containerReady) {
+            throw new Error(
+              'Instagram is still processing the video (Reels need a few minutes for long clips). Please press "Run Auto Post" again in a minute.'
+            );
+          }
+
+          const pubRes = await fetch(
+            `https://graph.facebook.com/v20.0/${encodeURIComponent(igAccountId)}/media_publish`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                creation_id: createData.id,
+                access_token: fbPageToken,
+              }),
+            }
+          );
+          const pubData = await pubRes.json().catch(() => ({}));
+          if (pubRes.ok && pubData?.id) {
+            results.push({
+              channel: 'instagram',
+              success: true,
+              detail: `Published Reel on Instagram (${session.meta?.instagramUsername ? `@${session.meta.instagramUsername}` : 'Business'})`,
+            });
+          } else {
+            throw new Error(pubData?.error?.message || `Instagram Reels publish failed (${pubRes.status})`);
+          }
+        } catch (err: any) {
+          results.push({
+            channel: 'instagram',
+            success: false,
+            detail: err?.message || 'Instagram Reels publish failed',
+          });
+        }
+      } else if (!imageUrl) {
         results.push({
           channel: 'instagram',
           success: false,
@@ -233,9 +337,53 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. TikTok Photo Post Auto-Publish (via Logged-In TikTok Session)
+    // 3. TikTok Auto-Publish (via Logged-In TikTok Session)
+    // Video posts use DIRECT_POST with media_type VIDEO and a public video URL.
     if (platforms.includes('tiktok') && tiktokToken) {
-      if (!imageUrl) {
+      if (videoUrl) {
+        try {
+          const ttRes = await fetch('https://open.tiktokapis.com/v2/post/publish/content/init/', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${tiktokToken}`,
+              'Content-Type': 'application/json; charset=UTF-8',
+            },
+            body: JSON.stringify({
+              post_info: {
+                title: (title || 'Stone Expert Video').slice(0, 90),
+                description: caption.slice(0, 2200),
+                privacy_level: 'PUBLIC_TO_EVERYONE',
+              },
+              source_info: {
+                source: 'PULL_FROM_URL',
+                video_url: videoUrl,
+              },
+              post_mode: 'DIRECT_POST',
+              media_type: 'VIDEO',
+            }),
+          });
+          const ttData = await ttRes.json().catch(() => ({}));
+          if (ttRes.ok && ttData?.error?.code === 'ok') {
+            results.push({
+              channel: 'tiktok',
+              success: true,
+              detail: `Published video on TikTok (${session.tiktok?.username ? `@${session.tiktok.username}` : 'Account'})`,
+            });
+          } else {
+            results.push({
+              channel: 'tiktok',
+              success: false,
+              detail: ttData?.error?.message || `TikTok API status ${ttRes.status}`,
+            });
+          }
+        } catch (err: any) {
+          results.push({
+            channel: 'tiktok',
+            success: false,
+            detail: err?.message || 'Could not reach TikTok API',
+          });
+        }
+      } else if (!imageUrl) {
         results.push({
           channel: 'tiktok',
           success: false,
