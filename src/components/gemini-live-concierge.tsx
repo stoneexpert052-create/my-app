@@ -269,6 +269,13 @@ export function GeminiLiveConcierge() {
   const isConnectedRef = useRef<boolean>(false);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const autoConnectAttemptedRef = useRef<boolean>(false);
+  // Guards for the connect watchdog (see startLiveSession): each attempt gets
+  // a generation id, and a 20s timer fails only the attempt it was started
+  // for. A late success from a superseded or timed-out attempt is closed
+  // instead of flipping the widget to 'connected'.
+  const connectGenRef = useRef(0);
+  const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const connectTimedOutRef = useRef(false);
 
   const pathnameRef = useRef(pathname);
   const languageRef = useRef(language);
@@ -362,6 +369,11 @@ export function GeminiLiveConcierge() {
     if (tokenAbortRef.current) {
       tokenAbortRef.current.abort();
       tokenAbortRef.current = null;
+    }
+
+    if (connectTimeoutRef.current) {
+      clearTimeout(connectTimeoutRef.current);
+      connectTimeoutRef.current = null;
     }
 
     if (liveSessionRef.current) {
@@ -688,6 +700,26 @@ export function GeminiLiveConcierge() {
 
       setErrorMessage(null);
       setStatus('connecting');
+
+      // Watchdog: if this attempt is still stuck in 'connecting' after 20s
+      // (slow token mint, a mic-permission prompt, or a Live connect that
+      // never settles), surface a visible error with a retry instead of
+      // leaving the widget invisible forever.
+      const gen = ++connectGenRef.current;
+      connectTimedOutRef.current = false;
+      if (connectTimeoutRef.current) clearTimeout(connectTimeoutRef.current);
+      connectTimeoutRef.current = setTimeout(() => {
+        if (connectGenRef.current !== gen || isConnectedRef.current) return;
+        connectTimedOutRef.current = true;
+        tokenAbortRef.current?.abort();
+        setErrorMessage(
+          languageRef.current === 'ur'
+            ? 'لائیو وائس کنکشن میں دیر ہو رہی ہے۔ براہ کرم دوبارہ کوشش کریں۔'
+            : 'Live Voice is taking too long to connect. Please try again.'
+        );
+        setStatus('error');
+      }, 20000);
+
       if (!background) {
         setIsDrawerOpen(true);
         setIsWelcomeDismissed(true);
@@ -775,6 +807,10 @@ export function GeminiLiveConcierge() {
           tokenAbortRef.current = null;
         }
 
+        // Superseded while minting the token (newer attempt, or the 20s
+        // watchdog fired): stop here instead of connecting a stale session.
+        if (gen !== connectGenRef.current || connectTimedOutRef.current) return;
+
         // 2) Connect DIRECTLY to the Gemini Live API with the ephemeral token.
         // The SDK switches to the browser-friendly BidiGenerateContentConstrained
         // endpoint with ?access_token= when the key starts with "auth_tokens/".
@@ -844,6 +880,34 @@ export function GeminiLiveConcierge() {
         });
         liveSessionRef.current = session;
 
+        // A newer attempt (or the 20s watchdog) already superseded this one:
+        // close the late session and stop this attempt's mic instead of
+        // flipping the widget to 'connected' behind the newer attempt/error.
+        if (gen !== connectGenRef.current || connectTimedOutRef.current) {
+          try {
+            session.close();
+          } catch {
+            // ignore
+          }
+          liveSessionRef.current = null;
+          if (micStream) {
+            micStream.getTracks().forEach((track) => track.stop());
+            if (mediaStreamRef.current === micStream) mediaStreamRef.current = null;
+          }
+          try {
+            outCtx.close().catch(() => {});
+          } catch {
+            // ignore
+          }
+          if (outputAudioCtxRef.current === outCtx) outputAudioCtxRef.current = null;
+          return;
+        }
+
+        if (connectTimeoutRef.current) {
+          clearTimeout(connectTimeoutRef.current);
+          connectTimeoutRef.current = null;
+        }
+
         isConnectedRef.current = true;
         setStatus('connected');
 
@@ -902,7 +966,14 @@ export function GeminiLiveConcierge() {
       } catch (err: any) {
         const isTokenFailure = err?.message === 'TOKEN_FETCH_FAILED';
         const isAbort = err?.name === 'AbortError';
+        if (connectTimeoutRef.current) {
+          clearTimeout(connectTimeoutRef.current);
+          connectTimeoutRef.current = null;
+        }
         if (isAbort) {
+          // Aborted by the 20s watchdog: keep its visible error state (with
+          // retry) instead of silently going idle.
+          if (connectTimedOutRef.current) return;
           setStatus('idle');
           return;
         }
@@ -984,10 +1055,12 @@ export function GeminiLiveConcierge() {
     <>
       {/* Welcome Note Prompt Card on first portal entry.
           It also stays visible while a background auto-start session is live
-          but silent: that one tap resumes audio output and greets. It hides
-          only while connecting (silent) or once dismissed. */}
+          but silent: that one tap resumes audio output and greets. It stays
+          mounted while connecting too (with a spinner) — hiding it then left
+          the page with no voice button at all whenever the connect was slow
+          or stuck. It hides only once dismissed. */}
       <AnimatePresence>
-        {!isDrawerOpen && !isWelcomeDismissed && status !== 'connecting' && (
+        {!isDrawerOpen && !isWelcomeDismissed && (
           <motion.div
             initial={{ opacity: 0, y: 24, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1025,6 +1098,30 @@ export function GeminiLiveConcierge() {
               </button>
             </div>
 
+            {/* While connecting, stay visible with a spinner; on failure show
+                the error + retry here instead of vanishing. */}
+            {status === 'connecting' && (
+              <div className="mt-2.5 flex items-center gap-2 rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-2 text-[11px] font-semibold text-amber-200">
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-amber-400" />
+                <span>
+                  {isUr ? 'لائیو وائس سے کنکشن قائم ہو رہا ہے...' : 'Connecting to Live Voice...'}
+                </span>
+              </div>
+            )}
+
+            {status === 'error' && errorMessage && (
+              <div className="mt-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 px-2.5 py-2 text-[11px] text-rose-200">
+                <p>{errorMessage}</p>
+                <button
+                  type="button"
+                  onClick={() => startLiveSession()}
+                  className="mt-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 hover:bg-amber-400 cursor-pointer"
+                >
+                  {isUr ? 'دوبارہ کوشش کریں' : 'Retry Connection'}
+                </button>
+              </div>
+            )}
+
             <p className="mt-2.5 text-xs text-slate-300 leading-relaxed">
               {isUr
                 ? 'آپ کو ماربل، گرینائٹ، کچن، سیڑھیوں کا ریٹ چاہیے یا قیمتوں کا موازنہ کرنا ہے؟ بات شروع کریں — میں آپ کو درست پیج پر لے جا کر پورا طریقہ سمجھاؤں گا۔'
@@ -1051,11 +1148,22 @@ export function GeminiLiveConcierge() {
             <Button
               type="button"
               onClick={() => startLiveSession()}
-              className="mt-3 w-full h-10 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-extrabold text-xs gap-2 rounded-xl shadow-lg shadow-amber-500/20 cursor-pointer"
+              disabled={status === 'connecting'}
+              className="mt-3 w-full h-10 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-extrabold text-xs gap-2 rounded-xl shadow-lg shadow-amber-500/20 cursor-pointer disabled:opacity-70"
             >
-              <Mic className="h-4 w-4" />
+              {status === 'connecting' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Mic className="h-4 w-4" />
+              )}
               <span>
-                {isUr ? 'لائیو وائس گفتگو شروع کریں' : 'Start Live Voice Conversation'}
+                {status === 'connecting'
+                  ? isUr
+                    ? 'کنکشن قائم ہو رہا ہے...'
+                    : 'Connecting...'
+                  : isUr
+                    ? 'لائیو وائس گفتگو شروع کریں'
+                    : 'Start Live Voice Conversation'}
               </span>
             </Button>
           </motion.div>
@@ -1068,7 +1176,7 @@ export function GeminiLiveConcierge() {
           <Button
             type="button"
             onClick={() => {
-              if (status === 'idle') {
+              if (status === 'idle' || status === 'error') {
                 startLiveSession();
               } else {
                 setIsDrawerOpen(true);
@@ -1083,28 +1191,36 @@ export function GeminiLiveConcierge() {
               'h-11 px-4 rounded-full shadow-2xl border-2 gap-2 transition-all cursor-pointer',
               status === 'connected'
                 ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-300 animate-pulse'
-                : 'bg-slate-950 hover:bg-slate-900 text-amber-300 border-amber-500/60 hover:scale-105'
+                : status === 'error'
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-300 hover:scale-105'
+                  : 'bg-slate-950 hover:bg-slate-900 text-amber-300 border-amber-500/60 hover:scale-105'
             )}
           >
             {status === 'connecting' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : status === 'connected' ? (
               <Volume2 className="h-4 w-4" />
+            ) : status === 'error' ? (
+              <AlertCircle className="h-4 w-4" />
             ) : (
               <Mic className="h-4 w-4" />
             )}
             <span className="text-xs font-extrabold">
-              {status === 'connected'
-                ? isModelSpeaking
-                  ? isUr
-                    ? 'گائیڈ بول رہا ہے...'
-                    : 'Guide Speaking...'
+              {status === 'error'
+                ? isUr
+                  ? 'دوبارہ کوشش کریں'
+                  : 'Tap to retry'
+                : status === 'connected'
+                  ? isModelSpeaking
+                    ? isUr
+                      ? 'گائیڈ بول رہا ہے...'
+                      : 'Guide Speaking...'
+                    : isUr
+                      ? 'لائیو وائس آن ہے'
+                      : 'Live Voice Active'
                   : isUr
-                    ? 'لائیو وائس آن ہے'
-                    : 'Live Voice Active'
-                : isUr
-                  ? 'لائیو صوتی گائیڈ'
-                  : 'Live Voice Guide'}
+                    ? 'لائیو صوتی گائیڈ'
+                    : 'Live Voice Guide'}
             </span>
           </Button>
         </div>
