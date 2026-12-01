@@ -352,7 +352,7 @@ export function subscribeToAppUpdates(
 /**
  * Robust Client-Side Image Compressor to fit within Firebase 1MB limit.
  */
-export async function processImageFile(file: File, maxWidth = 1024, maxHeight = 1024, quality = 0.5): Promise<string> {
+export async function processImageFile(file: File, maxWidth = 1280, maxHeight = 1280, quality = 0.85): Promise<string> {
     return new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = (e) => {
@@ -5677,9 +5677,9 @@ function getSiteVisitPhotosCacheKey(jobId: string) {
 
 export async function compressDataUrl(
   dataUrl: string,
-  maxWidth = 1024,
-  maxHeight = 1024,
-  quality = 0.6
+  maxWidth = 1280,
+  maxHeight = 1280,
+  quality = 0.85
 ): Promise<string> {
   if (typeof window === 'undefined') return dataUrl;
   return new Promise((resolve) => {
