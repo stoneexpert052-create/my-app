@@ -1005,24 +1005,7 @@ export default function Home() {
                   // Default partner logos if none configured in Firestore yet
                   <div className="flex items-center gap-3">
                     {[
-                      { 
-                        nameEn: 'Pak Royal Marbles', 
-                        nameUr: 'پاک رائل ماربلز', 
-                        logoUrl: 'https://picsum.photos/seed/pakroyal/200/200',
-                        products: 'Ziarat White & Badal Grey Slabs'
-                      },
-                      { 
-                        nameEn: 'Topsun Stone Industries', 
-                        nameUr: 'ٹاپ سن اسٹون', 
-                        logoUrl: 'https://picsum.photos/seed/topsunstone/200/200',
-                        products: 'Italian Granite & Composite Quartz'
-                      },
-                      { 
-                        nameEn: 'National Granite & Marble', 
-                        nameUr: 'نیشنل گرینائٹ', 
-                        logoUrl: 'https://picsum.photos/seed/nationalgranite/200/200',
-                        products: 'Commercial Black Granite & Edge Profiles'
-                      }
+                      // No hardcoded fallback partners: only real partners from Firestore (e.g. MDM) are shown
                     ].map((partner, idx) => (
                       <div key={idx} className="flex items-center gap-3 bg-white dark:bg-slate-900 border border-amber-500/25 hover:border-amber-500 p-2.5 rounded-2xl shadow-xs transition-all hover:scale-[1.02] shrink-0">
                         <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden border border-amber-500/20 bg-muted shrink-0 shadow-xs">

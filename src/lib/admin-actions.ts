@@ -4269,42 +4269,6 @@ export interface PartnerCompany {
 
 export const defaultPartnerCompanies: PartnerCompany[] = [
   {
-    id: 'partner_pak_royal',
-    nameEn: 'Pak Royal Marbles',
-    nameUr: 'پاک رائل ماربلز',
-    logoUrl: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?w=200&auto=format&fit=crop&q=80',
-    descriptionEn: 'Premium Ziarat White & Badal Grey marble quarry processors and exporters.',
-    descriptionUr: 'زیارت وائٹ اور بادل گرے ماربل کے بہترین کوالٹی سپلائر۔',
-    isWorkingWith: true,
-    showInHeader: true,
-    websiteUrl: 'https://pakroyalmarbles.com',
-    order: 1
-  },
-  {
-    id: 'partner_topsun_stone',
-    nameEn: 'Topsun Stone Industries',
-    nameUr: 'ٹاپ سن اسٹون انڈسٹریز',
-    logoUrl: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=200&auto=format&fit=crop&q=80',
-    descriptionEn: 'Official distributor for imported Italian Granite, Onyx, and composite quartz.',
-    descriptionUr: 'امپورٹڈ اطالوی گرینائٹ، اونیکس اور کوارٹز کے منظور شدہ ڈسٹریبیوٹر۔',
-    isWorkingWith: true,
-    showInHeader: true,
-    websiteUrl: 'https://topsunstone.com',
-    order: 2
-  },
-  {
-    id: 'partner_national_granite',
-    nameEn: 'National Granite & Marble',
-    nameUr: 'نیشنل گرینائٹ اینڈ ماربل',
-    logoUrl: 'https://images.unsplash.com/photo-1541888946425-d81bb19240f5?w=200&auto=format&fit=crop&q=80',
-    descriptionEn: 'Heavy duty commercial black granite slab cutting & custom edge profiling.',
-    descriptionUr: 'بلیک گرینائٹ سلیب کٹنگ اور کسٹم ایج ڈیزائننگ کے ماہر۔',
-    isWorkingWith: true,
-    showInHeader: true,
-    websiteUrl: 'https://nationalgranite.com',
-    order: 3
-  },
-  {
     id: 'partner_master_stone',
     nameEn: 'Master Marble & Tile Co.',
     nameUr: 'ماسٹر ماربل اینڈ ٹائل کو',
