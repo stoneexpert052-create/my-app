@@ -28,6 +28,28 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   const lastModified = new Date();
 
+  // Products created in the admin panel (Firestore-only, not in
+  // marbles-data.json). IDs are Firestore document IDs verified live
+  // 2026-12-01 (Baltic Red, Black Granite, Tassus White) — do NOT use
+  // name slugs here; slug URLs do not resolve.
+  const firestoreOnlyProductIds: string[] = [
+    'tkFaXHnF6WhaOVeQBOFR', // Baltic Red
+    'kWnqjbbNoI24h9W5kH8C', // Black Granite
+    'e7vNAMoZiMD0Ig0MpoWu', // Tassus White
+  ];
+  const existingIds = new Set([
+    ...(marblesData as Array<any>).map(m => m?.id),
+    ...(fixingMaterialsData as Array<any>).map(f => f?.id),
+  ]);
+  const firestoreOnlyEntries: MetadataRoute.Sitemap = firestoreOnlyProductIds
+    .filter(id => id && !existingIds.has(id))
+    .map(id => ({
+      url: `${SITE_URL}/product-detail/${encodeURIComponent(id)}`,
+      lastModified,
+      changeFrequency: 'weekly' as const,
+      priority: 0.85,
+    }));
+
   const staticEntries: MetadataRoute.Sitemap = staticRoutes.map(({ path, changeFrequency, priority }) => ({
     url: `${SITE_URL}${path}`,
     lastModified,
@@ -53,5 +75,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.75
     }));
 
-  return [...staticEntries, ...marbleEntries, ...fixingEntries];
+  return [...staticEntries, ...marbleEntries, ...fixingEntries, ...firestoreOnlyEntries];
 }
