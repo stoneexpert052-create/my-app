@@ -564,7 +564,9 @@ export default function AdminSupplierDetailPage() {
       if (result.success) {
         toast({
           title: "Request Approved",
-          description: "Supplier's proposed rate is now active in the catalog.",
+          description: result.priceSynced
+            ? `Supplier's proposed rate is now active in the catalog. App price: Rs ${result.newPrice?.toLocaleString()} (with ${result.markupPercentage}% markup).`
+            : `Supplier's proposed rate is now active in the catalog. App price was not changed — no matching product found${result.skipped ? ` (${result.skipped})` : ''}.`,
         });
         await loadData(); // Refresh supplier rates & requests
       } else {

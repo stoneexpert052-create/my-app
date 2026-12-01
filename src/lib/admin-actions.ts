@@ -2784,6 +2784,136 @@ export async function applySupplierMarkupToApp(
   }
 }
 
+// --- Auto-markup on supplier approval (2026-12-01) -------------------------
+// Markup is PER-PRODUCT: Garcia decides it per product looking at all its
+// factors (20% on some, 50% on some, 100% on some, 200% on some). There is
+// NO flat rule. The 20% default for new products (rate * 1.2) stays, and the
+// 15% is only the default of the "Apply Store Markup" matrix button.
+
+/** Selling price from a supplier rate at a given markup %. */
+export function applyMarkupToAppPrice(supplierRate: number, markupPercentage: number): number {
+  return Math.round(supplierRate * (1 + markupPercentage / 100));
+}
+
+/**
+ * The product's own markup %, implied by its current app price vs the
+ * supplier rate it was priced from. Returns a whole % (1–500) or null when
+ * it cannot be determined safely (missing price/rate, or price at/below
+ * rate). Null means "fall back" — never invent a %.
+ */
+export function impliedMarkupPercentage(currentPrice: number, supplierRate: number): number | null {
+  if (!currentPrice || !supplierRate || currentPrice <= supplierRate) return null;
+  const pct = Math.round(((currentPrice - supplierRate) / supplierRate) * 100);
+  if (pct < 1 || pct > 500) return null;
+  return pct;
+}
+
+/**
+ * A product's own markup % for a supplier material: the app price of the
+ * matched variant (or fixing material) vs the supplier's stored rate for
+ * that material. Returns null when it cannot be determined — the caller
+ * then falls back (dialog input, else 20%).
+ */
+export async function getProductMarkupPercentage(materialId: string, supplierId: string): Promise<number | null> {
+  const db = getDb();
+  if (!db) return null;
+  try {
+    const supSnap = await getDoc(doc(db, 'suppliers', supplierId));
+    if (!supSnap.exists()) return null;
+    const supplier = supSnap.data() as Supplier;
+    const rateEntry = (supplier.rates || []).find(r => r.materialId === materialId);
+    if (!rateEntry || !rateEntry.rate) return null;
+    const oldRate = rateEntry.rate;
+
+    const [mId, vId] = materialId.includes('_') ? materialId.split('_') : [materialId, materialId];
+    const marbleSnap = await getDoc(doc(db, 'marbles', mId));
+    if (marbleSnap.exists()) {
+      const marble = { id: marbleSnap.id, ...marbleSnap.data() } as Marble;
+      const variant = (marble.variants || []).find(v => v.id === vId || v.id === materialId);
+      if (!variant) return null;
+      return impliedMarkupPercentage(variant.price, oldRate);
+    }
+    if (!materialId.includes('_')) {
+      const fixSnap = await getDoc(doc(db, 'fixing_materials', materialId));
+      if (fixSnap.exists()) {
+        const fix = fixSnap.data() as FixingMaterial;
+        return impliedMarkupPercentage(fix.price, oldRate);
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sync ONE variant's app price from a supplier rate at a given markup %.
+ * Mirrors the matching in applySupplierMarkupToApp: materialId is
+ * "marbleId_variantId", or a bare fixing-material id. Never throws — returns
+ * { success: false, skipped } when nothing matches, so an approval can
+ * still succeed honestly.
+ */
+export async function syncSingleVariantPriceFromSupplierRate(
+  materialId: string,
+  supplierRate: number,
+  markupPercentage: number
+): Promise<{
+  success: boolean;
+  marbleId?: string;
+  variantId?: string;
+  newPrice?: number;
+  skipped?: string;
+}> {
+  const db = getDb();
+  if (!db) return { success: false, skipped: 'Database not connected' };
+  try {
+    const newPrice = applyMarkupToAppPrice(supplierRate, markupPercentage);
+    const [mId, vId] = materialId.includes('_') ? materialId.split('_') : [materialId, materialId];
+
+    // 1. Marble variant — try the split marble id, then the whole materialId.
+    let marble: Marble | null = null;
+    for (const candidateId of [mId, materialId]) {
+      const marbleSnap = await getDoc(doc(db, 'marbles', candidateId));
+      if (marbleSnap.exists()) {
+        marble = { id: marbleSnap.id, ...marbleSnap.data() } as Marble;
+        break;
+      }
+    }
+    if (marble) {
+      const variant = (marble.variants || []).find(v => v.id === vId || v.id === materialId);
+      if (!variant) return { success: false, skipped: `No matching variant for ${materialId}` };
+      if (variant.price !== newPrice) {
+        const updatedVariants = (marble.variants || []).map(v =>
+          v.id === variant.id ? { ...v, price: newPrice } : v
+        );
+        await updateDoc(doc(db, 'marbles', marble.id), {
+          variants: updatedVariants,
+          updatedAt: new Date().toISOString()
+        });
+      }
+      return { success: true, marbleId: marble.id, variantId: variant.id, newPrice };
+    }
+
+    // 2. Fixing material (bare id, no underscore).
+    if (!materialId.includes('_')) {
+      const fixRef = doc(db, 'fixing_materials', materialId);
+      const fixSnap = await getDoc(fixRef);
+      if (fixSnap.exists()) {
+        const fix = fixSnap.data() as FixingMaterial;
+        if (fix.price !== newPrice) {
+          await setDoc(fixRef, { price: newPrice, updatedAt: new Date().toISOString() }, { merge: true });
+        }
+        return { success: true, marbleId: materialId, variantId: materialId, newPrice };
+      }
+    }
+
+    return { success: false, skipped: `No matching product for ${materialId}` };
+  } catch (error: any) {
+    console.error('Error syncing variant price from supplier rate:', error);
+    return { success: false, skipped: error?.message || 'Could not sync app price' };
+  }
+}
+
 export async function saveSupplier(supplierData: Partial<Supplier>): Promise<{ success: boolean; supplier?: Supplier; error?: string }> {
   const id = supplierData.id || `SUP-${Date.now()}`;
   const normalizedPayload: Record<string, any> = {
@@ -3311,6 +3441,7 @@ export async function approveSupplierProposal(
   productName?: string;
   marbleId?: string;
   sellingPrice?: number;
+  markupPercentage?: number;
   error?: string;
 }> {
   const db = getDb();
@@ -3339,6 +3470,13 @@ export async function approveSupplierProposal(
         ? Math.round(customSellingPrice)
         : Math.round(proposal.rate * 1.2);
     let finalSellingPrice = defaultSellingPrice;
+    // 20% default for new products STAYS (Garcia, 2026-12-01) — markup is
+    // per-product (20/50/100/200%), decided by Garcia per product.
+    const hasCustomPrice =
+      typeof customSellingPrice === 'number' &&
+      !Number.isNaN(customSellingPrice) &&
+      customSellingPrice > 0;
+    let appliedMarkupPercentage: number | undefined = undefined;
 
     if (targetMarble) {
       // Existing product stays intact — only link rate (or add missing size variant)
@@ -3354,21 +3492,43 @@ export async function approveSupplierProposal(
       if (existingVar && (!propSize || (existingVar.size || '').trim().toLowerCase() === propSize || targetMarble.variants?.length === 1)) {
         variantId = existingVar.id;
         finalSellingPrice = existingVar.price || defaultSellingPrice;
-        // Only update selling price if admin explicitly entered a custom rate
         if (
           typeof customSellingPrice === 'number' &&
           !Number.isNaN(customSellingPrice) &&
           customSellingPrice > 0 &&
           Math.round(customSellingPrice) !== existingVar.price
         ) {
+          // Admin explicitly entered a custom rate — it wins, as today.
           finalSellingPrice = Math.round(customSellingPrice);
           const updatedVariants = (targetMarble.variants || []).map(v =>
             v.id === variantId ? { ...v, price: finalSellingPrice } : v
           );
           await updateDoc(doc(db, 'marbles', marbleId), { variants: updatedVariants });
+        } else if (!hasCustomPrice) {
+          // AUTO-MARKUP (2026-12-01): on accept, the existing variant's app
+          // price follows the new supplier rate with THAT product's own
+          // markup % (its current price vs the supplier rate it was priced
+          // from), otherwise 20%. The 20% default for new products is
+          // unchanged — markup is per-product, decided by Garcia.
+          const ownMarkup = await getProductMarkupPercentage(
+            `${marbleId}_${variantId}`,
+            proposal.supplierId
+          );
+          const pct = ownMarkup ?? 20;
+          appliedMarkupPercentage = pct;
+          const autoPrice = applyMarkupToAppPrice(proposal.rate, pct);
+          if (autoPrice !== existingVar.price) {
+            finalSellingPrice = autoPrice;
+            const updatedVariants = (targetMarble.variants || []).map(v =>
+              v.id === variantId ? { ...v, price: finalSellingPrice } : v
+            );
+            await updateDoc(doc(db, 'marbles', marbleId), { variants: updatedVariants });
+          }
         }
       } else {
         // Add new size/thickness variant to existing product without touching existing variants
+        // (20% default stays — new variants go live at rate * 1.2 unless a custom price was given.)
+        appliedMarkupPercentage = hasCustomPrice ? undefined : 20;
         const safePropNameLower = propName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
         variantId = `variant-${safePropNameLower}-${Date.now()}`;
         const newVariant = {
@@ -3382,7 +3542,9 @@ export async function approveSupplierProposal(
       }
     } else {
       // Brand-new product — automatically create in app catalog with supplier's photo & admin's rate
+      // (20% default stays — new products go live at rate * 1.2 unless a custom price was given.)
       isNewProduct = true;
+      appliedMarkupPercentage = hasCustomPrice ? undefined : 20;
       const safePropNameLower = propName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       variantId = `variant-${safePropNameLower}-${Date.now()}`;
       const newMarble = {
@@ -3492,7 +3654,8 @@ export async function approveSupplierProposal(
       isNewProduct,
       productName: targetMarble ? targetMarble.name : propName,
       marbleId,
-      sellingPrice: finalSellingPrice
+      sellingPrice: finalSellingPrice,
+      markupPercentage: appliedMarkupPercentage
     };
   } catch (error: any) {
     console.error("Error approving proposal:", error);
@@ -3623,7 +3786,19 @@ export async function submitSupplierRateRequest(requestData: Omit<SupplierRateRe
   }
 }
 
-export async function approveSupplierRateRequest(requestId: string) {
+export async function approveSupplierRateRequest(
+  requestId: string,
+  markupPercentage?: number
+): Promise<{
+  success: boolean;
+  priceSynced?: boolean;
+  newPrice?: number;
+  markupPercentage?: number;
+  marbleId?: string;
+  variantId?: string;
+  skipped?: string;
+  error?: string;
+}> {
   const db = getDb();
   if (!db) return { success: false, error: "Database not connected" };
   try {
@@ -3637,6 +3812,18 @@ export async function approveSupplierRateRequest(requestId: string) {
     const supSnap = await getDoc(supRef);
     if (!supSnap.exists()) return { success: false, error: "Supplier not found" };
     const supplier = supSnap.data() as Supplier;
+
+    // AUTO-MARKUP (2026-12-01): work out THAT product's own markup % BEFORE
+    // the supplier rate is overwritten — it is implied by the product's
+    // current app price vs the supplier rate it was priced from. Fallbacks:
+    // the approval dialog's markup input when one was given, else 20%.
+    // Markup is per-product (20/50/100/200% by Garcia's decision), never a
+    // flat rule — the 15% belongs only to the matrix markup button.
+    const effectiveMarkup = await getProductMarkupPercentage(request.materialId, request.supplierId);
+    const markupToApply =
+      effectiveMarkup ??
+      (typeof markupPercentage === 'number' && markupPercentage > 0 ? Math.round(markupPercentage) : undefined) ??
+      20;
 
     // Update rates
     const updatedRates = (supplier.rates || []).map(r => {
@@ -3655,13 +3842,29 @@ export async function approveSupplierRateRequest(requestId: string) {
       updatedAt: new Date().toISOString()
     });
 
+    // Apply the markup to the app selling price — best effort: if no product
+    // matches, the approval still succeeds and says so honestly.
+    const sync = await syncSingleVariantPriceFromSupplierRate(
+      request.materialId,
+      request.proposedRate,
+      markupToApply
+    );
+
     // Update request status
     await updateDoc(reqRef, {
       status: 'approved',
       resolvedAt: new Date().toISOString()
     });
 
-    return { success: true };
+    return {
+      success: true,
+      priceSynced: sync.success,
+      newPrice: sync.newPrice,
+      markupPercentage: sync.success ? markupToApply : undefined,
+      marbleId: sync.marbleId,
+      variantId: sync.variantId,
+      skipped: sync.success ? undefined : sync.skipped
+    };
   } catch (error: any) {
     console.error("Error approving rate request:", error);
     return { success: false, error: error.message };

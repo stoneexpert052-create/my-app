@@ -847,7 +847,9 @@ export default function ManageStockPage() {
     try {
       const res = await approveSupplierProposal(proposalId, customSellingPrice);
       if (res.success) {
-        const finalPriceLabel = res.sellingPrice ? ` (ایپ ریٹ: Rs ${res.sellingPrice.toLocaleString()})` : '';
+        const finalPriceLabel = res.sellingPrice
+          ? ` (ایپ ریٹ: Rs ${res.sellingPrice.toLocaleString()}${typeof res.markupPercentage === 'number' ? ` • منافع ${res.markupPercentage}%` : ''})`
+          : '';
         toast({
           title: res.isNewProduct
             ? "✨ نیا پروڈکٹ ایپ میں شامل ہو گیا!"
