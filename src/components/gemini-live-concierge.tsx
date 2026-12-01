@@ -51,6 +51,21 @@ import {
 } from '@/lib/instant-catalog';
 import { getPortalGuide, type PortalGuidePayload } from '@/lib/live-guide-data';
 import { cn } from '@/lib/utils';
+import { GoogleGenAI, Modality, type LiveServerMessage, type Session as LiveSession } from '@google/genai';
+import {
+  buildLiveSystemInstruction,
+  LIVE_FUNCTION_DECLARATIONS,
+  searchCatalog,
+  getAppOverview,
+  compareCatalogMaterials,
+  resolveRoute,
+  type FullAppSnapshot,
+  type CatalogMarble,
+  type CatalogFixing,
+  type CatalogServiceProvider,
+  type CatalogRepresentative,
+  type CatalogPartnerCompany,
+} from '@/lib/live-concierge-logic';
 
 type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error';
 
@@ -237,7 +252,13 @@ export function GeminiLiveConcierge() {
   const [activeAppInfo, setActiveAppInfo] = useState<ActiveAppInfoState | null>(null);
   const [lastNavLabel, setLastNavLabel] = useState<string | null>(null);
 
-  const wsRef = useRef<WebSocket | null>(null);
+  // Direct Gemini Live session (browser -> Google). The old /api/live-ws relay
+  // only existed inside the custom server.ts, which Firebase App Hosting never
+  // runs — that is why the assistant could never connect in production.
+  const liveSessionRef = useRef<LiveSession | null>(null);
+  const snapshotRef = useRef<FullAppSnapshot | null>(null);
+  const welcomeSentRef = useRef<boolean>(false);
+  const tokenAbortRef = useRef<AbortController | null>(null);
   const inputAudioCtxRef = useRef<AudioContext | null>(null);
   const outputAudioCtxRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
@@ -282,24 +303,18 @@ export function GeminiLiveConcierge() {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [transcripts, activeGuide, activeComparison, activeProducts, activeAppInfo]);
 
-  // Send updated route & quotation context whenever user navigates
+  // Keep the live snapshot's route & quotation context fresh whenever the user
+  // navigates — the model reads it when inspect_current_context is called.
   useEffect(() => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+    const snap = snapshotRef.current;
+    if (snap) {
       const qItems = requirements.map((r) => ({
         name: r.name,
         type: r.type,
         total: Number(r.total) || 0,
       }));
-      const qTotal = qItems.reduce((sum, item) => sum + item.total, 0);
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'page_context',
-          currentPath: pathname,
-          quotationCount: requirements.length,
-          quotationItems: qItems,
-          quotationTotalPKR: qTotal,
-        })
-      );
+      snap.quotationItems = qItems;
+      snap.quotationTotalPKR = qItems.reduce((sum, item) => sum + item.total, 0);
     }
   }, [pathname, requirements]);
 
@@ -344,14 +359,21 @@ export function GeminiLiveConcierge() {
       outputAudioCtxRef.current = null;
     }
 
-    if (wsRef.current) {
+    if (tokenAbortRef.current) {
+      tokenAbortRef.current.abort();
+      tokenAbortRef.current = null;
+    }
+
+    if (liveSessionRef.current) {
       try {
-        wsRef.current.close();
+        liveSessionRef.current.close();
       } catch {
         // ignore
       }
-      wsRef.current = null;
+      liveSessionRef.current = null;
     }
+    snapshotRef.current = null;
+    welcomeSentRef.current = false;
 
     setStatus('idle');
     setIsModelSpeaking(false);
@@ -422,26 +444,261 @@ export function GeminiLiveConcierge() {
     source.start(startAt);
   }, []);
 
+  // Execute one Gemini Live function call against the live snapshot and apply
+  // its UI effects directly. This is the code that used to run inside server.ts
+  // (which never runs in production); the logic itself is unchanged.
+  const executeToolCall = useCallback(
+    (call: { id?: string; name?: string; args?: Record<string, any> }) => {
+      const args = (call.args || {}) as Record<string, any>;
+      const snapshot = snapshotRef.current;
+      let toolResult: Record<string, any> = { ok: true };
+
+      if (!snapshot) {
+        return { id: call.id, name: call.name, response: { ok: false, error: 'No catalog snapshot loaded yet.' } };
+      }
+
+      if (call.name === 'navigate_to_page') {
+        const displayMode = args.displayMode === 'scroll_to_row' ? 'scroll_to_row' : 'full_view';
+        const openLightbox = Boolean(args.openLightbox);
+        const resolved = resolveRoute(
+          String(args.route || 'home'),
+          snapshot,
+          args.marbleId ? String(args.marbleId) : undefined,
+          args.searchQuery ? String(args.searchQuery) : undefined,
+          displayMode,
+          openLightbox,
+          args.area ? String(args.area) : undefined
+        );
+        setLastNavLabel(languageRef.current === 'ur' ? resolved.labelUr : resolved.labelEn);
+        if (resolved.guideTopic) {
+          setActiveGuide(getPortalGuide(resolved.guideTopic));
+        }
+        const targetUrl = String(resolved.url);
+
+        let scrollTarget = resolved.scrollTarget ? String(resolved.scrollTarget) : undefined;
+        if (!scrollTarget && typeof window !== 'undefined') {
+          try {
+            const parsed = new URL(targetUrl, window.location.origin);
+            if (parsed.hash && parsed.hash.length > 1) {
+              scrollTarget = parsed.hash.slice(1);
+            } else if (resolved.focusCategory) {
+              scrollTarget = `category-${String(resolved.focusCategory)
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')}`;
+            }
+          } catch {
+            // keep scrollTarget undefined; the page itself still scrolls where it can
+          }
+        }
+
+        let isSamePath = false;
+        try {
+          isSamePath = new URL(targetUrl, window.location.origin).pathname === pathnameRef.current;
+        } catch {
+          // ignore
+        }
+        if (isSamePath) {
+          router.push(targetUrl, { scroll: false });
+        } else {
+          router.push(targetUrl);
+        }
+
+        if (scrollTarget) {
+          scrollNavTargetIntoView(scrollTarget);
+        }
+
+        if (openLightbox || resolved.shouldMinimizeDrawer !== false) {
+          setIsDrawerOpen(false);
+        }
+
+        toolResult = {
+          navigated: true,
+          url: resolved.url,
+          pageUrdu: resolved.labelUr,
+          pageEnglish: resolved.labelEn,
+        };
+      } else if (call.name === 'search_catalog') {
+        const res = searchCatalog(
+          snapshot,
+          args.query ? String(args.query) : undefined,
+          args.category ? String(args.category) : undefined
+        );
+        if (res.marbles.length > 0) {
+          setActiveProducts(
+            res.marbles.slice(0, 6).map((m) => ({
+              id: m.id,
+              name: m.name,
+              materialType: m.materialType,
+              origin: m.origin,
+              imageUrl: m.imageUrl,
+              priceRangePKR: m.priceRangePKR,
+            }))
+          );
+          res.marbles.slice(0, 6).forEach((m) => {
+            try {
+              router.prefetch(`/product-detail/${encodeURIComponent(m.id)}`);
+            } catch {
+              // prefetch is best-effort only
+            }
+          });
+        }
+        if (res.serviceProviders.length > 0 || res.representatives.length > 0 || res.fixingMaterialsAndChemicals.length > 0) {
+          setActiveAppInfo({
+            chemicals: res.fixingMaterialsAndChemicals.slice(0, 6),
+            serviceProviders: res.serviceProviders.slice(0, 4),
+            representatives: res.representatives.slice(0, 4),
+          });
+        }
+        toolResult = res;
+      } else if (call.name === 'get_app_overview') {
+        const overview = getAppOverview(snapshot, args.scope ? String(args.scope) : 'all');
+        if (overview.serviceProviders || overview.representatives || overview.fixingMaterialsAndTools) {
+          setActiveAppInfo({
+            chemicals: (overview.fixingMaterialsAndTools || []).slice(0, 6),
+            serviceProviders: (overview.serviceProviders || []).slice(0, 4),
+            representatives: (overview.representatives || []).slice(0, 4),
+          });
+        }
+        toolResult = overview;
+      } else if (call.name === 'inspect_current_context') {
+        toolResult = {
+          currentPath: pathnameRef.current,
+          currentLanguage: languageRef.current,
+          quotationCount: reqCountRef.current,
+          quotationTotalPKR: snapshot.quotationTotalPKR,
+          quotationItems: snapshot.quotationItems,
+          activeProduct: snapshot.activeProduct || null,
+        };
+      } else if (call.name === 'compare_materials') {
+        const names = Array.isArray(args.materialNames) ? args.materialNames.map(String) : [];
+        const area =
+          typeof args.areaSqFt === 'number' && args.areaSqFt > 0 ? args.areaSqFt : undefined;
+        const comparison = compareCatalogMaterials(snapshot, names, area);
+        setActiveComparison(comparison);
+        if (args.openComparePage) {
+          const firstId = comparison.items[0]?.id || 'ziarat-white';
+          setLastNavLabel(
+            languageRef.current === 'ur' ? 'تمام مواد اور قیمتوں کا موازنہ' : 'Material Cost Comparison'
+          );
+          setActiveGuide(getPortalGuide('compare'));
+          router.push(`/order/${firstId}/compare`);
+        }
+        toolResult = comparison;
+      } else if (call.name === 'explain_calculator_or_comparison') {
+        const topic = String(args.topic || 'catalog');
+        setActiveGuide(getPortalGuide(topic));
+        toolResult = { displayedGuideForTopic: topic, ok: true };
+      } else if (call.name === 'switch_app_language') {
+        const lang = String(args.language || 'ur') === 'en' ? 'en' : 'ur';
+        setLanguage(lang);
+        toolResult = { switchedTo: lang };
+      }
+
+      return { id: call.id, name: call.name, response: toolResult };
+    },
+    [router, setLanguage]
+  );
+
+  // Send the warm shopkeeper Welcome Note (same wording the relay server used
+  // to trigger). Deferred in background auto-start until the customer taps —
+  // before any user gesture the output AudioContext stays suspended, so the
+  // greeting would otherwise play to nobody.
+  const sendWelcomePrompt = useCallback((initialTopic?: string) => {
+    const session = liveSessionRef.current;
+    if (!session || welcomeSentRef.current) return;
+    welcomeSentRef.current = true;
+
+    const topic = typeof initialTopic === 'string' ? initialTopic.trim() : '';
+    const welcomePrompt = topic
+      ? `Customer opened Stone Expert portal (path: "${pathnameRef.current}", language: ${languageRef.current}, saved quote items: ${reqCountRef.current}) and clicked quick topic: "${topic}". Deliver a brief warm Urdu welcome and immediately answer/open the relevant section using tools.`
+      : `New client entered Stone Expert portal (path: "${pathnameRef.current}", language: ${languageRef.current}, saved quote items: ${reqCountRef.current}). Deliver a warm Pakistani showroom owner Welcome Note in Urdu, briefly mention Marble, Granite, Tiles, Corian, Chemicals & Tools, Expert Fixers/Polishers, Site Visit Representatives, Build Your Home, Calculators & Price Comparison, and ask how you can help today.`;
+
+    try {
+      session.sendClientContent({
+        turns: [{ role: 'user', parts: [{ text: welcomePrompt }] }],
+        turnComplete: true,
+      });
+    } catch {
+      // session closed mid-send; the next tap retries via startLiveSession
+      welcomeSentRef.current = false;
+    }
+  }, []);
+
+  // Stream the microphone to the Live session at 16kHz PCM.
+  const startMicStreaming = useCallback((micStream: MediaStream) => {
+    const InputAudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const inCtx = new InputAudioCtx({ sampleRate: 16000 });
+    inputAudioCtxRef.current = inCtx;
+
+    const source = inCtx.createMediaStreamSource(micStream);
+    const processor = inCtx.createScriptProcessor(4096, 1, 1);
+    processorRef.current = processor;
+
+    source.connect(processor);
+    processor.connect(inCtx.destination);
+
+    processor.onaudioprocess = (e) => {
+      if (!isConnectedRef.current || isMutedRef.current) return;
+      const session = liveSessionRef.current;
+      if (!session) return;
+
+      const rawChannel = e.inputBuffer.getChannelData(0);
+      const downsampled = downsampleFloat32To16k(rawChannel, inCtx.sampleRate);
+      const base64 = float32ToPcm16Base64(downsampled);
+      try {
+        session.sendRealtimeInput({
+          audio: { data: base64, mimeType: 'audio/pcm;rate=16000' },
+        });
+      } catch {
+        // session closed; cleanup handles the rest
+      }
+    };
+  }, []);
+
   const startLiveSession = useCallback(
-    async (initialTopic?: string) => {
+    async (initialTopic?: string, opts?: { background?: boolean }) => {
+      const background = opts?.background === true;
+
+      // Already live: a tap is a user gesture, so resume audio output, open the
+      // drawer, and send the deferred Welcome Note (or the quick topic).
       if (status === 'connecting' || status === 'connected') {
-        if (initialTopic && wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'text', text: initialTopic }));
+        if (outputAudioCtxRef.current?.state === 'suspended') {
+          outputAudioCtxRef.current.resume().catch(() => {});
         }
         setIsDrawerOpen(true);
+        if (status === 'connected' && liveSessionRef.current) {
+          if (!welcomeSentRef.current) {
+            sendWelcomePrompt(initialTopic);
+          } else if (initialTopic) {
+            try {
+              liveSessionRef.current.sendClientContent({
+                turns: [{ role: 'user', parts: [{ text: initialTopic }] }],
+                turnComplete: true,
+              });
+            } catch {
+              // session closed mid-send; the next tap retries
+            }
+          }
+        }
         return;
       }
 
       setErrorMessage(null);
       setStatus('connecting');
-      setIsDrawerOpen(true);
-      setIsWelcomeDismissed(true);
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem('stone_expert_welcome_dismissed', 'true');
+      if (!background) {
+        setIsDrawerOpen(true);
+        setIsWelcomeDismissed(true);
+        if (typeof window !== 'undefined') {
+          sessionStorage.setItem('stone_expert_welcome_dismissed', 'true');
+        }
       }
 
       try {
-        // Create 24kHz playback context inside user gesture
+        // Create 24kHz playback context. In background auto-start there is no
+        // user gesture yet, so it starts suspended; the first tap resumes it.
         const OutputAudioCtx =
           window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         const outCtx = new OutputAudioCtx({ sampleRate: 24000 });
@@ -472,273 +729,216 @@ export function GeminiLiveConcierge() {
           isMutedRef.current = true;
         }
 
-        // Instant full-app catalog snapshot so Live Voice connects immediately without waiting on Firestore
+        // Instant full-app catalog snapshot so Live Voice connects immediately
+        // without waiting on Firestore. These are the same JSON shapes the old
+        // relay server consumed over the wire; the casts only bridge the app's
+        // Marble/FixingMaterial types to the shared catalog types.
         const instantMarbles = getClientInstantMarbles();
         const instantFixings = getClientInstantFixingMaterials();
         const instantProviders = getClientInstantServiceProviders();
         const instantBusinessConfig = getBundledBusinessConfig();
         const instantCostsConfig = getBundledCostsConfig();
 
-        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(`${proto}//${window.location.host}/api/live-ws`);
-        wsRef.current = ws;
+        const qItems = requirementsRef.current.map((r) => ({
+          name: r.name,
+          type: r.type,
+          total: Number(r.total) || 0,
+        }));
+        const qTotal = qItems.reduce((sum, item) => sum + item.total, 0);
 
-        ws.onopen = () => {
-          // Wait for server 'ready' event once Gemini Live session connects
+        const snapshot: FullAppSnapshot = {
+          marbles: instantMarbles as unknown as CatalogMarble[],
+          fixingMaterials: instantFixings as unknown as CatalogFixing[],
+          serviceProviders: instantProviders as unknown as CatalogServiceProvider[],
+          representatives: defaultRepresentatives as unknown as CatalogRepresentative[],
+          partnerCompanies: defaultPartnerCompanies as unknown as CatalogPartnerCompany[],
+          costsConfig: instantCostsConfig,
+          businessConfig: instantBusinessConfig,
+          quotationItems: qItems,
+          quotationTotalPKR: qTotal,
+          activeProduct: null,
         };
+        snapshotRef.current = snapshot;
 
-        ws.onmessage = (event) => {
-          try {
-            const msg = JSON.parse(event.data);
+        // 1) Mint a short-lived ephemeral token (server-only; the API key never
+        // leaves the server). Distinct error if the token service is unreachable.
+        const abort = new AbortController();
+        tokenAbortRef.current = abort;
+        let token: string;
+        try {
+          const tokenRes = await fetch('/api/live-token', { method: 'POST', signal: abort.signal });
+          if (!tokenRes.ok) throw new Error('TOKEN_FETCH_FAILED');
+          const data = (await tokenRes.json()) as { token?: unknown };
+          if (typeof data.token !== 'string' || !data.token) throw new Error('TOKEN_FETCH_FAILED');
+          token = data.token;
+        } finally {
+          tokenAbortRef.current = null;
+        }
 
-            if (msg.type === 'ready') {
-              isConnectedRef.current = true;
-              setStatus('connected');
+        // 2) Connect DIRECTLY to the Gemini Live API with the ephemeral token.
+        // The SDK switches to the browser-friendly BidiGenerateContentConstrained
+        // endpoint with ?access_token= when the key starts with "auth_tokens/".
+        const ai = new GoogleGenAI({ apiKey: token, httpOptions: { apiVersion: 'v1alpha' } });
+        const systemInstruction = buildLiveSystemInstruction(snapshot);
 
-              const qItems = requirementsRef.current.map((r) => ({
-                name: r.name,
-                type: r.type,
-                total: Number(r.total) || 0,
-              }));
-              const qTotal = qItems.reduce((sum, item) => sum + item.total, 0);
+        const session = await ai.live.connect({
+          model: 'gemini-3.8-live',
+          config: {
+            responseModalities: [Modality.AUDIO],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: 'Zephyr' },
+              },
+            },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            systemInstruction,
+            tools: [{ functionDeclarations: LIVE_FUNCTION_DECLARATIONS }],
+          },
+          callbacks: {
+            onmessage: (message: LiveServerMessage) => {
+              const content = message.serverContent;
 
-              // Send instant full-app snapshot & trigger warm shopkeeper Welcome Note immediately
-              ws.send(
-                JSON.stringify({
-                  type: 'init',
-                  currentPath: pathnameRef.current,
-                  language: languageRef.current,
-                  quotationCount: reqCountRef.current,
-                  initialTopic,
-                  catalog: {
-                    marbles: instantMarbles,
-                    fixingMaterials: instantFixings,
-                    serviceProviders: instantProviders,
-                    representatives: defaultRepresentatives,
-                    partnerCompanies: defaultPartnerCompanies,
-                    costsConfig: instantCostsConfig,
-                    businessConfig: instantBusinessConfig,
-                    quotationItems: qItems,
-                    quotationTotalPKR: qTotal,
-                  },
-                })
-              );
-
-              // Refresh latest live Firestore prices, providers, reps, partners & build/renovation rates silently
-              Promise.all([
-                getMarbles().catch(() => null),
-                getFixingMaterials().catch(() => null),
-                getServiceProviders().catch(() => null),
-                getRepresentatives().catch(() => null),
-                getPartnerCompanies().catch(() => null),
-                getBuildYourHomeRatesConfig().catch(() => null),
-                getRenovationRatesConfig().catch(() => null),
-              ]).then(
-                ([
-                  freshMarbles,
-                  freshFixings,
-                  freshProviders,
-                  freshReps,
-                  freshPartners,
-                  freshBuild,
-                  freshRenovation,
-                ]) => {
-                  if (ws.readyState === WebSocket.OPEN) {
-                    ws.send(
-                      JSON.stringify({
-                        type: 'catalog_sync',
-                        catalog: {
-                          marbles: freshMarbles || instantMarbles,
-                          fixingMaterials: freshFixings || instantFixings,
-                          serviceProviders: freshProviders || instantProviders,
-                          representatives: freshReps || defaultRepresentatives,
-                          partnerCompanies: freshPartners || defaultPartnerCompanies,
-                          buildYourHome: freshBuild || undefined,
-                          renovation: freshRenovation || undefined,
-                        },
-                      })
-                    );
-                  }
-                }
-              );
-
-              // Start mic streaming once Gemini Live session is ready
-              if (micStream) {
-                const InputAudioCtx =
-                  window.AudioContext ||
-                  (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-                const inCtx = new InputAudioCtx({ sampleRate: 16000 });
-                inputAudioCtxRef.current = inCtx;
-
-                const source = inCtx.createMediaStreamSource(micStream);
-                const processor = inCtx.createScriptProcessor(4096, 1, 1);
-                processorRef.current = processor;
-
-                source.connect(processor);
-                processor.connect(inCtx.destination);
-
-                processor.onaudioprocess = (e) => {
-                  if (!isConnectedRef.current || isMutedRef.current) return;
-                  if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-
-                  const rawChannel = e.inputBuffer.getChannelData(0);
-                  const downsampled = downsampleFloat32To16k(rawChannel, inCtx.sampleRate);
-                  const base64 = float32ToPcm16Base64(downsampled);
-                  wsRef.current.send(JSON.stringify({ type: 'audio', audio: base64 }));
-                };
+              if (content?.inputTranscription?.text) {
+                appendTranscript('user', content.inputTranscription.text);
               }
-            } else if (msg.type === 'audio' && msg.audio) {
-              playPcm24kChunk(msg.audio);
-            } else if (msg.type === 'interrupted') {
-              stopAudioPlayback();
-            } else if (msg.type === 'inputTranscript' && msg.text) {
-              appendTranscript('user', msg.text);
-            } else if (msg.type === 'outputTranscript' && msg.text) {
-              appendTranscript('assistant', msg.text);
-            } else if (msg.type === 'ui_action') {
-              if (msg.action === 'navigate' && msg.url) {
-                setLastNavLabel(languageRef.current === 'ur' ? msg.labelUr : msg.labelEn);
-                if (msg.guideTopic) {
-                  setActiveGuide(getPortalGuide(msg.guideTopic));
-                }
-                const targetUrl = String(msg.url);
+              if (content?.outputTranscription?.text) {
+                appendTranscript('assistant', content.outputTranscription.text);
+              }
 
-                // Work out the scroll target even when the server did not send
-                // one: a #hash in the URL, or the home-page category row for
-                // focusCategory.
-                let scrollTarget = msg.scrollTarget ? String(msg.scrollTarget) : undefined;
-                if (!scrollTarget && typeof window !== 'undefined') {
-                  try {
-                    const parsed = new URL(targetUrl, window.location.origin);
-                    if (parsed.hash && parsed.hash.length > 1) {
-                      scrollTarget = parsed.hash.slice(1);
-                    } else if (msg.focusCategory) {
-                      scrollTarget = `category-${String(msg.focusCategory)
-                        .toLowerCase()
-                        .replace(/[^a-z0-9]+/g, '-')
-                        .replace(/^-+|-+$/g, '')}`;
-                    }
-                  } catch {
-                    // keep scrollTarget undefined; the page itself still scrolls where it can
-                  }
+              for (const part of content?.modelTurn?.parts ?? []) {
+                if (part.inlineData?.data) {
+                  playPcm24kChunk(part.inlineData.data);
                 }
+              }
 
-                // Same-page navigation (e.g. home -> home category row): keep
-                // the viewport where our scroll helper puts it instead of
-                // letting Next.js jump back to the top first.
-                let isSamePath = false;
+              if (content?.interrupted) stopAudioPlayback();
+
+              if (message.toolCall?.functionCalls?.length) {
+                const responses = message.toolCall.functionCalls.map((call) =>
+                  executeToolCall(call)
+                );
                 try {
-                  isSamePath =
-                    new URL(targetUrl, window.location.origin).pathname === pathnameRef.current;
+                  liveSessionRef.current?.sendToolResponse({ functionResponses: responses });
                 } catch {
-                  isSamePath = false;
+                  // session closed mid-response
                 }
-                if (isSamePath) {
-                  router.push(targetUrl, { scroll: false });
-                } else {
-                  router.push(targetUrl);
-                }
-
-                // Scroll the target into view (retries while the page renders)
-                // and highlight it briefly, like the calculator voice guide does.
-                if (scrollTarget) {
-                  scrollNavTargetIntoView(scrollTarget);
-                }
-
-                // Minimize the drawer on every navigation the assistant makes,
-                // so the opened page/product is unobstructed in front of the
-                // customer (previously this only happened on small screens or
-                // product-detail pages, so on desktop the drawer hid the page).
-                if (msg.openLightbox || msg.shouldMinimizeDrawer) {
-                  setIsDrawerOpen(false);
-                }
-              } else if (msg.action === 'show_products' && Array.isArray(msg.products)) {
-                setActiveProducts(msg.products);
-                // Warm the product pages now: the assistant usually navigates
-                // to one of these right after showing them, so prefetching here
-                // makes the page open instantly instead of waiting on a network
-                // fetch after the spoken name.
-                msg.products.slice(0, 6).forEach((p: { id?: unknown }) => {
-                  const pid = typeof p?.id === 'string' ? p.id : '';
-                  if (pid) {
-                    try {
-                      router.prefetch(`/product-detail/${encodeURIComponent(pid)}`);
-                    } catch {
-                      // prefetch is best-effort only
-                    }
-                  }
-                });
-              } else if (msg.action === 'show_app_info') {
-                setActiveAppInfo({
-                  chemicals: Array.isArray(msg.chemicals) ? msg.chemicals : [],
-                  serviceProviders: Array.isArray(msg.serviceProviders) ? msg.serviceProviders : [],
-                  representatives: Array.isArray(msg.representatives) ? msg.representatives : [],
-                });
-              } else if (msg.action === 'show_comparison' && msg.comparison) {
-                setActiveComparison(msg.comparison);
-              } else if (msg.action === 'show_guide' && msg.topic) {
-                setActiveGuide(getPortalGuide(msg.topic));
-              } else if (msg.action === 'set_language' && (msg.language === 'ur' || msg.language === 'en')) {
-                setLanguage(msg.language);
               }
-            } else if (msg.type === 'error') {
-              setErrorMessage(msg.message || 'Live voice session encountered an error.');
-              setStatus('error');
-            } else if (msg.type === 'closed') {
-              cleanupSession();
-            }
-          } catch {
-            // ignore malformed frame
-          }
-        };
+            },
+            onerror: () => {
+              if (!isConnectedRef.current) {
+                setErrorMessage(
+                  languageRef.current === 'ur'
+                    ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
+                    : 'Could not connect to Live Voice server. Please try again.'
+                );
+                setStatus('error');
+              }
+            },
+            onclose: () => {
+              if (isConnectedRef.current) {
+                cleanupSession();
+              }
+            },
+          },
+        });
+        liveSessionRef.current = session;
 
-        ws.onerror = () => {
-          setErrorMessage(
-            languageRef.current === 'ur'
+        isConnectedRef.current = true;
+        setStatus('connected');
+
+        // Refresh latest live Firestore prices, providers, reps, partners &
+        // build/renovation rates silently into the snapshot the tools read.
+        Promise.all([
+          getMarbles().catch(() => null),
+          getFixingMaterials().catch(() => null),
+          getServiceProviders().catch(() => null),
+          getRepresentatives().catch(() => null),
+          getPartnerCompanies().catch(() => null),
+          getBuildYourHomeRatesConfig().catch(() => null),
+          getRenovationRatesConfig().catch(() => null),
+        ]).then(
+          ([
+            freshMarbles,
+            freshFixings,
+            freshProviders,
+            freshReps,
+            freshPartners,
+            freshBuild,
+            freshRenovation,
+          ]) => {
+            const snap = snapshotRef.current;
+            if (!snap) return;
+            if (Array.isArray(freshMarbles) && freshMarbles.length > 0) {
+              snap.marbles = freshMarbles as unknown as CatalogMarble[];
+            }
+            if (Array.isArray(freshFixings) && freshFixings.length > 0) {
+              snap.fixingMaterials = freshFixings as unknown as CatalogFixing[];
+            }
+            if (Array.isArray(freshProviders) && freshProviders.length > 0) {
+              snap.serviceProviders = freshProviders as unknown as CatalogServiceProvider[];
+            }
+            if (Array.isArray(freshReps) && freshReps.length > 0) {
+              snap.representatives = freshReps as unknown as CatalogRepresentative[];
+            }
+            if (Array.isArray(freshPartners) && freshPartners.length > 0) {
+              snap.partnerCompanies = freshPartners as unknown as CatalogPartnerCompany[];
+            }
+            if (freshBuild) snap.buildYourHome = freshBuild;
+            if (freshRenovation) snap.renovation = freshRenovation;
+          }
+        );
+
+        // Start mic streaming once the Live session is ready
+        if (micStream) {
+          startMicStreaming(micStream);
+        }
+
+        // Foreground starts greet the customer at once. Background auto-start
+        // stays silent until the first tap (see sendWelcomePrompt).
+        if (!background) {
+          sendWelcomePrompt(initialTopic);
+        }
+      } catch (err: any) {
+        const isTokenFailure = err?.message === 'TOKEN_FETCH_FAILED';
+        const isAbort = err?.name === 'AbortError';
+        if (isAbort) {
+          setStatus('idle');
+          return;
+        }
+        setErrorMessage(
+          isTokenFailure
+            ? languageRef.current === 'ur'
+              ? 'لائیو وائس سروس سے رابطہ نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
+              : 'Could not reach the Live Voice service. Please try again.'
+            : languageRef.current === 'ur'
               ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
               : 'Could not connect to Live Voice server. Please try again.'
-          );
-          setStatus('error');
-        };
-
-        ws.onclose = () => {
-          if (isConnectedRef.current) {
-            cleanupSession();
-          }
-        };
-      } catch (err: any) {
-        setErrorMessage(err?.message || 'Failed to initialize Live Voice session.');
+        );
         setStatus('error');
       }
     },
     [
       appendTranscript,
       cleanupSession,
+      executeToolCall,
       playPcm24kChunk,
-      router,
-      setLanguage,
+      sendWelcomePrompt,
+      startMicStreaming,
       status,
       stopAudioPlayback,
     ]
   );
 
-  // Auto-connect if visitor previously opted in and browser mic permission is already granted
+  // Auto-connect on mount: the session is live as soon as the app opens.
+  // Background mode connects silently (no drawer, no welcome yet) — the
+  // welcome card stays as the single tap that resumes audio and greets.
   useEffect(() => {
     if (isInternalPortal || autoConnectAttemptedRef.current) return;
     if (typeof window === 'undefined') return;
-    if (localStorage.getItem('stone_expert_live_autostart') !== 'true') return;
 
     autoConnectAttemptedRef.current = true;
-    if (navigator.permissions?.query) {
-      navigator.permissions
-        .query({ name: 'microphone' as PermissionName })
-        .then((perm) => {
-          if (perm.state === 'granted') {
-            startLiveSession();
-          }
-        })
-        .catch(() => {});
-    }
+    startLiveSession(undefined, { background: true });
   }, [isInternalPortal, startLiveSession]);
 
   const handleSendText = (e: React.FormEvent) => {
@@ -747,13 +947,20 @@ export function GeminiLiveConcierge() {
     if (!trimmed) return;
     setTextInput('');
 
-    if (status !== 'connected' || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+    if (status !== 'connected' || !liveSessionRef.current) {
       startLiveSession(trimmed);
       return;
     }
 
     appendTranscript('user', trimmed);
-    wsRef.current.send(JSON.stringify({ type: 'text', text: trimmed }));
+    try {
+      liveSessionRef.current.sendClientContent({
+        turns: [{ role: 'user', parts: [{ text: trimmed }] }],
+        turnComplete: true,
+      });
+    } catch {
+      // session closed; the next send retries via startLiveSession
+    }
   };
 
   const toggleMute = () => {
@@ -775,9 +982,12 @@ export function GeminiLiveConcierge() {
 
   return (
     <>
-      {/* Welcome Note Prompt Card on first portal entry */}
+      {/* Welcome Note Prompt Card on first portal entry.
+          It also stays visible while a background auto-start session is live
+          but silent: that one tap resumes audio output and greets. It hides
+          only while connecting (silent) or once dismissed. */}
       <AnimatePresence>
-        {!isDrawerOpen && !isWelcomeDismissed && status === 'idle' && (
+        {!isDrawerOpen && !isWelcomeDismissed && status !== 'connecting' && (
           <motion.div
             initial={{ opacity: 0, y: 24, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -853,7 +1063,7 @@ export function GeminiLiveConcierge() {
       </AnimatePresence>
 
       {/* Compact Floating Trigger Pill when Welcome Card is dismissed or Drawer is minimized */}
-      {!isDrawerOpen && (isWelcomeDismissed || status !== 'idle') && (
+      {!isDrawerOpen && isWelcomeDismissed && (
         <div className="fixed bottom-4 left-4 z-50">
           <Button
             type="button"
@@ -862,6 +1072,11 @@ export function GeminiLiveConcierge() {
                 startLiveSession();
               } else {
                 setIsDrawerOpen(true);
+                // Opening a live-but-silent background session is a user
+                // gesture: greet now so the customer hears the Welcome Note.
+                if (status === 'connected' && !welcomeSentRef.current) {
+                  sendWelcomePrompt();
+                }
               }
             }}
             className={cn(
@@ -1379,9 +1594,16 @@ export function GeminiLiveConcierge() {
                       key={q.label}
                       type="button"
                       onClick={() => {
-                        if (status === 'connected' && wsRef.current?.readyState === WebSocket.OPEN) {
+                        if (status === 'connected' && liveSessionRef.current) {
                           appendTranscript('user', q.msg);
-                          wsRef.current.send(JSON.stringify({ type: 'text', text: q.msg }));
+                          try {
+                            liveSessionRef.current.sendClientContent({
+                              turns: [{ role: 'user', parts: [{ text: q.msg }] }],
+                              turnComplete: true,
+                            });
+                          } catch {
+                            // session closed; the next tap retries
+                          }
                         } else {
                           startLiveSession(q.msg);
                         }
