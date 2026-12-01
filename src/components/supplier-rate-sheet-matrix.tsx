@@ -1368,7 +1368,12 @@ export function SupplierRateSheetMatrix({
               </div>
             )}
 
-            {mode !== 'supplier' && isAlMajeed && onResetOfficialAlMajeed && (
+            {/* HIDDEN 2026-12-01 at Garcia's request: the "Official Sheet Re-sync" button
+                overwrote ALL Al Majeed rates with the hardcoded 21-10-2026 list with no
+                confirmation, wiping stones added later (Baltic Red, Black Granite).
+                The button is kept in code but never rendered (false && ...).
+                To bring it back, remove the leading "false &&" AND add a confirmation dialog first. */}
+            {false && mode !== 'supplier' && isAlMajeed && onResetOfficialAlMajeed && (
               <Button
                 type="button"
                 variant="ghost"

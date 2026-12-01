@@ -36,7 +36,8 @@ import {
   Activity, 
   Layers, 
   Ruler,
-  Flame
+  Flame,
+  ImageIcon
 } from 'lucide-react';
 import { formatSaleBadgeText } from '@/lib/utils';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
@@ -668,6 +669,17 @@ export default function ProductDetailPage() {
                       <Link href={`/order/${stoneItem.id}`}>
                         <ShoppingCart className="h-4 w-4" />
                         <span>{language === 'ur' ? 'مکمل کوٹیشن پیج' : 'Full Quotation Page'}</span>
+                      </Link>
+                    </Button>
+                    <Button
+                      asChild
+                      variant="outline"
+                      size="lg"
+                      className="font-bold h-12 rounded-xl gap-2 text-sm border-amber-500/60"
+                    >
+                      <Link href={`/visualizer?marble=${stoneItem.id}`}>
+                        <ImageIcon className="h-4 w-4" />
+                        <span>{language === 'ur' ? 'اپنی تصویر پر دیکھیں' : 'See on Your Photo'}</span>
                       </Link>
                     </Button>
                   </>

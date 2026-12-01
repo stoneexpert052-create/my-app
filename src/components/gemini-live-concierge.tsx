@@ -167,6 +167,53 @@ function base64ToPcm24kFloat32(base64: string): Float32Array {
 
 const HIDDEN_PREFIXES = ['/dashboard', '/admin', '/representative', '/supplier'];
 
+// Scroll a navigation target into view and highlight it briefly (same amber
+// ring the calculator voice guide uses), retrying while the page is still
+// rendering. Needed because home-page category rows use
+// content-visibility:auto: their position shifts as sections render in, so a
+// single scrollIntoView fired 260ms after navigation lands on estimated
+// layout and the customer is left looking at the header instead of the row.
+// Only scrolls when the target is actually out of view, and stops once its
+// position is stable, so it never fights the user's own scrolling.
+function scrollNavTargetIntoView(targetId: string) {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const deadline = Date.now() + 4000;
+  let highlighted = false;
+  let lastTop: number | null = null;
+  let stableTicks = 0;
+  const tick = () => {
+    const el = document.getElementById(targetId) as HTMLElement | null;
+    if (!el) {
+      if (Date.now() < deadline) window.setTimeout(tick, 300);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const inView = rect.top >= 0 && rect.top < window.innerHeight * 0.8;
+    if (!inView) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      lastTop = null;
+      stableTicks = 0;
+    } else {
+      if (lastTop !== null && Math.abs(rect.top - lastTop) < 4) {
+        stableTicks += 1;
+      } else {
+        stableTicks = 0;
+      }
+      lastTop = rect.top;
+      if (stableTicks >= 1 && !highlighted) {
+        highlighted = true;
+        el.classList.add('ring-2', 'ring-amber-500', 'ring-offset-2');
+        window.setTimeout(() => {
+          el.classList.remove('ring-2', 'ring-amber-500', 'ring-offset-2');
+        }, 2200);
+        return;
+      }
+    }
+    if (Date.now() < deadline) window.setTimeout(tick, 300);
+  };
+  tick();
+}
+
 export function GeminiLiveConcierge() {
   const pathname = usePathname() || '/';
   const router = useRouter();
@@ -554,31 +601,73 @@ export function GeminiLiveConcierge() {
                 if (msg.guideTopic) {
                   setActiveGuide(getPortalGuide(msg.guideTopic));
                 }
-                router.push(msg.url);
+                const targetUrl = String(msg.url);
 
-                // Ensure same-page scroll targets (e.g. Imported Marble row or Products grid) scroll cleanly into view
-                if (msg.scrollTarget && typeof document !== 'undefined') {
-                  const targetId = String(msg.scrollTarget);
-                  setTimeout(() => {
-                    const el = document.getElementById(targetId);
-                    if (el) {
-                      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                // Work out the scroll target even when the server did not send
+                // one: a #hash in the URL, or the home-page category row for
+                // focusCategory.
+                let scrollTarget = msg.scrollTarget ? String(msg.scrollTarget) : undefined;
+                if (!scrollTarget && typeof window !== 'undefined') {
+                  try {
+                    const parsed = new URL(targetUrl, window.location.origin);
+                    if (parsed.hash && parsed.hash.length > 1) {
+                      scrollTarget = parsed.hash.slice(1);
+                    } else if (msg.focusCategory) {
+                      scrollTarget = `category-${String(msg.focusCategory)
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, '-')
+                        .replace(/^-+|-+$/g, '')}`;
                     }
-                  }, 260);
+                  } catch {
+                    // keep scrollTarget undefined; the page itself still scrolls where it can
+                  }
                 }
 
-                // Auto-minimize drawer on small screens or full-screen photo/product navigation
-                // so the stone photo/page opens unobstructed right in front of the customer
-                if (
-                  typeof window !== 'undefined' &&
-                  (msg.openLightbox ||
-                    (msg.shouldMinimizeDrawer &&
-                      (window.innerWidth < 1024 || String(msg.url).startsWith('/product-detail/'))))
-                ) {
+                // Same-page navigation (e.g. home -> home category row): keep
+                // the viewport where our scroll helper puts it instead of
+                // letting Next.js jump back to the top first.
+                let isSamePath = false;
+                try {
+                  isSamePath =
+                    new URL(targetUrl, window.location.origin).pathname === pathnameRef.current;
+                } catch {
+                  isSamePath = false;
+                }
+                if (isSamePath) {
+                  router.push(targetUrl, { scroll: false });
+                } else {
+                  router.push(targetUrl);
+                }
+
+                // Scroll the target into view (retries while the page renders)
+                // and highlight it briefly, like the calculator voice guide does.
+                if (scrollTarget) {
+                  scrollNavTargetIntoView(scrollTarget);
+                }
+
+                // Minimize the drawer on every navigation the assistant makes,
+                // so the opened page/product is unobstructed in front of the
+                // customer (previously this only happened on small screens or
+                // product-detail pages, so on desktop the drawer hid the page).
+                if (msg.openLightbox || msg.shouldMinimizeDrawer) {
                   setIsDrawerOpen(false);
                 }
               } else if (msg.action === 'show_products' && Array.isArray(msg.products)) {
                 setActiveProducts(msg.products);
+                // Warm the product pages now: the assistant usually navigates
+                // to one of these right after showing them, so prefetching here
+                // makes the page open instantly instead of waiting on a network
+                // fetch after the spoken name.
+                msg.products.slice(0, 6).forEach((p: { id?: unknown }) => {
+                  const pid = typeof p?.id === 'string' ? p.id : '';
+                  if (pid) {
+                    try {
+                      router.prefetch(`/product-detail/${encodeURIComponent(pid)}`);
+                    } catch {
+                      // prefetch is best-effort only
+                    }
+                  }
+                });
               } else if (msg.action === 'show_app_info') {
                 setActiveAppInfo({
                   chemicals: Array.isArray(msg.chemicals) ? msg.chemicals : [],

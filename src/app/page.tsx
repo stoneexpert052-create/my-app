@@ -465,19 +465,46 @@ export default function Home() {
       const targetId = getCategoryDomId(matchedCat);
       setHighlightedCategory(matchedCat);
 
-      const scrollTimer = window.setTimeout(() => {
-        const el = document.getElementById(targetId) || document.getElementById('products-showcase');
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      // Category rows use content-visibility:auto, so one scroll right after
+      // navigation lands on estimated layout and drifts as sections render.
+      // Re-scroll until the row is actually in view and its position is stable.
+      let stopped = false;
+      let lastTop: number | null = null;
+      let stableTicks = 0;
+      const startedAt = Date.now();
+      const tick = () => {
+        if (stopped) return;
+        const el =
+          document.getElementById(targetId) || document.getElementById('products-showcase');
+        if (!el) {
+          if (Date.now() - startedAt < 4000) window.setTimeout(tick, 300);
+          return;
         }
-      }, 120);
+        const rect = el.getBoundingClientRect();
+        const inView = rect.top >= 0 && rect.top < window.innerHeight * 0.8;
+        if (!inView) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          lastTop = null;
+          stableTicks = 0;
+        } else {
+          if (lastTop !== null && Math.abs(rect.top - lastTop) < 4) {
+            stableTicks += 1;
+          } else {
+            stableTicks = 0;
+          }
+          lastTop = rect.top;
+          if (stableTicks >= 1) return;
+        }
+        if (Date.now() - startedAt < 4000) window.setTimeout(tick, 300);
+      };
+      tick();
 
       const clearTimer = window.setTimeout(() => {
         setHighlightedCategory((prev) => (prev === matchedCat ? null : prev));
       }, 3800);
 
       return () => {
-        window.clearTimeout(scrollTimer);
+        stopped = true;
         window.clearTimeout(clearTimer);
       };
     }
@@ -1759,6 +1786,35 @@ export default function Home() {
                     Italian diamond grinding, epoxy resin filling, crystallization, and mirror-shine marble and granite polish in Islamabad and Rawalpindi for new builds and floor restoration.
                   </p>
                 </article>
+              </div>
+            </div>
+          </section>
+
+          {/* Photo Visualizer banner — try any marble on a photo of your own room */}
+          <section
+            aria-label="Try marble on your photo"
+            className="w-full py-10 md:py-14 border-t border-border/60"
+          >
+            <div className="container mx-auto px-4 md:px-6 max-w-6xl">
+              <div className="rounded-2xl border-2 border-amber-500/60 bg-amber-50/60 dark:bg-amber-950/20 p-6 md:p-8 flex flex-col md:flex-row items-start md:items-center gap-5">
+                <div className="flex-1 space-y-2">
+                  <h2 className="font-headline text-2xl md:text-3xl font-extrabold tracking-tight">
+                    {language === 'ur'
+                      ? 'اپنی تصویر پر ماربل آزمائیں'
+                      : 'Try Marble on Your Own Photo'}
+                  </h2>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    {language === 'ur'
+                      ? 'اپنے فرش، کچن، وینٹی یا فرنٹ کی تصویر ڈالیں اور دیکھیں کہ آپ کا پسندیدہ ماربل اس پر کیسا لگے گا — پہلے دیکھیں، پھر خریدیں۔'
+                      : 'Upload a photo of your floor, kitchen, vanity or front elevation and see how your favourite marble looks on it — see it first, then buy.'}
+                  </p>
+                </div>
+                <Button asChild size="lg" className="font-bold h-12 rounded-xl gap-2 text-base shrink-0">
+                  <Link href="/visualizer">
+                    <WandSparkles className="h-5 w-5" />
+                    <span>{language === 'ur' ? 'ابھی آزمائیں' : 'Try It Now'}</span>
+                  </Link>
+                </Button>
               </div>
             </div>
           </section>

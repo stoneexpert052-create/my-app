@@ -1696,6 +1696,10 @@ interface CuttingOptimizerProProps {
   onBackToHome?: () => void;
   onOpenMaterialPicker?: () => void;
   resumeSavedSession?: boolean;
+  // 3-step wizard mode (2026-12-01): when true the optimizer shows one simple step at a
+  // time (1 slab & sizes, 2 cutting layout, 3 bill) instead of the full workstation.
+  // Calculation logic, prices and formulas are NOT changed by this flag.
+  wizardMode?: boolean;
   onSendToManualOrder?: (payload: {
     materialName: string;
     lotId: string;
@@ -1725,27 +1729,31 @@ export function CuttingOptimizerPro({
   onBackToHome,
   onOpenMaterialPicker,
   resumeSavedSession = false,
+  wizardMode = false,
   onSendToManualOrder,
 }: CuttingOptimizerProProps) {
   const { toast } = useToast();
   const [unit, setUnit] = useState<UnitType>('in');
 
-  // 1. Stock Slab State (Default 110 x 60 as mentioned by user example!)
+  // 1. Stock Slab State — Wizard (2026-12-01): EMPTY by default. No demo material,
+  // no demo size, no demo rate. The user picks a real slab first; "Next" stays
+  // disabled until material + size + rate are filled in. (Old defaults were
+  // 'Ziarat White / Statuario Veined Slab', 110x60, qty 6, rate 450.)
   const [slabConfig, setSlabConfig] = useState<StockSlabConfig>(() => ({
     materialName:
       initialCustomSlabLabel ||
       initialMarble?.name ||
-      'Ziarat White / Statuario Veined Slab',
-    lotId: initialMarble ? `LOT-${initialMarble.id.slice(0, 8).toUpperCase()}` : 'LOT-2026-A1',
-    length: initialCustomSlabLength || 110, // 110 inches length
-    width: initialCustomSlabWidth || 60, // 60 inches width
-    quantity: 6, // Block slabs count (supports 1 to 50+)
+      '',
+    lotId: initialMarble ? `LOT-${initialMarble.id.slice(0, 8).toUpperCase()}` : '',
+    length: initialCustomSlabLength || 0,
+    width: initialCustomSlabWidth || 0,
+    quantity: 1, // Neutral minimum (not demo data) — user changes it in Step 1.
     kerf: 0.15,
     edgeTrim: 0.5,
     minOffcutLength: 12,
     minOffcutWidth: 12,
     ratePerSqFt:
-      Number(initialVariant?.salePrice || initialVariant?.price || initialMarble?.variants?.[0]?.price) || 450,
+      Number(initialVariant?.salePrice || initialVariant?.price || initialMarble?.variants?.[0]?.price) || 0,
   }));
 
   // Master Default Slab Image + Per-Slab Individual Overrides (for 1..50 slabs in a block!)
@@ -1758,8 +1766,8 @@ export function CuttingOptimizerPro({
     initialCustomSlabLabel
       ? `${initialCustomSlabLabel} (${initialCustomSlabLength || 110}×${initialCustomSlabWidth || 60})`
       : initialMarble?.name
-      ? `${initialMarble.name} (110×60)`
-      : 'Ziarat White Veined Slab (110×60)'
+      ? `${initialMarble.name}`
+      : ''
   );
   // Master Frame Calibration State
   const [masterFrameScale, setMasterFrameScale] = useState<number>(initialCustomFrameScale ?? 100);
@@ -1838,7 +1846,7 @@ export function CuttingOptimizerPro({
   const [cadLang, setCadLang] = useState<'en' | 'ur'>('en');
   const [simpleMainScreen, setSimpleMainScreen] = useState<
     'floor_planner' | 'slab_cutter' | 'stock_slabs' | 'excel_bill'
-  >('floor_planner');
+  >(wizardMode ? 'slab_cutter' : 'floor_planner');
   const tr = (en: string, ur: string) =>
     cadLang === 'ur'
       ? ur
@@ -1856,9 +1864,9 @@ export function CuttingOptimizerPro({
     'select_move' | 'add_piece' | 'mark_crack'
   >('select_move');
   const [quickPartLabel, setQuickPartLabel] = useState<string>('Custom Cut Piece');
-  const [quickPartLen, setQuickPartLen] = useState<number>(48);
-  const [quickPartWid, setQuickPartWid] = useState<number>(24);
-  const [quickPartQty, setQuickPartQty] = useState<number>(2);
+  const [quickPartLen, setQuickPartLen] = useState<number>(0);
+  const [quickPartWid, setQuickPartWid] = useState<number>(0);
+  const [quickPartQty, setQuickPartQty] = useState<number>(0);
 
   // Floor Fixing & Interactive Room Bookmatch Setter State (Diagram #2)
   const [floorColsCount, setFloorColsCount] = useState<number>(2);
@@ -1903,44 +1911,36 @@ export function CuttingOptimizerPro({
   const [bmOffsetY, setBmOffsetY] = useState<number>(50);
 
   // 2. Required Parts / Cutting List State (2D Slab Cutting & Bookmatch Floor/Wall Layout)
-  const [parts, setParts] = useState<CutPartInput[]>([
-    {
-      id: 'part-1',
-      label: 'Main Bookmatch Floor Slab',
-      length: 52,
-      width: 28,
-      quantity: 6,
-      allowRotation: false,
-      isBookmatchedPair: true,
-      installZone: 'floor',
-      priority: 'high',
-      color: PART_PALETTE[3],
-    },
-    {
-      id: 'part-2',
-      label: 'Room Floor Slab',
-      length: 48,
-      width: 24,
-      quantity: 4,
-      allowRotation: false,
-      isBookmatchedPair: false,
-      installZone: 'floor',
-      priority: 'high',
-      color: PART_PALETTE[0],
-    },
-    {
-      id: 'part-3',
-      label: 'Stair Step / Border',
-      length: 48,
-      width: 12,
-      quantity: 6,
-      allowRotation: true,
-      isBookmatchedPair: false,
-      installZone: 'stairs',
-      priority: 'normal',
-      color: PART_PALETTE[2],
-    },
-  ]);
+  // Wizard (2026-12-01): NO pre-filled demo cut pieces. The user adds real pieces
+  // in Step 1. (Old defaults: Main Bookmatch Floor Slab 52x28 x6, Room Floor Slab
+  // 48x24 x4, Stair Step 48x12 x6.) The optimizer engine handles an empty list
+  // (all summary totals are 0 until pieces are added).
+  const [parts, setParts] = useState<CutPartInput[]>([]);
+
+  // =====================================================================
+  // 3-STEP WIZARD STATE (wizardMode only, 2026-12-01)
+  // Step 1 = slab & sizes (+ cut pieces), Step 2 = cutting layout,
+  // Step 3 = bill. Only the visible section changes — the calculation
+  // engine, prices and formulas below are untouched.
+  // =====================================================================
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
+  const [wizardShowFloor, setWizardShowFloor] = useState<boolean>(false);
+  // "Next" from Step 1 stays disabled until a real slab + sizes + rate
+  // are entered AND at least one cut piece exists.
+  const slabReady =
+    slabConfig.materialName.trim() !== '' &&
+    slabConfig.length > 0 &&
+    slabConfig.width > 0 &&
+    slabConfig.quantity > 0 &&
+    slabConfig.ratePerSqFt > 0;
+  const piecesReady = parts.length > 0;
+
+  // Keep the visible screen in sync with the wizard step.
+  useEffect(() => {
+    if (!wizardMode) return;
+    setSimpleMainScreen(wizardStep === 3 ? 'excel_bill' : 'slab_cutter');
+    setActiveResultTab(wizardStep === 3 ? 'bom' : 'dual_diagrams');
+  }, [wizardMode, wizardStep]);
 
   // Workstation UI States: Default isLeftDockCollapsed = false so Step 1 (Stock Slab) and Step 2 (Cutting Pieces) are clearly visible!
   const [isLeftDockCollapsed, setIsLeftDockCollapsed] = useState<boolean>(false);
@@ -2023,7 +2023,8 @@ export function CuttingOptimizerPro({
   const stockJsonImportRef = useRef<HTMLInputElement>(null);
 
   // Multi-Stock Combination State (ایک سے زائد سٹاک جمع کرنے کا سسٹم)
-  const [selectedMultiStockIds, setSelectedMultiStockIds] = useState<string[]>([
+  // Wizard (2026-12-01): no demo lot pre-selected for multi-stock combine.
+  const [selectedMultiStockIds, setSelectedMultiStockIds] = useState<string[]>(wizardMode ? [] : [
     'stock-default-zw-104',
   ]);
   // Collapsible Quick Templates in Step 2 so buttons aren't cluttered
@@ -2172,9 +2173,9 @@ export function CuttingOptimizerPro({
   // ============================================================================
   // ROPE-LIGHT BOOKMATCHED STAIRCASE (روپ لائٹ بک میچ سیڑھی: سٹیپ + لٹک + رائزر) STATES
   // ============================================================================
-  const [stairStepsCount, setStairStepsCount] = useState<number>(16);
+  const [stairStepsCount, setStairStepsCount] = useState<number>(0);
   const [stairTreadDepth, setStairTreadDepth] = useState<number>(12);
-  const [stairStepLength, setStairStepLength] = useState<number>(42);
+  const [stairStepLength, setStairStepLength] = useState<number>(0);
   const [stairHasRopeLightLatak, setStairHasRopeLightLatak] = useState<boolean>(true);
   const [stairLatakHeight, setStairLatakHeight] = useState<number>(2);
   const [stairLatakFront, setStairLatakFront] = useState<boolean>(true);
@@ -2512,6 +2513,9 @@ export function CuttingOptimizerPro({
   useEffect(() => {
     if (initialCustomSlabImageUrl) return;
     if (initialMarble && !resumeSavedSession) return;
+    // Wizard (2026-12-01): start empty unless the parent explicitly resumes a
+    // saved session — otherwise an old demo slab would come back on every visit.
+    if (wizardMode && !resumeSavedSession) return;
     let mounted = true;
     loadStoneCutProjectFromIDB<{
       slabConfig?: StockSlabConfig;
@@ -2526,7 +2530,8 @@ export function CuttingOptimizerPro({
       if (saved.slabImageUrl) setSlabImageUrl(saved.slabImageUrl);
       if (saved.slabImageSourceLabel) setSlabImageSourceLabel(saved.slabImageSourceLabel);
       if (saved.slabOverrides) setSlabOverrides(saved.slabOverrides);
-      if (saved.simpleMainScreen) setSimpleMainScreen(saved.simpleMainScreen);
+      // Wizard: the visible screen always follows the wizard step, never a saved tab.
+      if (saved.simpleMainScreen && !wizardMode) setSimpleMainScreen(saved.simpleMainScreen);
       if (saved.cadLang) setCadLang(saved.cadLang);
       setIdbSavedAt('Restored from IndexedDB');
     });
@@ -4289,7 +4294,7 @@ export function CuttingOptimizerPro({
   // ============================================================================
   // COMPUTER AUTO-SAVE & EXCEL BILLING SYSTEM (سلیب سائز، ریٹ، کٹنگ، پالش اور ایج پروفائل بلنگ + کمپیوٹر آٹو سیو)
   // ============================================================================
-  const [billCustomerName, setBillCustomerName] = useState<string>('ماربل کٹنگ و پالش کسٹمر بل');
+  const [billCustomerName, setBillCustomerName] = useState<string>('');
   const [billCustomerPhone, setBillCustomerPhone] = useState<string>('');
   const [cuttingRatePerRft, setCuttingRatePerRft] = useState<number>(35);
   const [polishRatePerSqFt, setPolishRatePerSqFt] = useState<number>(60);
@@ -4905,6 +4910,84 @@ export function CuttingOptimizerPro({
         className="hidden"
       />
 
+      {/* =====================================================================
+          3-STEP WIZARD HEADER (wizardMode only, 2026-12-01)
+          Step 1: slab & sizes — Step 2: cutting layout — Step 3: bill.
+          Only the visible section changes; all calculations stay the same.
+         ===================================================================== */}
+      {wizardMode &&
+        fullscreenTarget !== 'slab_diagram' &&
+        fullscreenTarget !== 'floor_diagram' && (
+          <div className="mb-3 rounded-xl border border-emerald-500/40 bg-slate-900 text-white shadow-lg print:hidden">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+              <span className="text-xs font-extrabold text-emerald-300">
+                {tr('Cutting Wizard', 'کٹنگ وزرڈ')}
+              </span>
+              {(
+                [
+                  { n: 1 as const, label: tr('1. Slab & Sizes', '1. سلیب اور سائز') },
+                  { n: 2 as const, label: tr('2. Cutting Layout', '2. کٹنگ لے آؤٹ') },
+                  { n: 3 as const, label: tr('3. Bill', '3. بل') },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.n}
+                  type="button"
+                  disabled={s.n > 1 && !(slabReady && piecesReady)}
+                  onClick={() => setWizardStep(s.n)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-extrabold transition-all cursor-pointer ${
+                    wizardStep === s.n
+                      ? 'bg-emerald-600 border-emerald-300 text-white shadow'
+                      : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-emerald-500/60'
+                  } disabled:opacity-40 disabled:cursor-not-allowed`}
+                >
+                  {s.label}
+                </button>
+              ))}
+              <div className="ms-auto flex flex-wrap items-center gap-2">
+                {wizardStep === 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setWizardShowFloor((v) => !v)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-xs font-bold text-slate-200 hover:border-amber-500/60 cursor-pointer"
+                  >
+                    {wizardShowFloor
+                      ? tr('Hide Floor Layout', 'فلور لے آؤٹ چھپائیں')
+                      : tr('Floor Layout (optional)', 'فلور لے آؤٹ (اختیاری)')}
+                  </button>
+                )}
+                {wizardStep > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setWizardStep((wizardStep - 1) as 1 | 2 | 3)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-xs font-extrabold text-slate-200 hover:border-emerald-500/60 cursor-pointer"
+                  >
+                    {tr('← Back', '← واپس')}
+                  </button>
+                )}
+                {wizardStep < 3 && (
+                  <button
+                    type="button"
+                    disabled={!(slabReady && piecesReady)}
+                    onClick={() => setWizardStep((wizardStep + 1) as 1 | 2 | 3)}
+                    className="px-4 py-1.5 rounded-lg border border-emerald-300 bg-emerald-600 text-xs font-extrabold text-white shadow cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {tr('Next →', 'آگے →')}
+                  </button>
+                )}
+              </div>
+            </div>
+            {wizardStep === 1 && !(slabReady && piecesReady) && (
+              <div className="px-3 pb-2 text-[11px] text-amber-300">
+                {tr(
+                  'Fill in the slab material, size and rate, and add at least one cut piece to continue.',
+                  'آگے بڑھنے کے لیے سلیب کا مٹیریل، سائز اور ریٹ لکھیں اور کم از کم ایک کٹ پیس شامل کریں۔'
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
       {/* Dedicated Top Fullscreen Control Bar when Fullscreen Mode is Active */}
       {isFullscreen && (
         <div className="sticky top-0 z-50 mb-4 rounded-lg border border-sky-500/40 bg-slate-900/95 backdrop-blur px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-lg print:hidden">
@@ -5184,7 +5267,11 @@ export function CuttingOptimizerPro({
           {/* Row 2: SLIM AUTOCAD WORKSPACE MODE STRIP */}
           <div
             className={`px-3 bg-slate-900 flex flex-wrap items-center justify-between gap-2 ${
-              simpleMainScreen === 'floor_planner' ? 'py-1' : 'py-1.5'
+              wizardMode
+                ? 'hidden'
+                : simpleMainScreen === 'floor_planner'
+                  ? 'py-1'
+                  : 'py-1.5'
             }`}
           >
             <div className="flex flex-wrap items-center gap-1.5">
@@ -5293,9 +5380,9 @@ export function CuttingOptimizerPro({
          ===================================================================== */}
       <div
         className={
-          simpleMainScreen === 'floor_planner' &&
-          fullscreenTarget !== 'slab_diagram' &&
-          fullscreenTarget !== 'floor_diagram'
+          ((simpleMainScreen === 'floor_planner' || (wizardMode && wizardShowFloor)) &&
+            fullscreenTarget !== 'slab_diagram' &&
+            fullscreenTarget !== 'floor_diagram')
             ? 'mb-1 block'
             : 'hidden'
         }
@@ -5496,7 +5583,8 @@ export function CuttingOptimizerPro({
         {simpleMainScreen === 'slab_cutter' &&
           !isLeftDockCollapsed &&
           fullscreenTarget !== 'slab_diagram' &&
-          fullscreenTarget !== 'floor_diagram' && (
+          fullscreenTarget !== 'floor_diagram' &&
+          (!wizardMode || wizardStep === 1) && (
             <aside
               dir={cadLang === 'ur' ? 'rtl' : 'ltr'}
               className="w-full lg:w-[var(--cad-sidebar-w)] shrink-0 rounded-xl border-2 border-slate-700/90 bg-slate-900 text-white shadow-xl overflow-hidden lg:sticky lg:top-2 lg:max-h-[calc(100vh-1rem)] flex flex-col print:hidden"
@@ -7019,7 +7107,8 @@ export function CuttingOptimizerPro({
         {simpleMainScreen === 'slab_cutter' &&
           !isLeftDockCollapsed &&
           fullscreenTarget !== 'slab_diagram' &&
-          fullscreenTarget !== 'floor_diagram' && (
+          fullscreenTarget !== 'floor_diagram' &&
+          (!wizardMode || wizardStep === 2) && (
             <div
               onMouseDown={() => setIsDraggingSidebarSplitter(true)}
               title={tr('Drag to resize sidebar width', 'سائیڈ بار کا سائز کم یا زیادہ کرنے کے لیے کھینچیں')}
@@ -7030,7 +7119,8 @@ export function CuttingOptimizerPro({
           )}
 
         {/* MAIN FULL-WIDTH CUTTING OPTIMIZER SCREEN (مین کٹنگ آپٹیمائزر کی بڑی سکرین) */}
-        <div className="flex-1 min-w-0 w-full space-y-3">
+        {/* Wizard: hidden on Step 1 (only the slab dock shows there). */}
+        <div className={wizardMode && wizardStep === 1 ? 'hidden' : 'flex-1 min-w-0 w-full space-y-3'}>
           {/* Slim Sidebar Toggle & Cut Piece Quick Chips Bar */}
           {simpleMainScreen === 'slab_cutter' &&
             fullscreenTarget !== 'slab_diagram' &&
@@ -7190,7 +7280,12 @@ export function CuttingOptimizerPro({
 
                 <div className="rounded-lg border border-slate-800 bg-slate-900 p-3 text-white">
                   <div className="text-[11px] text-slate-400 font-medium">
-                    {tr('Stone + Cutting Total', 'پتھر + کٹنگ کل بل')}
+                    {wizardMode
+                      ? tr(
+                          'Stone + Cutting (partial — full total in Step 3)',
+                          'پتھر + کٹنگ (جزوی — مکمل بل قدم 3 میں)'
+                        )
+                      : tr('Stone + Cutting Total', 'پتھر + کٹنگ کل بل')}
                   </div>
                   <div className="mt-1 flex items-baseline justify-between">
                     <span className="text-lg font-bold font-mono tabular-nums text-slate-100">

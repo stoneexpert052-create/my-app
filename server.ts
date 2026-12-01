@@ -689,7 +689,8 @@ function resolveRoute(
   marbleId?: string,
   searchQuery?: string,
   displayMode?: 'full_view' | 'scroll_to_row',
-  openLightbox?: boolean
+  openLightbox?: boolean,
+  area?: string
 ) {
   const visibleMarbles = (snapshot.marbles || []).filter((m) => !m.isHidden);
   let matchedMarble: CatalogMarble | undefined;
@@ -737,6 +738,33 @@ function resolveRoute(
       url: `/product-detail/${encodeURIComponent(resolvedMarbleId)}${openLightbox ? '?lightbox=1' : ''}`,
       labelUr: `${stoneName} — مکمل صفحہ و تصویر`,
       labelEn: `${stoneName} — Full Details & Photo`,
+      guideTopic: 'catalog',
+      scrollTarget: undefined as string | undefined,
+      focusCategory: undefined as string | undefined,
+      shouldMinimizeDrawer: true,
+    };
+  }
+
+  if (routeKey === 'visualizer') {
+    const validAreas = ['flooring', 'kitchen', 'vanity', 'front', 'feature_wall'];
+    const areaKey = validAreas.includes((area || '').toLowerCase())
+      ? (area as string).toLowerCase()
+      : 'flooring';
+    const areaLabelUr: Record<string, string> = {
+      flooring: 'فرش',
+      kitchen: 'کچن ٹاپ',
+      vanity: 'وینٹی ٹاپ',
+      front: 'فرنٹ ایلیویشن',
+      feature_wall: 'فیچر وال',
+    };
+    const stoneName = matchedMarble?.name || searchQuery?.trim() || resolvedMarbleId;
+    const params = new URLSearchParams();
+    params.set('marble', resolvedMarbleId);
+    params.set('area', areaKey);
+    return {
+      url: `/visualizer?${params.toString()}`,
+      labelUr: `${stoneName} — اپنی تصویر پر ${areaLabelUr[areaKey]} پر آزمائیں`,
+      labelEn: `Try ${stoneName} on your photo`,
       guideTopic: 'catalog',
       scrollTarget: undefined as string | undefined,
       focusCategory: undefined as string | undefined,
@@ -966,14 +994,14 @@ function resolveAdminRoute(routeKey: string) {
 const navigateToPageTool: FunctionDeclaration = {
   name: 'navigate_to_page',
   description:
-    'Immediately navigates the customer browser to any requested Stone Expert page: product_detail, any category strip/grid, tools & chemicals (/products?tab=tool_chemical), services (/services), representatives (/representatives), AI expert (/expert/[id]), any calculator, comparison, build_your_home, renovation, our_work, track_order, brochure, or contact.',
+    'Immediately navigates the customer browser to any requested Stone Expert page: product_detail, any category strip/grid, tools & chemicals (/products?tab=tool_chemical), services (/services), representatives (/representatives), AI expert (/expert/[id]), photo visualizer (/visualizer), any calculator, comparison, build_your_home, renovation, our_work, track_order, brochure, or contact.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       route: {
         type: Type.STRING,
         description:
-          'Target key: product_detail, imported_marble, local_marble, granite, imported_granite, tiles, corian, facade, mdm, artificial_stone, limestone, inlay, antique, vanity, sale, products, chemicals, services, service_providers, representatives, expert, calculator_simple, calculator_floor, calculator_kitchen, calculator_vanity, calculator_stairs, calculator_window, calculator_labor, compare, build_your_home, renovation, our_work, track_order, contact, brochure, price_list, privacy, terms, home.',
+          'Target key: product_detail, imported_marble, local_marble, granite, imported_granite, tiles, corian, facade, mdm, artificial_stone, limestone, inlay, antique, vanity, sale, products, chemicals, services, service_providers, representatives, expert, calculator_simple, calculator_floor, calculator_kitchen, calculator_vanity, calculator_stairs, calculator_window, calculator_labor, compare, build_your_home, renovation, our_work, track_order, contact, brochure, price_list, privacy, terms, home, visualizer.',
       },
       marbleId: {
         type: Type.STRING,
@@ -991,6 +1019,11 @@ const navigateToPageTool: FunctionDeclaration = {
       openLightbox: {
         type: Type.BOOLEAN,
         description: 'Set true on product_detail when customer asks to view photo full-screen.',
+      },
+      area: {
+        type: Type.STRING,
+        description:
+          'For route "visualizer": which area of the customer photo the marble goes on — flooring, kitchen, vanity, front, or feature_wall.',
       },
     },
     required: ['route'],
@@ -1324,13 +1357,15 @@ You have FULL access to EVERYTHING inside the Stone Expert app:
 2. ALL Fixing Chemicals, Adhesives, Epoxy, Grout, Polishing Pads & Tools (/products?tab=tool_chemical).
 3. ALL Active Service Providers: Marble & Tile Fixers, Diamond Polishers, and Suzuki Drivers along with their exact job rates & phone numbers (/services).
 4. Regional Representatives & Free Site Visit Booking (/representatives).
-5. Build Your Home Estimator (/build-your-home), Home Renovation Services (/renovation), Completed Work Portfolio (/our-work), Live Order Tracking (/track-order), AI Stone Expert Visualizer (/expert/[id]), Company Brochure & Printable Price List (/brochure), Contact/Branches (/contact).
+5. Build Your Home Estimator (/build-your-home), Home Renovation Services (/renovation), Completed Work Portfolio (/our-work), Live Order Tracking (/track-order), AI Stone Expert Visualizer (/expert/[id]), Company Brochure & Printable Price List (/brochure), Contact/Branches (/contact), Photo Visualizer — try any marble on a photo of the customer's own room (/visualizer).
 6. All 7 Cost Calculators (Simple, Floor, Kitchen, Vanity, Stairs, Window Sill, Labor) + Material Comparison (/order/[id]/compare) + Edge profile, cutout, wastage, and delivery charges.
 7. The customer's live screen path and Quotation Cart (\`inspect_current_context\`).
 
 TOOL USAGE INSTRUCTIONS:
 - Whenever the customer asks about ANY stone, chemical, tool, fixer, polisher, or representative: call \`search_catalog\` (and/or \`get_app_overview\`) to fetch 100% live rates, stock status, and contacts.
 - Whenever they want to see a specific stone or open its picture: call \`search_catalog\` then IMMEDIATELY \`navigate_to_page\` with \`route: "product_detail"\` + \`marbleId\`.
+- Call \`navigate_to_page\` BEFORE you say the stone or page name out loud, so the page opens while you are still speaking — never let the customer hear the name first and then wait for the page.
+- Whenever the customer wants to see how a stone looks in their own home: call \`search_catalog\` then \`navigate_to_page\` with \`route: "visualizer"\` + \`marbleId\` + \`area\` (flooring, kitchen, vanity, front, feature_wall) BEFORE saying the stone name, and offer: "کیا آپ اپنی تصویر پر یہ ماربل لگا کر دیکھنا چاہیں گے؟" (Would you like to see this marble on a photo of your room?)
 - Whenever they ask for chemicals/tools, fixers/services, representatives, build your home, renovation, track order, brochure, or calculators: call \`navigate_to_page\` with the exact matching route (\`chemicals\`, \`services\`, \`representatives\`, \`build_your_home\`, \`renovation\`, \`our_work\`, \`track_order\`, \`brochure\`, \`contact\`, etc.).
 - Whenever they ask "میرے کوٹیشن میں کیا ہے؟" or "اس صفحے پر کیا ہے؟": call \`inspect_current_context\`.
 
@@ -1500,7 +1535,8 @@ ${fullSummary}
                   args.marbleId ? String(args.marbleId) : undefined,
                   args.searchQuery ? String(args.searchQuery) : undefined,
                   displayMode,
-                  openLightbox
+                  openLightbox,
+                  args.area ? String(args.area) : undefined
                 );
                 currentPath = resolved.url;
                 sendSafe({

@@ -87,6 +87,11 @@ export default function AdminSupplierDetailPage() {
   const [bulkProfitRatio, setBulkProfitRatio] = useState<number>(15);
   const [applyingBulk, setApplyingBulk] = useState<boolean>(false);
 
+  // SAFETY (2026-12-01, Garcia's request): the "Bulk Cost Price Calculator" LOWERS
+  // supplier costs (the opposite direction from "Apply Markup"), so it stays hidden
+  // behind an "Advanced" disclosure (collapsed by default) and needs a confirmation.
+  const [showAdvancedCostTools, setShowAdvancedCostTools] = useState<boolean>(false);
+
   // Product Rate Editing Local State (selling price)
   const [editedProductRates, setEditedProductRates] = useState<{ [materialId: string]: string }>({});
   const [updatingProductId, setUpdatingProductId] = useState<string | null>(null);
@@ -186,6 +191,16 @@ export default function AdminSupplierDetailPage() {
     } finally {
       setApplyingBulk(false);
     }
+  };
+
+  // SAFETY (2026-12-01): confirm before lowering costs — states plainly that this
+  // LOWERS supplier costs (it does not raise prices) and how many rates it can change.
+  const handleBulkProfitRatioApplyConfirmed = () => {
+    const rateCount = supplier?.rates?.length ?? 0;
+    const ok = window.confirm(
+      `⚠️ احتیاط! یہ بٹن سپلائر کی لاگت (cost) کم کر دے گا — یہ قیمت بڑھانے والا بٹن نہیں ہے۔\n\nیہ ${supplier?.name ?? 'اس سپلائر'} کے ${rateCount} ریٹس تک کی لاگت کو موجودہ ایپ قیمت سے ${bulkProfitRatio}% کم کر کے دوبارہ لکھ دے گا۔\n\n(English: This LOWERS supplier costs for up to ${rateCount} rates to ${bulkProfitRatio}% below the current app price. It does NOT raise prices.)\n\nجاری رکھیں؟`
+    );
+    if (ok) void handleBulkProfitRatioApply();
   };
 
   // Update a single catalog/product price directly in the database
@@ -1326,8 +1341,11 @@ export default function AdminSupplierDetailPage() {
                     </div>
                   </div>
 
-                  {/* Option 2: Overwrite Supplier Costs */}
-                  <div className="p-3 bg-slate-950/40 rounded-lg border border-slate-800 space-y-3 flex flex-col justify-between">
+                  {/* Option 2: Overwrite Supplier Costs — SAFETY (2026-12-01): hidden behind an
+                      "Advanced" disclosure (collapsed by default) at Garcia's request. This tool
+                      LOWERS supplier costs, the opposite direction from "Apply Markup". */}
+                  {showAdvancedCostTools ? (
+                  <div className="p-3 bg-slate-950/40 rounded-lg border border-amber-500/40 space-y-3 flex flex-col justify-between">
                     <div className="space-y-1">
                       <h3 className="text-xs font-black text-indigo-400 flex items-center gap-1.5 uppercase tracking-wider">
                         <Percent className="h-4 w-4 text-indigo-400" />
@@ -1335,6 +1353,9 @@ export default function AdminSupplierDetailPage() {
                       </h3>
                       <p className="text-[10px] text-slate-400 font-medium leading-relaxed">
                         Overwrite supplier cost rates to guarantee a set profit ratio below current store selling prices.
+                      </p>
+                      <p className="text-[10px] text-amber-400 font-bold leading-relaxed">
+                        ⚠️ احتیاط: یہ لاگت کم کرتا ہے، قیمت نہیں بڑھاتا — Apply کرنے سے پہلے تصدیق مانگی جائے گی۔
                       </p>
                     </div>
 
@@ -1374,7 +1395,7 @@ export default function AdminSupplierDetailPage() {
                       <Button
                         type="button"
                         disabled={applyingBulk}
-                        onClick={handleBulkProfitRatioApply}
+                        onClick={handleBulkProfitRatioApplyConfirmed}
                         className="h-7 text-[10px] font-black bg-indigo-600 hover:bg-indigo-700 text-white shrink-0 px-2.5"
                       >
                         {applyingBulk ? (
@@ -1385,7 +1406,29 @@ export default function AdminSupplierDetailPage() {
                         Apply Costs
                       </Button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedCostTools(false)}
+                      className="text-[10px] text-slate-500 hover:text-slate-300 underline self-start"
+                    >
+                      چھپائیں / Hide advanced tools
+                    </button>
                   </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedCostTools(true)}
+                      className="p-3 bg-slate-950/40 rounded-lg border border-dashed border-slate-700 text-left space-y-1 hover:border-amber-500/50"
+                    >
+                      <span className="text-xs font-black text-amber-400 flex items-center gap-1.5">
+                        <Lock className="h-3.5 w-3.5" />
+                        ▸ Advanced / ایڈوانسڈ — لاگت بدلنے والے اوزار
+                      </span>
+                      <span className="block text-[10px] text-slate-400 font-medium leading-relaxed">
+                        یہ اوزار سپلائر کی لاگت کم کرتے ہیں (قیمت نہیں بڑھاتے) — غلطی سے دبانے سے بچنے کے لیے چھپائے گئے ہیں۔
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
 

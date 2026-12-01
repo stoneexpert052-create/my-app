@@ -35,7 +35,7 @@ import {
   extractThicknessFromRate,
   parseStoneNameAndSize
 } from '@/components/supplier-rate-sheet-matrix';
-import { CuttingOptimizerPro } from '@/components/cutting-optimizer-pro';
+import { CuttingOptimizerWizard } from '@/components/cutting-optimizer-wizard';
 import type { Marble } from '@/lib/types';
 import { 
   Check, 
@@ -1619,7 +1619,7 @@ function SupplierPortalContent() {
           </div>
 
           <div className="rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 shadow-2xl">
-            <CuttingOptimizerPro
+            <CuttingOptimizerWizard
               marbles={allMarbles}
               onBackToHome={() => setActiveTab('rates')}
               onCancel={() => setActiveTab('rates')}

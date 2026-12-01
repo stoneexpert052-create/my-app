@@ -2724,12 +2724,19 @@ export default function ManageStockPage() {
                 onApplyStoreMarkup={async (pct) => {
                   const res = await applySupplierMarkupToApp(viewingSupplierProducts.id, pct);
                   if (res.success) {
+                    // Show the REAL counts (2026-12-01): never a blanket "all rates updated".
                     toast({
                       title: "ایپ کے ریٹس اپ ڈیٹ ہو گئے! 🚀",
-                      description: `${viewingSupplierProducts.name} کے تمام ریٹس پر +${pct}% مارک اپ لگا کر ایپ کی قیمتیں اپ ڈیٹ کر دی گئیں۔`
+                      description: `${viewingSupplierProducts.name}: ${res.updatedCount} ریٹس اپ ڈیٹ ہوئے، ${res.skipped.length} چھوڑے گئے (کوئی مماثل پروڈکٹ نہیں)۔`
                     });
                     const updatedMarbles = await getMarbles();
                     setMarbles(updatedMarbles);
+                  } else {
+                    toast({
+                      title: "Markup failed",
+                      description: res.message,
+                      variant: "destructive"
+                    });
                   }
                 }}
                 onResetOfficialAlMajeed={async () => {

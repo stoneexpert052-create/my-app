@@ -281,8 +281,13 @@ export default function ManageRepresentativesPage() {
   };
 
   const handleClearAll = async () => {
-    if (!confirm('کیا آپ واقعی تمام نمائندے ہٹانا چاہتے ہیں؟ (Are you sure you want to remove all representatives?)'))
-      return;
+    // SAFETY (2026-12-01, Garcia's request): typed confirmation — deleting EVERY
+    // representative and their portal access must never happen from one tap.
+    // The admin must type DELETE to proceed.
+    const typed = window.prompt(
+      'خبردار! یہ عمل تمام نمائندے اور ان کا پورٹل رسائی ہمیشہ کے لیے ختم کر دے گا۔\n\n(Warning: this will permanently delete ALL representatives and their portal access.)\n\nجاری رکھنے کے لیے DELETE لکھیں اور OK دبائیں:'
+    );
+    if (typed === null || typed.trim().toUpperCase() !== 'DELETE') return;
     try {
       await clearAllRepresentatives();
       setRepresentatives([]);

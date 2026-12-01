@@ -2698,7 +2698,7 @@ export function getAlMajeedRates(): SupplierRate[] {
 export async function applySupplierMarkupToApp(
   supplierId?: string,
   markupPercentage: number = 15
-): Promise<{ success: boolean; updatedCount: number; message: string }> {
+): Promise<{ success: boolean; updatedCount: number; skipped: string[]; message: string }> {
   try {
     const currentMarbles = await getMarbles();
     const suppliers = await getSuppliers();
@@ -2707,18 +2707,27 @@ export async function applySupplierMarkupToApp(
       ? suppliers.find(s => s.id === supplierId || (s.name || '').toLowerCase().includes(supplierId.toLowerCase()))
       : suppliers.find(s => (s.name || '').toLowerCase().includes('al majeed') || s.id === 'al-majeed-marble-granite-factory');
 
-    const rates = targetSupplier?.rates || getAlMajeedRates();
+    // SAFETY (2026-12-01): never fall back to Al Majeed's rates when the requested
+    // supplier is not found — that silently applied another supplier's rates.
+    // Return an error instead so the admin sees nothing was changed.
+    if (supplierId && !targetSupplier) {
+      return { success: false, updatedCount: 0, skipped: [], message: `Supplier not found: ${supplierId}. No prices were changed.` };
+    }
+
+    const rates = targetSupplier?.rates;
     if (!rates || rates.length === 0) {
-      return { success: false, updatedCount: 0, message: "No rates found for supplier." };
+      return { success: false, updatedCount: 0, skipped: [], message: "No rates found for supplier." };
     }
 
     let updatedCount = 0;
+    const skipped: string[] = [];
     const updatedMarblesMap = new Map<string, Marble>();
 
     for (const r of rates) {
+      const label = r.materialName || r.materialId;
       const [mId, vId] = r.materialId.includes('_') ? r.materialId.split('_') : [r.materialId, r.materialId];
       const marble = currentMarbles.find(m => m.id === mId || m.id === r.materialId);
-      if (!marble || !marble.variants) continue;
+      if (!marble || !marble.variants) { skipped.push(label); continue; }
 
       const variant = marble.variants.find(v => v.id === vId || v.id === r.materialId);
       if (variant) {
@@ -2728,6 +2737,8 @@ export async function applySupplierMarkupToApp(
           updatedCount++;
           updatedMarblesMap.set(marble.id, marble);
         }
+      } else {
+        skipped.push(label);
       }
     }
 
@@ -2758,12 +2769,16 @@ export async function applySupplierMarkupToApp(
     return {
       success: true,
       updatedCount,
-      message: `Successfully applied +${markupPercentage}% markup on ${rates.length} rates from ${targetSupplier?.name || 'Al Majeed'}.`
+      skipped,
+      // Honest counts (2026-12-01): never claim "all rates updated" — report the
+      // real number updated and how many rates had no matching product.
+      message: `Applied +${markupPercentage}% markup from ${targetSupplier?.name || 'Al Majeed'}: ${updatedCount} price(s) updated, ${skipped.length} rate(s) skipped (no matching product).`
     };
   } catch (err: any) {
     return {
       success: false,
       updatedCount: 0,
+      skipped: [],
       message: err.message || "Failed to apply supplier markup"
     };
   }

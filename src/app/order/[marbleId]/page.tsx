@@ -68,7 +68,7 @@ import {
   type GuidedCalculatorType,
 } from '@/components/calculator-voice-guide';
 import { LaborQuoteCalculator } from '@/components/labor-quote-calculator';
-import { CuttingOptimizerPro } from '@/components/cutting-optimizer-pro';
+import { CuttingOptimizerWizard } from '@/components/cutting-optimizer-wizard';
 
 
 const filterCategories = [
@@ -1499,7 +1499,7 @@ export default function OrderPage() {
             </DialogHeader>
             <div className="overflow-y-auto flex-grow p-0 bg-slate-950">
               {isStandaloneOptimizerOpen && (
-                <CuttingOptimizerPro
+                <CuttingOptimizerWizard
                   marbles={marblesList}
                   initialMarble={selectorFilteredMarbles[0] || numberedMarbles[0]}
                   initialVariant={(selectorFilteredMarbles[0] || numberedMarbles[0])?.variants?.[0]}
@@ -2085,7 +2085,7 @@ export default function OrderPage() {
                                 case 'kitchen': return <KitchenDesigner {...commonProps} />;
                                 case 'vanity': return <VanityDesigner {...commonProps} />;
                                 case 'cutting-optimizer': return (
-                                  <CuttingOptimizerPro
+                                  <CuttingOptimizerWizard
                                     marbles={marblesList}
                                     initialMarble={editingRequirement.marble!}
                                     initialVariant={editingRequirement.variant!}
