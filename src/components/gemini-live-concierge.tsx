@@ -238,6 +238,10 @@ export function GeminiLiveConcierge() {
   const isInternalPortal = HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 
   const [status, setStatus] = useState<ConnectionStatus>('idle');
+  // Which connect step is in progress, shown in the welcome card while
+  // connecting so a stuck connect can be pinpointed live (mic prompt, token
+  // fetch, or the Live session itself).
+  const [connectPhase, setConnectPhase] = useState<'mic' | 'token' | 'connect' | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isWelcomeDismissed, setIsWelcomeDismissed] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -388,6 +392,7 @@ export function GeminiLiveConcierge() {
     welcomeSentRef.current = false;
 
     setStatus('idle');
+    setConnectPhase(null);
     setIsModelSpeaking(false);
   }, [stopAudioPlayback]);
 
@@ -740,20 +745,45 @@ export function GeminiLiveConcierge() {
         outputAudioCtxRef.current = outCtx;
         nextStartTimeRef.current = 0;
 
-        // Capture microphone at 16kHz (or downsample if hardware forces 44.1/48kHz)
+      setConnectPhase('mic');
+        // Capture microphone at 16kHz (or downsample if hardware forces 44.1/48kHz).
+        // Do NOT await the mic prompt unbounded: on first visit the browser
+        // shows a permission prompt, and while it sits unanswered getUserMedia
+        // never settles — the token fetch and the Live connect behind it stall
+        // too, until the 20s watchdog fires. Race it with an 8s timeout and
+        // continue without the mic (typing still works; retry re-asks).
         let micStream: MediaStream | null = null;
         try {
-          micStream = await navigator.mediaDevices.getUserMedia({
+          const micPromise = navigator.mediaDevices.getUserMedia({
             audio: {
               echoCancellation: true,
               noiseSuppression: true,
               autoGainControl: true,
             },
           });
-          mediaStreamRef.current = micStream;
-          setMicAvailable(true);
-          if (typeof window !== 'undefined') {
-            localStorage.setItem('stone_expert_live_autostart', 'true');
+          // If the prompt is answered late, stop that stream — we already
+          // proceeded without it.
+          micPromise
+            .then((late) => {
+              if (late !== micStream) late.getTracks().forEach((track) => track.stop());
+            })
+            .catch(() => {});
+          micStream = await Promise.race([
+            micPromise,
+            new Promise<MediaStream | null>((resolve) =>
+              window.setTimeout(() => resolve(null), 8000)
+            ),
+          ]);
+          if (!micStream) {
+            setMicAvailable(false);
+            setIsMuted(true);
+            isMutedRef.current = true;
+          } else {
+            mediaStreamRef.current = micStream;
+            setMicAvailable(true);
+            if (typeof window !== 'undefined') {
+              localStorage.setItem('stone_expert_live_autostart', 'true');
+            }
           }
         } catch {
           setMicAvailable(false);
@@ -792,13 +822,23 @@ export function GeminiLiveConcierge() {
         };
         snapshotRef.current = snapshot;
 
+      setConnectPhase('token');
         // 1) Mint a short-lived ephemeral token (server-only; the API key never
         // leaves the server). Distinct error if the token service is unreachable.
+        // IMPORTANT: send a JSON body. An empty POST is rejected by the hosting
+        // frontend with HTTP 411 (verified live: empty POST -> 411, POST with
+        // '{}' -> 200 with a token). Sending no body here used to stall the
+        // connect until the 20s watchdog fired.
         const abort = new AbortController();
         tokenAbortRef.current = abort;
         let token: string;
         try {
-          const tokenRes = await fetch('/api/live-token', { method: 'POST', signal: abort.signal });
+          const tokenRes = await fetch('/api/live-token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+            signal: abort.signal,
+          });
           if (!tokenRes.ok) throw new Error('TOKEN_FETCH_FAILED');
           const data = (await tokenRes.json()) as { token?: unknown };
           if (typeof data.token !== 'string' || !data.token) throw new Error('TOKEN_FETCH_FAILED');
@@ -811,6 +851,7 @@ export function GeminiLiveConcierge() {
         // watchdog fired): stop here instead of connecting a stale session.
         if (gen !== connectGenRef.current || connectTimedOutRef.current) return;
 
+      setConnectPhase('connect');
         // 2) Connect DIRECTLY to the Gemini Live API with the ephemeral token.
         // The SDK switches to the browser-friendly BidiGenerateContentConstrained
         // endpoint with ?access_token= when the key starts with "auth_tokens/".
@@ -910,6 +951,7 @@ export function GeminiLiveConcierge() {
 
         isConnectedRef.current = true;
         setStatus('connected');
+        setConnectPhase(null);
 
         // Refresh latest live Firestore prices, providers, reps, partners &
         // build/renovation rates silently into the snapshot the tools read.
@@ -964,6 +1006,7 @@ export function GeminiLiveConcierge() {
           sendWelcomePrompt(initialTopic);
         }
       } catch (err: any) {
+        setConnectPhase(null);
         const isTokenFailure = err?.message === 'TOKEN_FETCH_FAILED';
         const isAbort = err?.name === 'AbortError';
         if (connectTimeoutRef.current) {
@@ -1104,7 +1147,17 @@ export function GeminiLiveConcierge() {
               <div className="mt-2.5 flex items-center gap-2 rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-2 text-[11px] font-semibold text-amber-200">
                 <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-amber-400" />
                 <span>
-                  {isUr ? 'لائیو وائس سے کنکشن قائم ہو رہا ہے...' : 'Connecting to Live Voice...'}
+                  {connectPhase === 'mic'
+                    ? isUr
+                      ? 'مائیک کی اجازت لی جا رہی ہے...'
+                      : 'Waiting for microphone permission...'
+                    : connectPhase === 'token'
+                      ? isUr
+                        ? 'وائس ٹوکن لیا جا رہا ہے...'
+                        : 'Getting voice token...'
+                      : isUr
+                        ? 'لائیو وائس سے کنکشن قائم ہو رہا ہے...'
+                        : 'Connecting to Live Voice...'}
                 </span>
               </div>
             )}
