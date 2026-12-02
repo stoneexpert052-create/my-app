@@ -30,6 +30,7 @@ import {
   normalizeSaleRibbonStyle,
   resolveSaleRibbonInlineStyle
 } from '@/lib/sale-ribbon-style';
+import { broadcastAppUpdate } from '@/lib/admin-actions';
 
 interface ActionConfirmationCardProps {
   proposal: AdminActionProposal;
@@ -166,7 +167,7 @@ export function ActionConfirmationCard({
           if (proposal.actionType === 'UPDATE_ORDER_STATUS') {
             window.dispatchEvent(new CustomEvent('orders_updated', { detail: data }));
           }
-          window.dispatchEvent(new CustomEvent('products_updated', { detail: data }));
+          broadcastAppUpdate('products_updated', data);
         }
         onExecuted?.(data);
       } else {

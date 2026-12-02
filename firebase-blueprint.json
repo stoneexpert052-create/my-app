@@ -218,7 +218,10 @@
                 "properties": {
                     "id": { "type": "string" },
                     "url": { "type": "string", "format": "uri" },
-                    "altText": { "type": "string" }
+                    "altText": { "type": "string", "maxLength": 140 },
+                    "description": { "type": "string", "maxLength": 500 },
+                    "price": { "type": "number" },
+                    "unit": { "type": "string" }
                 },
                 "required": ["id", "url"]
             }

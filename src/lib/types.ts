@@ -16,6 +16,7 @@ export type GalleryImage = {
   id: string;
   url: string;
   altText: string;
+  description?: string;
   price?: number;
   unit?: string;
 };
@@ -43,17 +44,21 @@ export type Marble = {
   gallery: GalleryImage[];
   isFeatured?: boolean;
   isHidden?: boolean;
+  isComingSoon?: boolean;
   unit?: string;
   rating?: number;
   reviews?: ProductReview[];
   onSale?: boolean;
   discount?: number; // Discount percentage (e.g., 10 for 10%) or fixed PKR
   discountType?: 'percentage' | 'fixed';
-  salePrice?: number;
+  salePrice?: number | null;
   saleBadgeText?: string; // e.g. "SALE 10% OFF" or "سیل"
   saleStartDate?: string;
   saleEndDate?: string;
   heroHighlightOnSale?: boolean; // When on sale, whether to display in hero banner carousel (defaults to true)
+  stockStatus?: 'in_stock' | 'out_of_stock' | 'limited_stock' | 'incoming' | string;
+  inStock?: boolean;
+  updatedAt?: string;
 };
 
 export type CalculationDetails = {
@@ -94,10 +99,14 @@ export type FixingMaterial = {
   onSale?: boolean;
   discount?: number;
   discountType?: 'percentage' | 'fixed';
-  salePrice?: number;
+  salePrice?: number | null;
   saleBadgeText?: string;
   heroHighlightOnSale?: boolean;
   isHidden?: boolean;
+  isComingSoon?: boolean;
+  stockStatus?: 'in_stock' | 'out_of_stock' | 'limited_stock' | 'incoming' | string;
+  inStock?: boolean;
+  updatedAt?: string;
 };
 
 export type RequirementType = 'simple' | 'floor' | 'stairs' | 'window-sill' | 'kitchen' | 'vanity' | 'cutting-optimizer' | 'fixing_material' | 'labor_quote';

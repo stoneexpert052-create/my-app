@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -87,6 +88,7 @@ function ExpertPortalContent() {
     image: null as string | null,
     imageFileName: '',
     altText: '',
+    description: '',
     price: '',
     unit: 'sqft'
   });
@@ -255,11 +257,13 @@ function ExpertPortalContent() {
   const handleAddGalleryImage = () => {
     if (!newGalleryImage.image) return;
     const priceNum = newGalleryImage.price ? Number(newGalleryImage.price) : undefined;
-    
+    const trimmedDescription = newGalleryImage.description.trim().slice(0, 500);
+
     const newImageItem: GalleryImage = {
       id: `img-${Date.now()}`,
       url: newGalleryImage.image,
-      altText: newGalleryImage.altText || 'Work showcase item',
+      altText: newGalleryImage.altText.trim().slice(0, 140) || 'Work sample',
+      ...(trimmedDescription ? { description: trimmedDescription } : {}),
       price: priceNum,
       unit: priceNum ? newGalleryImage.unit : undefined
     };
@@ -269,10 +273,20 @@ function ExpertPortalContent() {
       image: null,
       imageFileName: '',
       altText: '',
+      description: '',
       price: '',
       unit: 'sqft'
     });
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  // Update existing gallery item label fields
+  const handleUpdateGalleryItem = (imgId: string, field: 'altText' | 'description', value: string) => {
+    const maxLen = field === 'altText' ? 140 : 500;
+    const clamped = value.slice(0, maxLen);
+    setGallery(prev =>
+      prev.map(img => (img.id === imgId ? { ...img, [field]: clamped } : img))
+    );
   };
 
   // Delete Showcase Image
@@ -667,13 +681,27 @@ function ExpertPortalContent() {
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="img-alt">Description / Caption</Label>
+                      <Label htmlFor="img-alt">Short Title</Label>
                       <Input 
                         id="img-alt" 
                         value={newGalleryImage.altText}
+                        maxLength={140}
                         onChange={e => setNewGalleryImage(prev => ({ ...prev, altText: e.target.value }))}
                         placeholder="e.g. Living Room Polish Finish"
                         className="bg-slate-950 border-slate-800 text-white"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="img-description">Detailed Work Label</Label>
+                      <Textarea 
+                        id="img-description"
+                        value={newGalleryImage.description}
+                        maxLength={500}
+                        rows={3}
+                        onChange={e => setNewGalleryImage(prev => ({ ...prev, description: e.target.value }))}
+                        placeholder="Add full work details (marble type, polish grade, border work, sqft covered, or what is included in the rate)..."
+                        className="bg-slate-950 border-slate-800 text-white text-xs resize-y"
                       />
                     </div>
 
@@ -732,26 +760,54 @@ function ExpertPortalContent() {
                         No work photos uploaded yet. Upload beautiful pictures of your previous sites to gain trust!
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         {gallery.map(img => (
                           <div 
                             key={img.id} 
-                            className="bg-slate-950 border border-slate-800 rounded-lg overflow-hidden group hover:border-slate-700 transition-colors relative"
+                            className="bg-slate-950 border border-slate-800 rounded-lg overflow-hidden group hover:border-slate-700 transition-colors relative flex flex-col"
                           >
                             <div className="relative aspect-video w-full bg-slate-900">
                               {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={img.url} alt={img.altText} className="w-full h-full object-cover" />
+                              <img src={img.url} alt={img.altText || 'Work sample'} className="w-full h-full object-cover" />
                               <button 
+                                type="button"
                                 onClick={() => handleDeleteGalleryImage(img.id)}
                                 className="absolute top-1.5 right-1.5 h-6 w-6 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                                title="Remove photo"
                               >
                                 <X className="h-3.5 w-3.5" />
                               </button>
                             </div>
-                            <div className="p-3 space-y-1">
-                              <p className="text-xs font-semibold text-slate-200 truncate">{img.altText || "Work sample"}</p>
+                            <div className="p-3 space-y-2 flex-1 flex flex-col">
+                              <div className="space-y-1">
+                                <Label htmlFor={`title-${img.id}`} className="text-[10px] uppercase tracking-wider text-slate-400">
+                                  Title
+                                </Label>
+                                <Input
+                                  id={`title-${img.id}`}
+                                  value={img.altText || ''}
+                                  maxLength={140}
+                                  onChange={(e) => handleUpdateGalleryItem(img.id, 'altText', e.target.value)}
+                                  placeholder="Short title..."
+                                  className="h-8 text-xs bg-slate-900 border-slate-800 text-slate-100"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <Label htmlFor={`detail-${img.id}`} className="text-[10px] uppercase tracking-wider text-slate-400">
+                                  Detailed Label
+                                </Label>
+                                <Textarea
+                                  id={`detail-${img.id}`}
+                                  value={img.description || ''}
+                                  maxLength={500}
+                                  rows={2}
+                                  onChange={(e) => handleUpdateGalleryItem(img.id, 'description', e.target.value)}
+                                  placeholder="Describe material, finish, edge work, or what this rate includes..."
+                                  className="text-xs bg-slate-900 border-slate-800 text-slate-200 min-h-[58px] resize-y"
+                                />
+                              </div>
                               {img.price ? (
-                                <p className="text-[10px] font-mono text-indigo-400 font-bold">
+                                <p className="text-[10px] font-mono text-indigo-400 font-bold pt-0.5">
                                   Rs. {img.price} / {
                                     img.unit === 'sqft' ? 'Sq. Ft.' :
                                     img.unit === 'sqmeter' ? 'Sq. Meter' :
@@ -760,7 +816,7 @@ function ExpertPortalContent() {
                                   }
                                 </p>
                               ) : (
-                                <span className="text-[10px] text-slate-500 italic">No custom rate</span>
+                                <span className="text-[10px] text-slate-500 italic pt-0.5">No custom rate</span>
                               )}
                             </div>
                           </div>

@@ -33,7 +33,6 @@ export const metadata: Metadata = {
       { url: '/favicon.png', type: 'image/png', sizes: '48x48' },
       { url: '/icon-192.png', type: 'image/png', sizes: '192x192' },
       { url: '/icon-512.png', type: 'image/png', sizes: '512x512' },
-      { url: '/logo.svg', type: 'image/svg+xml' },
     ],
     shortcut: '/favicon.ico',
     apple: [
@@ -191,7 +190,7 @@ export default function RootLayout({
                 description:
                   'Leading marble factory and direct marble supplier in Islamabad, Rawalpindi and Pakistan offering latest marble prices, granite slabs, expert marble fixing, and Italian diamond marble & granite polishing.',
                 image: 'https://stoneexpert.net/icon-512.png',
-                logo: 'https://stoneexpert.net/logo.svg',
+                logo: 'https://stoneexpert.net/logo.png',
                 '@id': 'https://stoneexpert.net/#organization',
                 url: 'https://stoneexpert.net',
                 telephone: '+92-300-3634052',
@@ -292,7 +291,7 @@ export default function RootLayout({
         />
         {/* PWA Headers */}
         <link rel="manifest" href="/manifest.json" />
-        <meta name="theme-color" content="#0f172a" />
+        <meta name="theme-color" content="#18181b" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -301,7 +300,6 @@ export default function RootLayout({
         <link rel="icon" href="/favicon.png" type="image/png" sizes="48x48" />
         <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
         <link rel="icon" href="/icon-512.png" type="image/png" sizes="512x512" />
-        <link rel="icon" href="/logo.svg" type="image/svg+xml" />
         <link rel="shortcut icon" href="/favicon.ico" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
       </head>

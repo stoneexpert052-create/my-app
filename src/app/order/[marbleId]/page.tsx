@@ -2,6 +2,7 @@
 
 import { Header } from '@/components/header';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
@@ -54,21 +55,50 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useLanguage } from '@/context/language-context';
 import { cn } from '@/lib/utils';
 import RequirementCard from '@/components/requirement-card';
-import { edgeProfiles } from '@/components/order-form';
-import { useUser } from '@/firebase';
-
-import { VanityDesigner } from '@/components/vanity-designer';
-import { KitchenDesigner } from '@/components/kitchen-designer';
-import { StairDesigner } from '@/components/stair-designer';
-import { OrderForm } from '@/components/order-form';
-import { FloorPlanner } from '@/components/floor-planner';
-import { SimpleCalculator } from '@/components/simple-calculator';
 import {
   CalculatorVoiceGuide,
   type GuidedCalculatorType,
 } from '@/components/calculator-voice-guide';
-import { LaborQuoteCalculator } from '@/components/labor-quote-calculator';
-import { CuttingOptimizerWizard } from '@/components/cutting-optimizer-wizard';
+import { useUser } from '@/firebase';
+
+const OrderCalcFallback = () => (
+  <div className="p-8 text-center text-sm text-muted-foreground animate-pulse">
+    Loading tool...
+  </div>
+);
+
+const VanityDesigner = dynamic(
+  () => import('@/components/vanity-designer').then((m) => m.VanityDesigner),
+  { ssr: false, loading: OrderCalcFallback }
+);
+const KitchenDesigner = dynamic(
+  () => import('@/components/kitchen-designer').then((m) => m.KitchenDesigner),
+  { ssr: false, loading: OrderCalcFallback }
+);
+const StairDesigner = dynamic(
+  () => import('@/components/stair-designer').then((m) => m.StairDesigner),
+  { ssr: false, loading: OrderCalcFallback }
+);
+const OrderForm = dynamic(
+  () => import('@/components/order-form').then((m) => m.OrderForm),
+  { ssr: false, loading: OrderCalcFallback }
+);
+const FloorPlanner = dynamic(
+  () => import('@/components/floor-planner').then((m) => m.FloorPlanner),
+  { ssr: false, loading: OrderCalcFallback }
+);
+const SimpleCalculator = dynamic(
+  () => import('@/components/simple-calculator').then((m) => m.SimpleCalculator),
+  { ssr: false, loading: OrderCalcFallback }
+);
+const LaborQuoteCalculator = dynamic(
+  () => import('@/components/labor-quote-calculator').then((m) => m.LaborQuoteCalculator),
+  { ssr: false, loading: OrderCalcFallback }
+);
+const CuttingOptimizerPro = dynamic(
+  () => import('@/components/cutting-optimizer-pro').then((m) => m.CuttingOptimizerPro),
+  { ssr: false, loading: OrderCalcFallback }
+);
 
 
 const filterCategories = [
@@ -103,7 +133,7 @@ export default function OrderPage() {
   const { t } = useLanguage();
   const { user } = useUser();
   const [letterheadUrl, setLetterheadUrl] = useState(config.letterheadUrl);
-  const [logoUrl, setLogoUrl] = useState(config.logoUrl || '');
+  const [logoUrl, setLogoUrl] = useState(config.logoUrl || '/logo.png');
   const [categories, setCategories] = useState<string[]>(() => config.categoryOrder);
   const [calcCategories, setCalcCategories] = useState<Record<string, string[]> | null>(null);
   const [selectorSearch, setSelectorSearch] = useState('');
@@ -1499,7 +1529,7 @@ export default function OrderPage() {
             </DialogHeader>
             <div className="overflow-y-auto flex-grow p-0 bg-slate-950">
               {isStandaloneOptimizerOpen && (
-                <CuttingOptimizerWizard
+                <CuttingOptimizerPro
                   marbles={marblesList}
                   initialMarble={selectorFilteredMarbles[0] || numberedMarbles[0]}
                   initialVariant={(selectorFilteredMarbles[0] || numberedMarbles[0])?.variants?.[0]}
@@ -1655,7 +1685,7 @@ export default function OrderPage() {
                       /* Beautiful Stone Expert Header for live view / print when plain */
                       <div className="w-full px-8 pt-8 pb-6 border-b-2 flex items-center justify-between bg-white shrink-0" style={{ borderColor: '#dfb96c' }}>
                         <div className="flex items-center gap-4">
-                          <Icons.logo src={logoUrl} alt="Logo" className="h-16 w-16 shrink-0 object-contain shadow-md rounded-full bg-[#0f172a] p-1" />
+                          <Icons.logo src={logoUrl} alt="Logo" className="h-16 w-16 shrink-0 object-contain shadow-md rounded-full" />
                           <div>
                             <h1 className="text-3xl font-black tracking-wider leading-none font-sans" style={{ color: '#dfb96c' }}>STONE EXPERT</h1>
                             <p className="text-xs font-bold uppercase tracking-widest text-slate-500 mt-1">Imported & Local Marble & Granite</p>
@@ -1747,7 +1777,13 @@ export default function OrderPage() {
                                     <Card>
                                     <CardHeader>
                                         <div className="flex items-center gap-4">
-                                            <Image src={selectedMarble.imageUrl} alt={selectedMarble.name} width={48} height={48} className="rounded-md object-cover" />
+                                            {selectedMarble.imageUrl && selectedMarble.imageUrl.trim() ? (
+                                              <Image src={selectedMarble.imageUrl} alt={selectedMarble.name} width={48} height={48} className="rounded-md object-cover" referrerPolicy="no-referrer" />
+                                            ) : (
+                                              <div className="h-12 w-12 rounded-md bg-slate-900 border border-amber-500/30 flex items-center justify-center text-[8px] font-bold text-amber-300 text-center px-1 shrink-0">
+                                                Coming Soon
+                                              </div>
+                                            )}
                                             <div>
                                                 <CardTitle>Step 2: Add Quantity</CardTitle>
                                                 <CardDescription>
@@ -1789,7 +1825,13 @@ export default function OrderPage() {
                                    <Card>
                                       <CardHeader>
                                         <div className="flex items-center gap-4">
-                                            {selectedMarble && <Image src={selectedMarble.imageUrl} alt={selectedMarble.name} width={48} height={48} className="rounded-md object-cover" />}
+                                            {selectedMarble && (selectedMarble.imageUrl && selectedMarble.imageUrl.trim() ? (
+                                              <Image src={selectedMarble.imageUrl} alt={selectedMarble.name} width={48} height={48} className="rounded-md object-cover" referrerPolicy="no-referrer" />
+                                            ) : (
+                                              <div className="h-12 w-12 rounded-md bg-slate-900 border border-amber-500/30 flex items-center justify-center text-[8px] font-bold text-amber-300 text-center px-1 shrink-0">
+                                                Coming Soon
+                                              </div>
+                                            ))}
                                             <div className="flex-1">
                                                 <CardTitle>Step 2: Select Format</CardTitle>
                                                 <CardDescription>
@@ -2030,7 +2072,13 @@ export default function OrderPage() {
                         ) : (
                           <DialogHeader className="p-4 sm:px-6 pb-2 flex flex-row items-center justify-between border-b shrink-0">
                               <div className="flex items-center gap-3">
-                                  <Image src={editingRequirement.marble!.imageUrl} alt={editingRequirement.marble!.name} width={36} height={36} className="rounded-md object-cover" referrerPolicy="no-referrer" />
+                                  {editingRequirement.marble?.imageUrl && editingRequirement.marble.imageUrl.trim() ? (
+                                    <Image src={editingRequirement.marble.imageUrl} alt={editingRequirement.marble.name} width={36} height={36} className="rounded-md object-cover" referrerPolicy="no-referrer" />
+                                  ) : (
+                                    <div className="h-9 w-9 rounded-md bg-slate-900 border border-amber-500/30 flex items-center justify-center text-[7px] font-bold text-amber-300 text-center px-0.5 shrink-0">
+                                      Soon
+                                    </div>
+                                  )}
                                   <div>
                                       <DialogTitle className="text-base">{requirementOptions.find(o => o.value === editingRequirement.type)?.label}</DialogTitle>
                                       <DialogDescription className="text-xs">{(editingRequirement.marble as any)?.nameWithNum || editingRequirement.marble!.name}</DialogDescription>
@@ -2085,7 +2133,7 @@ export default function OrderPage() {
                                 case 'kitchen': return <KitchenDesigner {...commonProps} />;
                                 case 'vanity': return <VanityDesigner {...commonProps} />;
                                 case 'cutting-optimizer': return (
-                                  <CuttingOptimizerWizard
+                                  <CuttingOptimizerPro
                                     marbles={marblesList}
                                     initialMarble={editingRequirement.marble!}
                                     initialVariant={editingRequirement.variant!}
@@ -2266,16 +2314,23 @@ export default function OrderPage() {
                                         )}
                                         onClick={() => handleMaterialSelectionForRequirement(marble)}
                                     >
-                                        <div className="relative aspect-video w-full bg-muted">
-                                            <Image 
-                                                src={marble.imageUrl} 
-                                                alt={marble.name} 
-                                                fill 
-                                                className="object-cover"
-                                                sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 25vw"
-                                                referrerPolicy="no-referrer"
-                                                priority={false}
-                                            />
+                                        <div className="relative aspect-video w-full bg-slate-950">
+                                            {marble.imageUrl && marble.imageUrl.trim() ? (
+                                              <Image 
+                                                  src={marble.imageUrl} 
+                                                  alt={marble.name} 
+                                                  fill 
+                                                  className="object-cover"
+                                                  sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 25vw"
+                                                  referrerPolicy="no-referrer"
+                                                  priority={false}
+                                              />
+                                            ) : (
+                                              <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 to-slate-950 text-amber-300 text-xs font-extrabold">
+                                                <span>Coming Soon</span>
+                                                <span className="text-[10px] font-bold text-amber-100/80" dir="rtl">کمنگ سون</span>
+                                              </div>
+                                            )}
                                             <div className="absolute top-2 right-2 bg-black/60 text-white text-[10px] font-semibold px-2 py-0.5 rounded shadow whitespace-nowrap">
                                                 {marble.origin}
                                             </div>

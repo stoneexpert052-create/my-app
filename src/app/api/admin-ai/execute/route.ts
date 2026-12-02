@@ -18,7 +18,16 @@ import {
   getDb
 } from "@/lib/admin-actions";
 import { normalizeSaleRibbonStyle } from "@/lib/sale-ribbon-style";
-import { collection, doc, setDoc } from "firebase/firestore";
+import {
+  readServerCatalogStore,
+  mergeMarblesWithStore,
+  mergeFixingsWithStore,
+  upsertServerMarble,
+  upsertServerFixingMaterial,
+  deleteServerMarble,
+  deleteServerFixingMaterial,
+} from "@/lib/server-catalog-store";
+import { doc, setDoc } from "firebase/firestore";
 
 export async function POST(req: NextRequest) {
   try {
@@ -50,14 +59,15 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: "Invalid marble ID or price" }, { status: 400 });
         }
 
-        const marbles = await getMarbles();
+        const serverStore = readServerCatalogStore();
+        const marbles = mergeMarblesWithStore(await getMarbles(), serverStore);
         const targetMarble = marbles.find(m => m.id === id);
         if (!targetMarble) {
           return NextResponse.json({ error: "Marble item not found" }, { status: 404 });
         }
 
         const variantId = payload?.variantId;
-        const updatedVariants = targetMarble.variants.map(v => {
+        const updatedVariants = (targetMarble.variants || []).map(v => {
           if (!variantId || v.id === variantId) {
             return { ...v, price: newPrice };
           }
@@ -74,6 +84,7 @@ export async function POST(req: NextRequest) {
           });
         }
 
+        upsertServerMarble(id, { variants: updatedVariants });
         const res = await updateMarbleDetails(id, { variants: updatedVariants });
         if (!res.success) {
           throw new Error((res as any).error || "Failed to update marble price");
@@ -91,6 +102,7 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: "Invalid fixing material ID or price" }, { status: 400 });
         }
 
+        upsertServerFixingMaterial(id, { price: newPrice });
         const res = await updateFixingMaterialFields(id, { price: newPrice });
         if (!res.success) {
           throw new Error((res as any).error || "Failed to update fixing material price");
@@ -120,6 +132,43 @@ export async function POST(req: NextRequest) {
           throw new Error((res as any).error || "Failed to apply bulk discount");
         }
 
+        // Persist bulk sale changes to server catalog store as well
+        const serverStore = readServerCatalogStore();
+        const targetLower = String(target).toLowerCase();
+        const allMarbles = mergeMarblesWithStore(await getMarbles(), serverStore);
+        for (const m of allMarbles) {
+          const match =
+            target === 'all' ||
+            target === 'marbles' ||
+            (target !== 'fixing_materials' &&
+              ((m.category && m.category.toLowerCase() === targetLower) ||
+                (m.materialType && m.materialType.toLowerCase() === targetLower)));
+          if (match) {
+            upsertServerMarble(m.id, {
+              onSale: true,
+              discount: discountPercent,
+              discountType: 'percentage',
+              saleBadgeText,
+            });
+          }
+        }
+        const { getFixingMaterials } = await import("@/lib/admin-actions");
+        const allFixing = mergeFixingsWithStore(await getFixingMaterials(), serverStore);
+        for (const f of allFixing) {
+          const match =
+            target === 'all' ||
+            target === 'fixing_materials' ||
+            (target !== 'marbles' && f.category && f.category.toLowerCase() === targetLower);
+          if (match) {
+            upsertServerFixingMaterial(f.id, {
+              onSale: true,
+              discount: discountPercent,
+              discountType: 'percentage',
+              saleBadgeText,
+            });
+          }
+        }
+
         const count = (res as any).updatedCount || "تمام";
         successMessageUr = `${count} آئٹمز پر ${discountPercent} فیصد بلک ڈسکاؤنٹ لاگو ہو گیا ہے۔`;
         successMessageEn = `Successfully applied ${discountPercent}% discount across ${count} items.`;
@@ -131,6 +180,42 @@ export async function POST(req: NextRequest) {
         const res = await clearBulkSaleDiscount({ target });
         if (!res.success) {
           throw new Error((res as any).error || "Failed to clear discount");
+        }
+
+        const serverStore = readServerCatalogStore();
+        const targetLower = String(target).toLowerCase();
+        const allMarbles = mergeMarblesWithStore(await getMarbles(), serverStore);
+        for (const m of allMarbles) {
+          const match =
+            target === 'all' ||
+            target === 'marbles' ||
+            (target !== 'fixing_materials' &&
+              ((m.category && m.category.toLowerCase() === targetLower) ||
+                (m.materialType && m.materialType.toLowerCase() === targetLower)));
+          if (match) {
+            upsertServerMarble(m.id, {
+              onSale: false,
+              discount: 0,
+              saleBadgeText: '',
+              salePrice: null,
+            });
+          }
+        }
+        const { getFixingMaterials } = await import("@/lib/admin-actions");
+        const allFixing = mergeFixingsWithStore(await getFixingMaterials(), serverStore);
+        for (const f of allFixing) {
+          const match =
+            target === 'all' ||
+            target === 'fixing_materials' ||
+            (target !== 'marbles' && f.category && f.category.toLowerCase() === targetLower);
+          if (match) {
+            upsertServerFixingMaterial(f.id, {
+              onSale: false,
+              discount: 0,
+              saleBadgeText: '',
+              salePrice: null,
+            });
+          }
         }
 
         const count = (res as any).clearedCount || "منتخب";
@@ -150,8 +235,10 @@ export async function POST(req: NextRequest) {
         }
 
         if (itemType === "marble") {
+          upsertServerMarble(id, { stockStatus, inStock: isLegacyInStock });
           await updateMarbleDetails(id, { stockStatus, inStock: isLegacyInStock });
         } else {
+          upsertServerFixingMaterial(id, { stockStatus, inStock: isLegacyInStock });
           await updateFixingMaterialFields(id, { stockStatus, inStock: isLegacyInStock });
         }
 
@@ -171,8 +258,10 @@ export async function POST(req: NextRequest) {
         }
 
         if (itemType === "marble") {
+          upsertServerMarble(id, { imageUrl });
           await updateMarbleDetails(id, { imageUrl });
         } else {
+          upsertServerFixingMaterial(id, { imageUrl });
           await updateFixingMaterialFields(id, { imageUrl });
         }
 
@@ -191,8 +280,10 @@ export async function POST(req: NextRequest) {
         }
 
         if (itemType === "marble") {
+          upsertServerMarble(id, details);
           await updateMarbleDetails(id, details);
         } else {
+          upsertServerFixingMaterial(id, details);
           await updateFixingMaterialFields(id, details);
         }
 
@@ -251,13 +342,9 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: "Product name is required" }, { status: 400 });
         }
 
-        await ensureCategoryExists(category);
+        try { await ensureCategoryExists(category); } catch {}
 
         const db = getDb();
-        if (!db) {
-          throw new Error("Database not connected");
-        }
-
         const newId = `${itemType}_${Date.now()}`;
         if (itemType === 'marble') {
           const newDoc = {
@@ -284,7 +371,10 @@ export async function POST(req: NextRequest) {
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
           };
-          await setDoc(doc(db, 'marbles', newId), newDoc);
+          upsertServerMarble(newId, newDoc as any);
+          if (db) {
+            try { await setDoc(doc(db, 'marbles', newId), newDoc); } catch {}
+          }
         } else {
           const newDoc = {
             id: newId,
@@ -299,11 +389,14 @@ export async function POST(req: NextRequest) {
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
           };
-          await setDoc(doc(db, 'fixing_materials', newId), newDoc);
+          upsertServerFixingMaterial(newId, newDoc as any);
+          if (db) {
+            try { await setDoc(doc(db, 'fixing_materials', newId), newDoc); } catch {}
+          }
         }
 
         successMessageUr = `نیا پروڈکٹ "${name}" (ریٹ: PKR ${price}) کامیابی سے سسٹم میں شامل ہو گیا۔`;
-        successMessageEn = `New product "${name}" (PKR ${price}) successfully added to database.`;
+        successMessageEn = `New product "${name}" (PKR ${price}) successfully added to catalog.`;
         break;
       }
 
@@ -315,8 +408,10 @@ export async function POST(req: NextRequest) {
         }
 
         if (itemType === "marble") {
+          deleteServerMarble(id);
           await deleteMarble(id);
         } else {
+          deleteServerFixingMaterial(id);
           await deleteFixingMaterial(id);
         }
 
@@ -424,8 +519,10 @@ export async function POST(req: NextRequest) {
         }
 
         if (itemType === "marble") {
+          upsertServerMarble(id, { isHidden });
           await updateMarbleDetails(id, { isHidden });
         } else {
+          upsertServerFixingMaterial(id, { isHidden });
           await updateFixingMaterialFields(id, { isHidden });
         }
 

@@ -50,13 +50,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { useFirestore } from '@/firebase/provider';
 import { defaultDailyRates } from '@/lib/data';
 import type { DailyRates } from '@/lib/types';
-import dynamic from 'next/dynamic';
 import { Fuel, Coins } from 'lucide-react';
-
-const FloatingAdminAiWidget = dynamic(
-  () => import('@/components/admin-ai/floating-ai-widget').then((m) => m.FloatingAdminAiWidget),
-  { ssr: false }
-);
 import {
   DEFAULT_SALE_RIBBON_STYLE,
   normalizeSaleRibbonStyle,
@@ -399,10 +393,10 @@ export default function Home() {
           if (hpConfig.categoryOrder && Array.isArray(hpConfig.categoryOrder)) {
             setCategoryOrder(deduplicateCategories(hpConfig.categoryOrder));
           }
-          if (hpConfig.logoUrl) {
+          if (hpConfig.logoUrl && hpConfig.logoUrl !== '/logo.svg') {
             setLogoUrl(hpConfig.logoUrl);
           } else {
-            setLogoUrl(config.logoUrl);
+            setLogoUrl('/logo.png');
           }
           if (hpConfig.saleRibbonStyle) {
             setSaleRibbonStyle(normalizeSaleRibbonStyle(hpConfig.saleRibbonStyle));
@@ -1773,35 +1767,6 @@ export default function Home() {
             </div>
           </section>
 
-          {/* Photo Visualizer banner — try any marble on a photo of your own room */}
-          <section
-            aria-label="Try marble on your photo"
-            className="w-full py-10 md:py-14 border-t border-border/60"
-          >
-            <div className="container mx-auto px-4 md:px-6 max-w-6xl">
-              <div className="rounded-2xl border-2 border-amber-500/60 bg-amber-50/60 dark:bg-amber-950/20 p-6 md:p-8 flex flex-col md:flex-row items-start md:items-center gap-5">
-                <div className="flex-1 space-y-2">
-                  <h2 className="font-headline text-2xl md:text-3xl font-extrabold tracking-tight">
-                    {language === 'ur'
-                      ? 'اپنی تصویر پر ماربل آزمائیں'
-                      : 'Try Marble on Your Own Photo'}
-                  </h2>
-                  <p className="text-sm text-muted-foreground leading-relaxed">
-                    {language === 'ur'
-                      ? 'اپنے فرش، کچن، وینٹی یا فرنٹ کی تصویر ڈالیں اور دیکھیں کہ آپ کا پسندیدہ ماربل اس پر کیسا لگے گا — پہلے دیکھیں، پھر خریدیں۔'
-                      : 'Upload a photo of your floor, kitchen, vanity or front elevation and see how your favourite marble looks on it — see it first, then buy.'}
-                  </p>
-                </div>
-                <Button asChild size="lg" className="font-bold h-12 rounded-xl gap-2 text-base shrink-0">
-                  <Link href="/visualizer">
-                    <WandSparkles className="h-5 w-5" />
-                    <span>{language === 'ur' ? 'ابھی آزمائیں' : 'Try It Now'}</span>
-                  </Link>
-                </Button>
-              </div>
-            </div>
-          </section>
-
         </main>
         <footer className="bg-secondary text-secondary-foreground">
             <div className="container py-12 px-4 md:px-6">
@@ -1920,7 +1885,6 @@ export default function Home() {
                                                     size="sm"
                                                     onClick={() => {
                                                         setViewAllCategory(null);
-                                                        setIsCalculatorLoading(true);
                                                         router.push(`/product-detail/${marble.id}#product-calculators`);
                                                     }}
                                                 >
@@ -1958,7 +1922,6 @@ export default function Home() {
                                         key={material.id}
                                         className="group relative cursor-pointer rounded-xl overflow-hidden border bg-card hover:ring-4 hover:ring-primary/50 transition-all shadow-md hover:shadow-2xl"
                                         onClick={() => {
-                                            setIsCalculatorLoading(true);
                                             router.push('/order/general-supplies-order');
                                         }}
                                     >
@@ -2145,12 +2108,20 @@ export default function Home() {
                           }}
                           className="relative aspect-video w-full bg-muted cursor-pointer overflow-hidden"
                         >
-                          <Image
-                            src={product.imageUrl}
-                            alt={product.name}
-                            fill
-                            className="object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
+                          {product.imageUrl && product.imageUrl.trim() ? (
+                            <Image
+                              src={product.imageUrl}
+                              alt={product.name}
+                              fill
+                              referrerPolicy="no-referrer"
+                              className="object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                          ) : (
+                            <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 to-slate-950 text-amber-300 text-xs font-extrabold tracking-wide">
+                              <span>Coming Soon</span>
+                              <span className="text-[11px] font-bold text-amber-100/80" dir="rtl">کمنگ سون</span>
+                            </div>
+                          )}
                           {/* Sale Discount Badge */}
                           <div className="absolute top-2.5 left-2.5 z-10">
                             <Badge className="bg-gradient-to-r from-red-600 to-amber-600 text-white font-black text-xs px-2.5 py-0.5 shadow-md flex items-center gap-1 border border-white/20 uppercase tracking-wider">
@@ -2608,7 +2579,9 @@ export default function Home() {
                             const providerGallery = (selectedProvider.gallery || []).map((g, gIdx) => ({
                               url: g.url,
                               alt: g.altText || `${selectedProvider.name} — Work Sample ${gIdx + 1}`,
-                              caption: g.altText || `${selectedProvider.name} — Showcase ${gIdx + 1}`,
+                              caption: g.description
+                                ? `${g.altText || `Work Sample ${gIdx + 1}`} — ${g.description}`
+                                : g.altText || `${selectedProvider.name} — Showcase ${gIdx + 1}`,
                             }));
                             return (
                               <div
@@ -2639,10 +2612,15 @@ export default function Home() {
                                     </div>
                                   )}
                                 </div>
-                                <div className="p-2 shrink-0">
-                                  <p className="text-[10px] font-semibold text-foreground truncate leading-normal">
+                                <div className="p-2 shrink-0 space-y-0.5">
+                                  <p className="text-[11px] font-semibold text-foreground truncate leading-normal">
                                     {img.altText || 'Showcase Project'}
                                   </p>
+                                  {img.description && (
+                                    <p className="text-[10px] text-muted-foreground line-clamp-2 leading-snug">
+                                      {img.description}
+                                    </p>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -2659,35 +2637,21 @@ export default function Home() {
         </DialogContent>
       </Dialog>
 
-      {/* Elegant Loading Overlay with Company Logo */}
+      {/* Elegant Loading Overlay with Official Company Logo */}
       {(isLoading || isCalculatorLoading) && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950 backdrop-blur-md bg-opacity-95 text-white">
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950/90 backdrop-blur-sm text-white">
           <motion.div
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: [1, 1.05, 1], opacity: 1 }}
-            transition={{
-              scale: { repeat: Infinity, duration: 1.8, ease: "easeInOut" },
-              opacity: { duration: 0.4 }
-            }}
-            className="flex flex-col items-center space-y-6"
+            initial={{ scale: 0.9, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ duration: 0.25 }}
+            className="flex flex-col items-center space-y-5"
           >
-            <div className="relative inline-flex items-center justify-center px-8 py-2 rounded-full bg-[#dfb96c]/10 border border-[#dfb96c]/30 overflow-hidden shadow-lg">
-              <motion.div
-                className="absolute top-1/2 -translate-y-1/2 text-[#dfb96c] pointer-events-none z-10"
-                animate={{
-                  left: ["2%", "92%", "2%"],
-                }}
-                transition={{
-                  repeat: Infinity,
-                  duration: 3,
-                  ease: "easeInOut",
-                }}
-              >
-                <Sparkles className="h-5 w-5 text-[#dfb96c] drop-shadow-[0_0_12px_rgba(223,185,108,1)]" />
-              </motion.div>
-              <Sparkles className="h-6 w-6 text-[#dfb96c]" />
-            </div>
-            <div className="text-center space-y-2">
+            <Icons.logo
+              src={logoUrl}
+              alt="Stone Expert Official Logo"
+              className="h-20 w-20 rounded-full object-contain shadow-2xl"
+            />
+            <div className="text-center space-y-1.5">
               <h3 className="font-headline text-lg sm:text-xl font-bold text-[#dfb96c] tracking-wide">
                 {isLoading 
                   ? (language === 'ur' ? 'سٹون ایکسپرٹ میں خوش آمدید...' : 'Welcome to Stone Expert...')
@@ -2696,8 +2660,8 @@ export default function Home() {
               </h3>
               <p className="text-xs sm:text-sm text-slate-300 animate-pulse px-4 max-w-sm">
                 {isLoading
-                  ? (language === 'ur' ? 'برائے مہربانی انتظار فرمائیں، پریمیم ماربل کلیکشن لوڈ ہو رہا ہے' : 'Loading premium stone collection and live prices...')
-                  : (language === 'ur' ? 'برائے مہربانی انتظار فرمائیں، قیمتوں کا حساب لگایا جا رہا ہے' : 'Please wait while we prepare your custom quotation rates...')
+                  ? (language === 'ur' ? 'پریمیم ماربل کلیکشن لوڈ ہو رہا ہے' : 'Loading premium stone collection and live prices...')
+                  : (language === 'ur' ? 'قیمتوں کا حساب لگایا جا رہا ہے' : 'Preparing your custom quotation rates...')
                 }
               </p>
             </div>
@@ -2747,8 +2711,8 @@ export default function Home() {
             animate={{ scale: 1, opacity: 1 }}
             className="text-center space-y-6 px-4 max-w-md"
           >
-            <div className="relative h-20 w-20 mx-auto bg-slate-900 border border-slate-800 rounded-full flex items-center justify-center text-[#dfb96c] shadow-[0_0_20px_rgba(223,185,108,0.15)]">
-              <Sparkles className="h-10 w-10 text-[#dfb96c] animate-pulse" />
+            <div className="relative h-20 w-20 mx-auto rounded-full flex items-center justify-center shadow-[0_0_24px_rgba(223,185,108,0.2)]">
+              <Icons.logo src={logoUrl} alt="Stone Expert Logo" className="h-20 w-20 rounded-full object-contain" />
             </div>
             <div className="space-y-2">
               <h3 className="font-headline text-2xl font-bold text-[#dfb96c]">
@@ -2776,9 +2740,6 @@ export default function Home() {
           </motion.div>
         </div>
       )}
-
-      {/* AI Operations Manager Drawer (activated via #main-header-sale-ribbon AI Style button) */}
-      <FloatingAdminAiWidget hideFloatingButton={true} defaultFocusTarget="sale-ribbon" />
     </>
   );
 }

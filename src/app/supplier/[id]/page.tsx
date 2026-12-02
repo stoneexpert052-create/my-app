@@ -35,7 +35,7 @@ import {
   extractThicknessFromRate,
   parseStoneNameAndSize
 } from '@/components/supplier-rate-sheet-matrix';
-import { CuttingOptimizerWizard } from '@/components/cutting-optimizer-wizard';
+import { CuttingOptimizerPro } from '@/components/cutting-optimizer-pro';
 import type { Marble } from '@/lib/types';
 import { 
   Check, 
@@ -264,7 +264,7 @@ function SupplierPortalContent() {
         ...(marblesList || []).map((m) => ({
           id: m.id,
           name: m.name || '',
-          imageUrl: m.imageUrl || (Array.isArray(m.images) ? m.images[0] : '') || ''
+          imageUrl: m.imageUrl || (Array.isArray(m.gallery) && m.gallery[0]?.url) || ''
         })),
         ...(fixingList || []).map((f) => ({
           id: f.id,
@@ -655,11 +655,10 @@ function SupplierPortalContent() {
               await addSupplierRatePhoto({
                 supplierId: supplier.id,
                 supplierName: supplier.name,
-                stoneBaseName: item.productName,
+                baseName: item.productName,
                 sizeSlot: slotKey,
                 thickness: item.thickness || '6-Sutar',
                 imageUrl: imgUrl,
-                rateValue: item.rate,
                 uploadedBy: 'supplier'
               }).catch(() => null);
             }
@@ -702,7 +701,7 @@ function SupplierPortalContent() {
     const rawLower = (rateObj.materialName || '').trim().toLowerCase();
 
     const matchedUploads = listRatePhotos.filter(p => {
-      const pName = (p.stoneBaseName || '').trim().toLowerCase();
+      const pName = (p.baseName || '').trim().toLowerCase();
       return pName === baseLower || pName === rawLower || (p.materialId && p.materialId === rateObj.materialId);
     });
     if (matchedUploads.length > 0) {
@@ -735,12 +734,11 @@ function SupplierPortalContent() {
         const res = await addSupplierRatePhoto({
           supplierId: supplier.id,
           supplierName: supplier.name,
-          stoneBaseName: parsed.baseName,
+          baseName: parsed.baseName,
           sizeSlot: parsed.sizeSlot,
           thickness: thicknessVal,
           materialId: rateObj.materialId,
           imageUrl: compressed,
-          rateValue: rateObj.rate,
           uploadedBy: 'supplier'
         });
         if (res.success) uploaded++;
@@ -1619,8 +1617,9 @@ function SupplierPortalContent() {
           </div>
 
           <div className="rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 shadow-2xl">
-            <CuttingOptimizerWizard
+            <CuttingOptimizerPro
               marbles={allMarbles}
+              wizardMode={true}
               onBackToHome={() => setActiveTab('rates')}
               onCancel={() => setActiveTab('rates')}
             />

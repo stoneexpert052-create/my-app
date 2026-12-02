@@ -1,8 +1,9 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { Download, X, Smartphone, ArrowUpFromLine, CheckCircle2 } from 'lucide-react';
+import { Download, X, ArrowUpFromLine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Icons } from '@/components/icons';
 import { useToast } from '@/hooks/use-toast';
 
 interface PwaContextType {
@@ -80,7 +81,7 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
           .then((keys) =>
             Promise.all(
               keys
-                .filter((k) => !k.endsWith('-v4'))
+                .filter((k) => !k.endsWith('-v5'))
                 .map((k) => caches.delete(k))
             )
           )
@@ -91,7 +92,7 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     // Register Service Worker so app assets, images, and pages save locally on mobile
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
-        .register('/sw.js?v=4', { scope: '/' })
+        .register('/sw.js?v=5', { scope: '/' })
         .then((registration) => {
           // Check for silent updates in background
           registration.update().catch(() => {});
@@ -188,9 +189,9 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
           id="pwa-install-banner" 
           className="fixed bottom-6 right-6 left-6 md:left-auto md:max-w-md z-50 bg-slate-900 border border-amber-500/20 text-white rounded-xl shadow-2xl p-4 animate-in slide-in-from-bottom-5 duration-300 backdrop-blur-md bg-opacity-95"
         >
-          <div className="flex gap-3">
-            <div className="h-10 w-10 shrink-0 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-lg flex items-center justify-center">
-              <Smartphone className="h-5 w-5" />
+          <div className="flex gap-3 items-start">
+            <div className="h-11 w-11 shrink-0 rounded-full overflow-hidden flex items-center justify-center shadow-md">
+              <Icons.logo src="/logo.png" alt="Stone Expert" className="h-11 w-11 rounded-full object-contain" />
             </div>
             <div className="flex-1 space-y-1">
               <div className="flex items-start justify-between">

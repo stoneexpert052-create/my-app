@@ -1,10 +1,19 @@
 'use client';
 
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { Button } from '@/components/ui/button';
 import { Icons } from '@/components/icons';
 import { Globe, Search, ChevronDown, ShoppingCart, Mic, Camera, PlusCircle, Send, FileSearch, Package, Phone, Menu, Sun, Moon, LogIn, LogOut, User as UserIcon, LayoutGrid, Calculator, Ruler, ChefHat, Wind, DraftingCompass, Bath, Volume2, VolumeX, HelpCircle, Sparkles, Wrench, Users, Settings, Layers, QrCode, Building2, FileText, Flame, Scissors, Handshake } from 'lucide-react';
-import { DownloadShareDialog } from './download-share-dialog';
+import { ChunkErrorBoundary, retryDynamicImport } from '@/components/chunk-resilience';
+
+const DownloadShareDialog = dynamic(
+  () =>
+    retryDynamicImport(() =>
+      import('./download-share-dialog').then((m) => m.DownloadShareDialog)
+    ),
+  { ssr: false }
+);
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -146,10 +155,10 @@ export function Header() {
     async function loadConfig() {
       const configData = await getHomepageConfig();
       if (configData) {
-        if (configData.logoUrl) {
+        if (configData.logoUrl && configData.logoUrl !== '/logo.svg') {
           setLogoUrl(configData.logoUrl);
         } else {
-          setLogoUrl(config.logoUrl);
+          setLogoUrl('/logo.png');
         }
         if (configData.businessWhatsAppNumber) {
           setWhatsappNumber(configData.businessWhatsAppNumber);
@@ -511,15 +520,6 @@ export function Header() {
   
   const hasCalculations = grandTotal > 0;
 
-  if (!languageHydrated || !themeHydrated) {
-    return (
-       <header className="sticky top-0 z-40 w-full border-b bg-background/80 backdrop-blur-sm">
-        <div className="container flex h-16 sm:h-20 items-center space-x-2 sm:justify-between sm:space-x-0">
-        </div>
-      </header>
-    );
-  }
-
   return (
     <header 
       className={cn(
@@ -545,7 +545,7 @@ export function Header() {
                 <div className="flex flex-col gap-4 py-8">
                   <SheetClose asChild>
                     <Link href="/" className="flex items-center space-x-2.5 mb-4 px-4">
-                      <Icons.logo src={logoUrl} alt="Stone Expert Logo" className="h-9 w-9 object-contain rounded-lg p-0.5 bg-slate-900 border border-amber-500/30 shrink-0" />
+                      <Icons.logo src={logoUrl} alt="Stone Expert Logo" className="h-9 w-9 object-contain rounded-full shrink-0 shadow-sm" />
                       <span className="font-headline text-2xl font-extrabold tracking-wider" style={{ color: '#dfb96c' }}>Stone Expert</span>
                     </Link>
                   </SheetClose>
@@ -670,7 +670,7 @@ export function Header() {
             </Sheet>
           </div>
           <Link href="/" className="flex items-center space-x-2.5 group">
-            <Icons.logo src={logoUrl} alt="Stone Expert Logo" className="h-8 w-8 sm:h-9 sm:w-9 object-contain rounded-lg p-0.5 bg-slate-900 border border-amber-500/30 shrink-0 transition-transform group-hover:scale-105" />
+            <Icons.logo src={logoUrl} alt="Stone Expert Logo" className="h-8 w-8 sm:h-9 sm:w-9 object-contain rounded-full shrink-0 shadow-sm transition-transform group-hover:scale-105" />
             <span className="font-headline text-lg sm:text-xl font-extrabold tracking-wider" style={{ color: '#dfb96c' }}>
               Stone Expert
             </span>
@@ -1241,11 +1241,15 @@ export function Header() {
         </DialogContent>
       </Dialog>
 
-      {/* Download & Share Dialog Modal */}
-      <DownloadShareDialog 
-        isOpen={isDownloadShareOpen} 
-        onOpenChange={setIsDownloadShareOpen} 
-      />
+      {/* Download & Share Dialog Modal — mounted lazily on demand */}
+      {isDownloadShareOpen && (
+        <ChunkErrorBoundary>
+          <DownloadShareDialog
+            isOpen={isDownloadShareOpen}
+            onOpenChange={setIsDownloadShareOpen}
+          />
+        </ChunkErrorBoundary>
+      )}
     </header>
   );
 }

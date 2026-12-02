@@ -24,7 +24,7 @@ export const PrintLayout = React.forwardRef<HTMLDivElement, PrintLayoutProps>(
                /* Beautiful Stone Expert Header for plain paper */
                <div className="w-full px-8 pt-8 pb-6 border-b-2 flex items-center justify-between bg-white" style={{ borderColor: '#dfb96c' }}>
                  <div className="flex items-center gap-4">
-                   <Icons.logo className="h-16 w-16 shrink-0 shadow-md rounded-xl p-1 bg-slate-900 border border-amber-500/30 object-contain" />
+                   <Icons.logo className="h-16 w-16 shrink-0 shadow-md rounded-full object-contain" />
                    <div>
                      <h1 className="text-3xl font-black tracking-wider leading-none font-sans" style={{ color: '#dfb96c' }}>STONE EXPERT</h1>
                      <p className="text-xs font-bold uppercase tracking-widest text-slate-500 mt-1">Imported & Local Marble & Granite</p>

@@ -22,6 +22,7 @@ import {
   type SiteVisitPhoto
 } from '@/lib/admin-actions';
 import { SiteVisitCameraUploader } from '@/components/site-visit-camera-uploader';
+import { Icons } from '@/components/icons';
 import type { Marble } from '@/lib/types';
 import {
   UserCheck,
@@ -741,9 +742,7 @@ function RepresentativePortalContent() {
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md print:hidden">
         <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-amber-600 text-slate-950 font-black flex items-center justify-center shadow-sm">
-              {rep.nameEn.charAt(0)}
-            </div>
+            <Icons.logo src="/logo.png" alt="Stone Expert Logo" className="w-10 h-10 rounded-full object-contain shrink-0 shadow-sm" />
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="font-extrabold text-sm sm:text-base leading-tight">

@@ -35,7 +35,7 @@ function PublicBrochureContent() {
   const initialType = searchParams.get('type') === 'price-list' ? 'price-list' : 'company';
 
   const [activeType, setActiveType] = useState<'company' | 'price-list'>(initialType);
-  const [logoUrl, setLogoUrl] = useState<string>(config.logoUrl || '/logo.svg');
+  const [logoUrl, setLogoUrl] = useState<string>(config.logoUrl || '/logo.png');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const { toast } = useToast();
@@ -52,7 +52,7 @@ function PublicBrochureContent() {
   useEffect(() => {
     getHomepageConfig()
       .then((cfg) => {
-        if (cfg?.logoUrl) setLogoUrl(cfg.logoUrl);
+        if (cfg?.logoUrl && cfg.logoUrl !== '/logo.svg') setLogoUrl(cfg.logoUrl);
       })
       .catch(() => {});
   }, []);
@@ -192,7 +192,7 @@ function PublicBrochureContent() {
             <Icons.logo
               src={logoUrl}
               alt="Stone Expert Logo"
-              className="h-9 w-9 object-contain rounded-lg p-0.5 bg-slate-900 border border-amber-500/40 shrink-0"
+              className="h-9 w-9 object-contain rounded-full shrink-0 shadow-sm"
             />
             <div className="flex flex-col leading-none">
               <span className="font-extrabold text-base">Stone Expert</span>

@@ -623,21 +623,34 @@ function ProductsContent() {
                 return (
                   <div className="relative bg-muted flex flex-col justify-between">
                     <div
-                      className="relative aspect-video md:aspect-auto md:h-full min-h-[250px] w-full overflow-hidden cursor-pointer hover:opacity-95 transition-opacity group/image"
-                      onClick={() => openGallery(marbleGallery, activeIdx)}
-                      title="Click to view full screen"
+                      className="relative aspect-video md:aspect-auto md:h-full min-h-[250px] w-full overflow-hidden cursor-pointer hover:opacity-95 transition-opacity group/image bg-slate-950"
+                      onClick={() => {
+                        if (activeMarbleImage && activeMarbleImage.trim()) {
+                          openGallery(marbleGallery, activeIdx);
+                        }
+                      }}
+                      title={activeMarbleImage && activeMarbleImage.trim() ? 'Click to view full screen' : 'Coming Soon'}
                     >
-                      <Image
-                        src={activeMarbleImage}
-                        alt={selectedMarble.name}
-                        fill
-                        className="object-cover transition-transform duration-300 group-hover/image:scale-102"
-                        referrerPolicy="no-referrer"
-                        unoptimized={activeMarbleImage.startsWith('data:')}
-                      />
-                      <div className="absolute top-3 right-3 bg-black/65 backdrop-blur-xs text-xs text-white px-2.5 py-1 rounded-md font-medium tracking-wide flex items-center gap-1 opacity-85 group-hover/image:opacity-100 transition-opacity">
-                        <Maximize className="h-3 w-3" /> Full Screen{marbleGallery.length > 1 ? ` (${activeIdx + 1}/${marbleGallery.length})` : ''}
-                      </div>
+                      {activeMarbleImage && activeMarbleImage.trim() && !activeMarbleImage.includes('placehold.co') ? (
+                        <>
+                          <Image
+                            src={activeMarbleImage}
+                            alt={selectedMarble.name}
+                            fill
+                            className="object-cover transition-transform duration-300 group-hover/image:scale-102"
+                            referrerPolicy="no-referrer"
+                            unoptimized={activeMarbleImage.startsWith('data:')}
+                          />
+                          <div className="absolute top-3 right-3 bg-black/65 backdrop-blur-xs text-xs text-white px-2.5 py-1 rounded-md font-medium tracking-wide flex items-center gap-1 opacity-85 group-hover/image:opacity-100 transition-opacity">
+                            <Maximize className="h-3 w-3" /> Full Screen{marbleGallery.length > 1 ? ` (${activeIdx + 1}/${marbleGallery.length})` : ''}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="h-full w-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950">
+                          <p className="text-lg font-black uppercase tracking-wider text-amber-300">Coming Soon</p>
+                          <p className="text-sm font-bold text-amber-100/90 mt-1" dir="rtl">کمنگ سون</p>
+                        </div>
+                      )}
                     </div>
                     {/* Image Gallery thumbnails */}
                     {marbleGallery.length > 1 && (
@@ -738,20 +751,33 @@ function ProductsContent() {
           {selectedFixingMaterial && (
             <div className="grid grid-cols-1 md:grid-cols-2">
               <div 
-                className="relative aspect-video md:aspect-auto md:h-full min-h-[220px] bg-muted cursor-pointer hover:opacity-95 transition-opacity group/fiximage"
-                onClick={() => openImage(selectedFixingMaterial.imageUrl, selectedFixingMaterial.name)}
-                title="Click to view full screen"
+                className="relative aspect-video md:aspect-auto md:h-full min-h-[220px] bg-slate-950 cursor-pointer hover:opacity-95 transition-opacity group/fiximage"
+                onClick={() => {
+                  if (selectedFixingMaterial.imageUrl && selectedFixingMaterial.imageUrl.trim()) {
+                    openImage(selectedFixingMaterial.imageUrl, selectedFixingMaterial.name);
+                  }
+                }}
+                title={selectedFixingMaterial.imageUrl && selectedFixingMaterial.imageUrl.trim() ? 'Click to view full screen' : 'Coming Soon'}
               >
-                <Image 
-                  src={selectedFixingMaterial.imageUrl} 
-                  alt={selectedFixingMaterial.name} 
-                  fill 
-                  className="object-cover transition-transform duration-300 group-hover/fiximage:scale-102" 
-                  referrerPolicy="no-referrer"
-                />
-                <div className="absolute bottom-3 right-3 bg-black/60 backdrop-blur-xs text-xs text-white px-2.5 py-1 rounded-md font-medium tracking-wide flex items-center gap-1 opacity-0 group-hover/fiximage:opacity-100 transition-opacity">
-                  <Maximize className="h-3 w-3" /> Full Screen
-                </div>
+                {selectedFixingMaterial.imageUrl && selectedFixingMaterial.imageUrl.trim() && !selectedFixingMaterial.imageUrl.includes('placehold.co') ? (
+                  <>
+                    <Image 
+                      src={selectedFixingMaterial.imageUrl} 
+                      alt={selectedFixingMaterial.name} 
+                      fill 
+                      className="object-cover transition-transform duration-300 group-hover/fiximage:scale-102" 
+                      referrerPolicy="no-referrer"
+                    />
+                    <div className="absolute bottom-3 right-3 bg-black/60 backdrop-blur-xs text-xs text-white px-2.5 py-1 rounded-md font-medium tracking-wide flex items-center gap-1 opacity-0 group-hover/fiximage:opacity-100 transition-opacity">
+                      <Maximize className="h-3 w-3" /> Full Screen
+                    </div>
+                  </>
+                ) : (
+                  <div className="h-full w-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950">
+                    <p className="text-lg font-black uppercase tracking-wider text-amber-300">Coming Soon</p>
+                    <p className="text-sm font-bold text-amber-100/90 mt-1" dir="rtl">کمنگ سون</p>
+                  </div>
+                )}
               </div>
               <div className="p-6 md:p-8 flex flex-col justify-between">
                 <div className="space-y-4">
@@ -895,7 +921,9 @@ function ProductsContent() {
                         const providerGallery = (selectedProvider.gallery || []).map((g, gIdx) => ({
                           url: g.url,
                           alt: g.altText || `${selectedProvider.name} — Portfolio ${gIdx + 1}`,
-                          caption: g.altText || `${selectedProvider.name} — Portfolio ${gIdx + 1}`,
+                          caption: g.description
+                            ? `${g.altText || `Portfolio ${gIdx + 1}`} — ${g.description}`
+                            : g.altText || `${selectedProvider.name} — Portfolio ${gIdx + 1}`,
                         }));
                         return (
                           <button
@@ -903,12 +931,24 @@ function ProductsContent() {
                             type="button"
                             onClick={() => openGallery(providerGallery, idx)}
                             title="Click to view full screen"
-                            className="relative aspect-video rounded-xl overflow-hidden bg-muted group/gallery border border-border/40 cursor-pointer"
+                            className="flex flex-col text-left rounded-xl overflow-hidden bg-muted/40 group/gallery border border-border/40 cursor-pointer"
                           >
-                            <Image src={img.url} alt={img.altText || 'Portfolio item'} fill className="object-cover transition-transform duration-300 group-hover/gallery:scale-105" referrerPolicy="no-referrer" />
-                            <div className="absolute top-1.5 right-1.5 bg-black/65 backdrop-blur-xs text-white p-1 rounded opacity-0 group-hover/gallery:opacity-100 transition-opacity">
-                              <Maximize className="h-3 w-3" />
+                            <div className="relative aspect-video w-full overflow-hidden bg-muted">
+                              <Image src={img.url} alt={img.altText || 'Portfolio item'} fill className="object-cover transition-transform duration-300 group-hover/gallery:scale-105" referrerPolicy="no-referrer" />
+                              <div className="absolute top-1.5 right-1.5 bg-black/65 backdrop-blur-xs text-white p-1 rounded opacity-0 group-hover/gallery:opacity-100 transition-opacity">
+                                <Maximize className="h-3 w-3" />
+                              </div>
                             </div>
+                            {(img.altText || img.description) && (
+                              <div className="p-2 space-y-0.5 w-full">
+                                {img.altText && (
+                                  <p className="text-[11px] font-semibold text-foreground truncate">{img.altText}</p>
+                                )}
+                                {img.description && (
+                                  <p className="text-[10px] text-muted-foreground line-clamp-2 leading-snug">{img.description}</p>
+                                )}
+                              </div>
+                            )}
                           </button>
                         );
                       })}

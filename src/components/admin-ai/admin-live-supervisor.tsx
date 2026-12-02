@@ -24,6 +24,7 @@ import {
   X,
   ShieldCheck,
   RefreshCw,
+  Minimize2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -74,10 +75,28 @@ interface AdminStockItem {
   imageUrl?: string;
 }
 
+export interface AdminLiveSupervisorStatus {
+  status: ConnectionStatus;
+  isMuted: boolean;
+  isModelSpeaking: boolean;
+  lastNavLabel: string | null;
+}
+
+export interface AdminLiveSupervisorControls {
+  toggleMute: () => void;
+  stopSession: () => void;
+  startSession: () => void;
+}
+
 interface AdminLiveSupervisorProps {
   compact?: boolean;
   onNewOrderAlertCountChange?: (count: number) => void;
   onNavigate?: () => void;
+  onMinimize?: () => void;
+  onMaximize?: () => void;
+  onToggleMinimize?: () => void;
+  onLiveStateChange?: (state: AdminLiveSupervisorStatus) => void;
+  controlRef?: React.MutableRefObject<AdminLiveSupervisorControls | null>;
 }
 
 function downsampleFloat32To16k(input: Float32Array, inputSampleRate: number): Float32Array {
@@ -175,10 +194,39 @@ function playOrderChime() {
   }
 }
 
+function sanitizeAdminStateForWs(stateObj: Record<string, any>): Record<string, any> {
+  if (!stateObj || typeof stateObj !== 'object') return {};
+  const stripItems = (items: any[]) =>
+    items.map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      const copy = { ...item };
+      if (typeof copy.imageUrl === 'string' && copy.imageUrl.startsWith('data:')) {
+        delete copy.imageUrl;
+      }
+      if ('gallery' in copy) {
+        delete copy.gallery;
+      }
+      return copy;
+    });
+
+  return {
+    ...stateObj,
+    marbles: Array.isArray(stateObj.marbles) ? stripItems(stateObj.marbles) : undefined,
+    fixingMaterials: Array.isArray(stateObj.fixingMaterials)
+      ? stripItems(stateObj.fixingMaterials)
+      : undefined,
+  };
+}
+
 export function AdminLiveSupervisor({
   compact = false,
   onNewOrderAlertCountChange,
   onNavigate,
+  onMinimize,
+  onMaximize,
+  onToggleMinimize,
+  onLiveStateChange,
+  controlRef,
 }: AdminLiveSupervisorProps) {
   const pathname = usePathname() || '/dashboard';
   const router = useRouter();
@@ -198,6 +246,7 @@ export function AdminLiveSupervisor({
   const [latestOrderAlert, setLatestOrderAlert] = useState<AdminOrderItem | null>(null);
   const [unreadAlerts, setUnreadAlerts] = useState<number>(0);
   const [isRefreshingState, setIsRefreshingState] = useState(false);
+  const [isSendingText, setIsSendingText] = useState(false);
 
   const [stats, setStats] = useState({
     pendingOrders: 0,
@@ -379,7 +428,7 @@ export function AdminLiveSupervisor({
         wsRef.current.send(
           JSON.stringify({
             type: 'admin_sync',
-            adminState: nextState,
+            adminState: sanitizeAdminStateForWs(nextState),
           })
         );
       }
@@ -636,7 +685,7 @@ export function AdminLiveSupervisor({
                   type: 'init',
                   currentAdminPath: pathnameRef.current,
                   initialCommand,
-                  adminState: latestAdminStateRef.current,
+                  adminState: sanitizeAdminStateForWs(latestAdminStateRef.current),
                 })
               );
 
@@ -688,12 +737,31 @@ export function AdminLiveSupervisor({
                 setLastNavLabel(msg.labelUr || msg.labelEn || msg.url);
                 router.push(msg.url);
                 onNavigate?.();
+                if (msg.minimizePopup !== false) {
+                  onMinimize?.();
+                }
+              } else if (msg.action === 'minimize_panel') {
+                if (onMinimize) {
+                  onMinimize();
+                } else if (pathnameRef.current.startsWith('/dashboard/ai-assistant')) {
+                  router.push('/dashboard');
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('open-admin-live-supervisor-minimized'));
+                  }
+                }
+              } else if (msg.action === 'maximize_panel') {
+                onMaximize?.();
+              } else if (msg.action === 'toggle_panel') {
+                onToggleMinimize?.();
               } else if (msg.action === 'show_orders' && Array.isArray(msg.orders)) {
                 setActiveOrders(msg.orders);
               } else if (msg.action === 'show_stock_items' && Array.isArray(msg.items)) {
                 setActiveStockItems(msg.items);
               } else if (msg.action === 'propose_action' && msg.proposal) {
                 setActiveProposal(msg.proposal as AdminActionProposal);
+                if (msg.maximizePopup !== false) {
+                  onMaximize?.();
+                }
               }
             } else if (msg.type === 'error') {
               setErrorMessage(msg.message || 'Admin Live Supervisor error.');
@@ -724,7 +792,10 @@ export function AdminLiveSupervisor({
     [
       appendTranscript,
       cleanupSession,
+      onMaximize,
+      onMinimize,
       onNavigate,
+      onToggleMinimize,
       playPcm24kChunk,
       router,
       status,
@@ -733,30 +804,162 @@ export function AdminLiveSupervisor({
     ]
   );
 
+  const sendTextViaHttp = async (trimmed: string) => {
+    setErrorMessage(null);
+    appendTranscript('user', trimmed);
+    setIsSendingText(true);
+    try {
+      const state = latestAdminStateRef.current || {};
+      const lower = trimmed.toLowerCase();
+
+      // Quick local UI responses for KPI pills when offline or for immediate cards
+      if (trimmed.includes('پینڈنگ اور نئے آرڈرز') && Array.isArray(state.orders)) {
+        const list = (state.orders as AdminOrderItem[]).filter((o) => o.status === 'Pending' || o.status === 'In Progress').slice(0, 8);
+        setActiveOrders(list.length > 0 ? list : (state.orders as AdminOrderItem[]).slice(0, 6));
+      } else if ((trimmed.includes('آؤٹ آف اسٹاک') || trimmed.includes('اسٹاک آڈٹ')) && Array.isArray(state.marbles)) {
+        const lowMarbles: AdminStockItem[] = (state.marbles as any[])
+          .filter((m) => m.stockStatus === 'out_of_stock' || m.stockStatus === 'limited_stock')
+          .map((m) => ({
+            itemType: 'marble',
+            id: m.id,
+            name: m.name,
+            category: m.category || m.materialType || 'Marble',
+            pricePKR: Number(m.variants?.[0]?.price || 0),
+            stockStatus: m.stockStatus || 'in_stock',
+            imageUrl: m.imageUrl,
+          }));
+        const lowFixings: AdminStockItem[] = (Array.isArray(state.fixingMaterials) ? state.fixingMaterials : [])
+          .filter((f: any) => f.stockStatus === 'out_of_stock' || f.stockStatus === 'limited_stock')
+          .map((f: any) => ({
+            itemType: 'fixing_material',
+            id: f.id,
+            name: f.name,
+            category: f.category || 'Material',
+            pricePKR: Number(f.price || 0),
+            stockStatus: f.stockStatus || 'in_stock',
+            imageUrl: f.imageUrl,
+          }));
+        const combined = [...lowMarbles, ...lowFixings];
+        if (combined.length > 0) setActiveStockItems(combined);
+      } else if (
+        trimmed.includes('منیمائز') ||
+        trimmed.includes('چھوٹا') ||
+        lower.includes('minimize') ||
+        lower.includes('hide popup')
+      ) {
+        if (trimmed.includes('ایڈمن پینل') || trimmed.includes('ڈیش بورڈ') || lower.includes('dashboard') || lower.includes('admin panel')) {
+          setLastNavLabel('ایڈمن پینل لائیو');
+          router.push('/dashboard');
+          onNavigate?.();
+        }
+        onMinimize?.();
+        appendTranscript('assistant', 'جی سر! پاپ اپ منیمائز کر دیا گیا ہے، آپ لائیو اسکرین دیکھ سکتے ہیں۔');
+        return;
+      } else {
+        // Direct full-app navigation in text mode (opens real page + minimizes popup)
+        const navIntents: Array<{ match: boolean; url: string; label: string }> = [
+          { match: (trimmed.includes('آرڈرز') && (trimmed.includes('کھول') || trimmed.includes('دکھا') || trimmed.includes('پیج'))) || lower.includes('open orders'), url: '/dashboard/orders', label: 'کسٹمر آرڈرز مینجمنٹ' },
+          { match: trimmed.includes('اسٹاک') && (trimmed.includes('کھول') || trimmed.includes('پیج') || trimmed.includes('دکھا')) || lower.includes('manage-stock'), url: '/dashboard/manage-stock', label: 'اسٹاک اور سپلائر ریٹ لسٹ' },
+          { match: (trimmed.includes('پروڈکٹس') || trimmed.includes('مصنوعات')) && (trimmed.includes('ایڈمن') || trimmed.includes('مینج') || trimmed.includes('کھول') || trimmed.includes('دکھا')) && !trimmed.includes('پبلک') || lower.includes('manage-products'), url: '/dashboard/manage-products', label: 'پروڈکٹس مینجمنٹ' },
+          { match: trimmed.includes('ہوم پیج') || trimmed.includes('ویب سائٹ') || lower === 'open home' || lower.includes('open storefront'), url: '/', label: 'مرکزی ہوم پیج' },
+          { match: trimmed.includes('پبلک کیٹلاگ') || trimmed.includes('پبلک پروڈکٹس') || lower.includes('open catalog'), url: '/products', label: 'پبلک پروڈکٹس کیٹلاگ' },
+          { match: (trimmed.includes('کیمیکلز') || trimmed.includes('ٹولز')) && (trimmed.includes('کھول') || trimmed.includes('دکھا')), url: '/products?tab=tool_chemical', label: 'ٹولز اور کیمیکلز' },
+          { match: trimmed.includes('سروسز') && (trimmed.includes('کھول') || trimmed.includes('دکھا')), url: '/services', label: 'سروسز و فکسرز' },
+          { match: trimmed.includes('سپلائر پورٹل') || lower.includes('supplier portal'), url: '/supplier', label: 'سپلائر پورٹل' },
+          { match: trimmed.includes('نمائند') && (trimmed.includes('کھول') || trimmed.includes('دکھا')), url: '/dashboard/representatives', label: 'علاقائی نمائندے' },
+          { match: trimmed.includes('سیٹنگز') && (trimmed.includes('کھول') || trimmed.includes('دکھا')), url: '/dashboard/settings', label: 'ایپ سیٹنگز' },
+          { match: trimmed.includes('بروشر') && (trimmed.includes('کھول') || trimmed.includes('دکھا')), url: '/dashboard/brochure', label: 'بروشر و ریٹ لسٹ' },
+          { match: trimmed.includes('ایڈمن پینل') || trimmed.includes('ڈیش بورڈ') || lower === 'open dashboard', url: '/dashboard', label: 'ایڈمن پینل لائیو' },
+        ];
+        const matchedNav = navIntents.find((n) => n.match);
+        if (matchedNav) {
+          setLastNavLabel(matchedNav.label);
+          router.push(matchedNav.url);
+          onNavigate?.();
+          onMinimize?.();
+          appendTranscript('assistant', `جی سر! ${matchedNav.label} آپ کے سامنے کھول دیا گیا ہے اور پاپ اپ منیمائز کر دیا گیا ہے۔`);
+          return;
+        }
+      }
+
+      const historyPayload = transcripts
+        .filter((t) => t.role === 'user' || t.role === 'assistant')
+        .slice(-8)
+        .map((t) => ({ role: t.role === 'user' ? 'user' : 'model', content: t.text }));
+
+      const res = await fetch('/api/admin-ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: trimmed,
+          history: historyPayload,
+          language: 'ur',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'AI سروس سے جواب موصول نہ ہو سکا۔');
+      }
+      appendTranscript('assistant', data.reply || 'حکم مکمل ہو گیا۔');
+      if (data.actionProposal) {
+        setActiveProposal(data.actionProposal as AdminActionProposal);
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'ایڈمن AI سے رابطے میں مسئلہ پیش آیا۔');
+    } finally {
+      if (isMountedRef.current) {
+        setIsSendingText(false);
+      }
+    }
+  };
+
   const sendCommand = (cmd: string) => {
     const trimmed = cmd.trim();
     if (!trimmed) return;
-    if (status !== 'connected' || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      startLiveSession(trimmed);
+    if (status === 'connected' && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      appendTranscript('user', trimmed);
+      wsRef.current.send(JSON.stringify({ type: 'text', text: trimmed }));
       return;
     }
-    appendTranscript('user', trimmed);
-    wsRef.current.send(JSON.stringify({ type: 'text', text: trimmed }));
+    sendTextViaHttp(trimmed);
   };
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!textInput.trim()) return;
+    if (!textInput.trim() || isSendingText) return;
     const msg = textInput;
     setTextInput('');
     sendCommand(msg);
   };
 
-  const toggleMute = () => {
-    const next = !isMuted;
-    setIsMuted(next);
-    isMutedRef.current = next;
-  };
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      isMutedRef.current = next;
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    onLiveStateChange?.({
+      status,
+      isMuted,
+      isModelSpeaking,
+      lastNavLabel,
+    });
+  }, [status, isMuted, isModelSpeaking, lastNavLabel, onLiveStateChange]);
+
+  useEffect(() => {
+    if (!controlRef) return;
+    controlRef.current = {
+      toggleMute,
+      stopSession: cleanupSession,
+      startSession: () => startLiveSession(),
+    };
+    return () => {
+      if (controlRef) controlRef.current = null;
+    };
+  }, [controlRef, toggleMute, cleanupSession, startLiveSession]);
 
   const proposeOrderStatusQuickly = (order: AdminOrderItem, nextStatus: string) => {
     setActiveProposal({
@@ -892,6 +1095,18 @@ export function AdminLiveSupervisor({
             >
               <Mic className="h-3.5 w-3.5" />
               <span>لائیو شروع کریں</span>
+            </Button>
+          )}
+          {onMinimize && (
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              onClick={onMinimize}
+              className="h-8 w-8 rounded-full text-slate-300 hover:text-amber-300 hover:bg-white/10 cursor-pointer"
+              title="پاپ اپ منیمائز کریں (لائیو ایڈمن پینل دیکھیں)"
+            >
+              <Minimize2 className="h-4 w-4" />
             </Button>
           )}
         </div>
@@ -1157,7 +1372,7 @@ export function AdminLiveSupervisor({
                   className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/90 border border-white/10 p-2"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    {item.imageUrl && (
+                    {item.imageUrl && !item.imageUrl.includes('placehold.co') && (
                       <img
                         src={item.imageUrl}
                         alt={item.name}
@@ -1169,7 +1384,10 @@ export function AdminLiveSupervisor({
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-white truncate">{item.name}</div>
                       <div className="text-[10px] text-slate-400 truncate">
-                        {item.category} • Rs. {Number(item.pricePKR || 0).toLocaleString()}
+                        {item.category} •{' '}
+                        {Number(item.pricePKR || 0) > 0
+                          ? `Rs. ${Number(item.pricePKR).toLocaleString()}`
+                          : 'Coming Soon • کمنگ سون'}
                       </div>
                     </div>
                   </div>
@@ -1292,10 +1510,11 @@ export function AdminLiveSupervisor({
           <Button
             type="submit"
             size="icon"
+            disabled={isSendingText || !textInput.trim()}
             className="h-9 w-9 shrink-0 bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
             title="بھیجیں"
           >
-            <Send className="h-4 w-4" />
+            {isSendingText ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </Button>
         </form>
       </div>

@@ -471,8 +471,13 @@ export function generateSocialPostContent(
   const getUnitLabel = (m: Marble): string =>
     ['Vanity', 'Inlay', 'Antique'].includes(m.materialType) ? '/Pc' : '/Sq.Ft';
 
+  const hasValidPrice = (
+    v: Marble['variants'][number] | undefined
+  ): v is Marble['variants'][number] & { price: number } =>
+    Boolean(v && typeof v.price === 'number' && v.price > 0);
+
   const getVariantRangeSummary = (m: Marble) => {
-    const validVars = (m.variants || []).filter((v) => typeof v?.price === 'number' && v.price > 0);
+    const validVars = (m.variants || []).filter(hasValidPrice);
     if (validVars.length === 0) return null;
     const minVar = validVars.reduce((best, cur) => (cur.price < best.price ? cur : best), validVars[0]);
     const maxVar = validVars.reduce((best, cur) => (cur.price > best.price ? cur : best), validVars[0]);
@@ -563,7 +568,7 @@ export function generateSocialPostContent(
 
       featuredMarble = saleTarget;
       const validVars = (saleTarget.variants || [])
-        .filter((v) => typeof v?.price === 'number' && v.price > 0)
+        .filter(hasValidPrice)
         .slice(0, 5);
 
       const firstPricing = validVars[0]
@@ -610,7 +615,7 @@ export function generateSocialPostContent(
       subtitleUr = `سٹون ایکسپرٹ ایپ کے عین مطابق اصل ریٹس`;
 
       const validVars = (featuredMarble?.variants || [])
-        .filter((v) => typeof v?.price === 'number' && v.price > 0)
+        .filter(hasValidPrice)
         .slice(0, 5);
 
       highlightRows = validVars.map((v) => ({
@@ -637,13 +642,13 @@ export function generateSocialPostContent(
     subtitleUr = `تازہ کٹائی اور بہترین پالش والا لاٹ ہمارے آئی نائن (I-9/3) یارڈ پر دستیاب ہے`;
 
     const validVars = (featuredMarble?.variants || [])
-      .filter((v) => typeof v?.price === 'number' && v.price > 0)
+      .filter(hasValidPrice)
       .slice(0, 5);
 
     highlightRows = validVars.map((v) => {
       const p = featuredMarble
         ? computeExactAppVariantPrice(featuredMarble, v.price)
-        : { originalPrice: Math.round(v.price), finalPrice: Math.round(v.price), isOnSale: false };
+        : { originalPrice: Math.round(v.price), finalPrice: Math.round(v.price), isOnSale: false, saleLabel: undefined };
       if (p.isOnSale) hasActiveAppSale = true;
       return {
         name: targetName,
@@ -758,13 +763,13 @@ export function generateSocialPostContent(
     subtitleUr = `ایپ کے اصل ریٹس • پورے پاکستان میں براہِ راست سپلائی`;
 
     const validVars = (featuredMarble?.variants || [])
-      .filter((v) => typeof v?.price === 'number' && v.price > 0)
+      .filter(hasValidPrice)
       .slice(0, 5);
 
     highlightRows = validVars.map((v) => {
       const p = featuredMarble
         ? computeExactAppVariantPrice(featuredMarble, v.price)
-        : { originalPrice: Math.round(v.price), finalPrice: Math.round(v.price), isOnSale: false };
+        : { originalPrice: Math.round(v.price), finalPrice: Math.round(v.price), isOnSale: false, saleLabel: undefined };
       if (p.isOnSale) hasActiveAppSale = true;
       return {
         name: targetName,

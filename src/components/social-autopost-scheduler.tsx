@@ -125,7 +125,7 @@ export function SocialAutoPostScheduler() {
   const [isLoadingRates, setIsLoadingRates] = useState<boolean>(true);
   const [ratesSyncedAt, setRatesSyncedAt] = useState<string>('');
 
-  const [logoUrl, setLogoUrl] = useState<string>(config.logoUrl || '/logo.svg');
+  const [logoUrl, setLogoUrl] = useState<string>(config.logoUrl || '/logo.png');
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
   const [storeUrl, setStoreUrl] = useState<string>('https://stoneexpert.net');
 
@@ -1273,9 +1273,10 @@ export function SocialAutoPostScheduler() {
                         >
                           <option value="auto">🔄 Auto from Live App (خودکار انتخاب)</option>
                           {activeAppMarbles.map((m) => {
-                            const minP = Math.min(
-                              ...m.variants.filter((v) => v.price > 0).map((v) => v.price)
-                            );
+                            const validPrices = (m.variants || [])
+                              .map((v) => v.price)
+                              .filter((p): p is number => typeof p === 'number' && p > 0);
+                            const minP = validPrices.length > 0 ? Math.min(...validPrices) : 0;
                             return (
                               <option key={m.id} value={m.id}>
                                 {m.name} — PKR {minP.toLocaleString()}
@@ -1328,9 +1329,10 @@ export function SocialAutoPostScheduler() {
                       <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
                         {activeAppMarbles.slice(0, 24).map((m) => {
                           const picked = (slot.selectedMarbleIds || []).includes(m.id);
-                          const minP = Math.min(
-                            ...m.variants.filter((v) => v.price > 0).map((v) => v.price)
-                          );
+                          const validPrices = (m.variants || [])
+                            .map((v) => v.price)
+                            .filter((p): p is number => typeof p === 'number' && p > 0);
+                          const minP = validPrices.length > 0 ? Math.min(...validPrices) : 0;
                           return (
                             <button
                               key={m.id}
@@ -1470,12 +1472,12 @@ export function SocialAutoPostScheduler() {
                 {/* Top Brand Bar with Official App Logo */}
                 <div className="relative z-10 flex items-center justify-between gap-3 border-b border-white/15 pb-3">
                   <div className="flex items-center gap-2.5">
-                    <div className="p-1 rounded-xl bg-slate-900 border border-amber-400/70 shadow shrink-0">
+                    <div className="rounded-full shadow shrink-0">
                       <Icons.logo
                         src={logoUrl}
                         alt="Stone Expert Official Logo"
                         crossOrigin="anonymous"
-                        className="h-11 w-11 object-contain rounded-lg"
+                        className="h-12 w-12 object-contain rounded-full"
                       />
                     </div>
                     <div>

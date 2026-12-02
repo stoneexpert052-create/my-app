@@ -1,24 +1,35 @@
+import { Suspense } from 'react';
 import { marbles } from '@/lib/data';
 import CompareClient from './compare-client';
 
-export async function generateStaticParams() {
-  const ids = marbles.map((marble) => ({
-    marbleId: String(marble.id),
-  }));
+export const dynamicParams = true;
 
-  const fallbackIds = [{ marbleId: '1' }, { marbleId: '2' }];
-  for (const fallback of fallbackIds) {
-    if (!ids.some((item) => item.marbleId === fallback.marbleId)) {
-      ids.push(fallback);
+export async function generateStaticParams(): Promise<{ marbleId: string }[]> {
+  const uniqueIds = new Set<string>();
+
+  for (const marble of marbles) {
+    const id = marble?.id ? String(marble.id).trim() : '';
+    if (id) {
+      uniqueIds.add(id);
     }
   }
 
-  return ids;
+  for (const fallbackId of ['general-supplies-order', '1', '2']) {
+    uniqueIds.add(fallbackId);
+  }
+
+  return Array.from(uniqueIds, (marbleId) => ({ marbleId }));
 }
 
-export default async function ComparePage(props: {
+export default async function ComparePage({
+  params,
+}: {
   params: Promise<{ marbleId: string }> | { marbleId: string };
 }) {
-  const resolvedParams = await props.params;
-  return <CompareClient marbleId={resolvedParams?.marbleId} />;
+  const resolvedParams = await Promise.resolve(params);
+  return (
+    <Suspense fallback={<div className="min-h-screen w-full bg-muted/30" />}>
+      <CompareClient marbleId={resolvedParams?.marbleId} />
+    </Suspense>
+  );
 }

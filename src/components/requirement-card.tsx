@@ -246,14 +246,20 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
       <CardHeader className="flex-row items-center justify-between pb-4">
         <div className="flex items-center gap-4">
           <div className="relative group shrink-0">
-            <Image 
-              src={req.marble?.imageUrl || req.fixingMaterial?.imageUrl || ''} 
-              alt={req.name} 
-              width={64} 
-              height={64} 
-              className="rounded-md object-cover border" 
-              referrerPolicy="no-referrer"
-            />
+            {(req.marble?.imageUrl?.trim() || req.fixingMaterial?.imageUrl?.trim()) ? (
+              <Image 
+                src={(req.marble?.imageUrl?.trim() || req.fixingMaterial?.imageUrl?.trim()) as string} 
+                alt={req.name} 
+                width={64} 
+                height={64} 
+                className="rounded-md object-cover border" 
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="h-16 w-16 rounded-md border bg-slate-900 flex items-center justify-center text-[9px] font-bold text-amber-300 text-center px-1">
+                Coming Soon
+              </div>
+            )}
             {onMaterialChange && !isFixingMaterial && (
               <Button
                 type="button"

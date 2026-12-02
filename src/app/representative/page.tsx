@@ -11,7 +11,6 @@ import {
   type Representative
 } from '@/lib/admin-actions';
 import {
-  UserCheck,
   KeyRound,
   Unlock,
   ShieldCheck,
@@ -29,6 +28,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Icons } from '@/components/icons';
 
 export default function UniversalRepresentativeLoginPage() {
   return (
@@ -102,9 +102,7 @@ function RepresentativeLoginContent() {
       {/* Top Bar */}
       <header className="border-b border-slate-800 bg-slate-900/75 backdrop-blur-md px-4 sm:px-8 py-3.5 flex items-center justify-between">
         <Link href="/" className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-amber-600 to-amber-400 flex items-center justify-center shadow-md">
-            <UserCheck className="h-4 w-4 text-slate-950" />
-          </div>
+          <Icons.logo src="/logo.png" alt="Stone Expert Logo" className="w-9 h-9 rounded-full object-contain shrink-0 shadow-md" />
           <div>
             <span className="font-extrabold text-sm sm:text-base tracking-tight text-white block leading-tight">
               STONE EXPERT

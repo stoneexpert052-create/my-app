@@ -37,7 +37,7 @@ import {
   Layers, 
   Ruler,
   Flame,
-  ImageIcon
+  Clock
 } from 'lucide-react';
 import { formatSaleBadgeText } from '@/lib/utils';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
@@ -145,12 +145,13 @@ export default function ProductDetailPage() {
   // Auto-open fullscreen lightbox when requested via Live Voice (?lightbox=1)
   useEffect(() => {
     if (!requestedLightbox || !item || lightboxTriggeredRef.current) return;
+    const hasImg = Boolean(item.imageUrl && item.imageUrl.trim() !== '' && !item.imageUrl.includes('placehold.co'));
+    if (!hasImg) return;
     lightboxTriggeredRef.current = true;
     const isStoneItem = itemType === 'stone';
     const stone = item as Marble;
-    const fallbackImage = `https://placehold.co/800x600?text=${encodeURIComponent(`Stone Expert - ${item.name}`)}`;
     const rawGallery = buildProductGallery(
-      item.imageUrl || fallbackImage,
+      item.imageUrl,
       item.name,
       isStoneItem ? stone.gallery : undefined
     );
@@ -327,12 +328,18 @@ export default function ProductDetailPage() {
             
             {/* Left Column: Full-size Image Showcase */}
             {(() => {
-              const fallbackImage = `https://placehold.co/800x600?text=${encodeURIComponent(`Stone Expert - ${item.name}`)}`;
-              const rawGalleryItems = buildProductGallery(
-                item.imageUrl || fallbackImage,
-                item.name,
-                isStone ? stoneItem.gallery : undefined
+              const hasRealImage = Boolean(
+                item.imageUrl &&
+                item.imageUrl.trim() !== '' &&
+                !item.imageUrl.includes('placehold.co')
               );
+              const rawGalleryItems = hasRealImage
+                ? buildProductGallery(
+                    item.imageUrl,
+                    item.name,
+                    isStone ? stoneItem.gallery : undefined
+                  )
+                : [];
               const galleryItems = rawGalleryItems.map((g, idx) => ({
                 ...g,
                 url: getSeoImageUrl(g.url, item.name, {
@@ -346,13 +353,34 @@ export default function ProductDetailPage() {
               }));
               const activeSeoImage = activeImage
                 ? getSeoImageUrl(activeImage, item.name, { productId: item.id })
-                : galleryItems[0]?.url || fallbackImage;
+                : galleryItems[0]?.url || '';
               const activeIndex = Math.max(
                 0,
                 galleryItems.findIndex(
                   (g, idx) => g.url === activeSeoImage || rawGalleryItems[idx]?.url === activeImage
                 )
               );
+
+              if (!hasRealImage) {
+                return (
+                  <div className="space-y-4">
+                    <div className="relative aspect-square md:aspect-[4/3] w-full overflow-hidden rounded-2xl border border-amber-500/30 shadow-lg bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950 flex flex-col items-center justify-center p-8 text-center">
+                      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,rgba(245,158,11,0.18),transparent_65%)]" />
+                      <div className="relative z-10 flex flex-col items-center gap-3">
+                        <div className="h-16 w-16 rounded-2xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shadow-lg">
+                          <Clock className="h-8 w-8 text-amber-400" />
+                        </div>
+                        <p className="text-2xl font-black uppercase tracking-wider text-amber-300">
+                          Coming Soon
+                        </p>
+                        <p className="text-lg font-bold text-amber-100" dir="rtl">
+                          کمنگ سون — تصویر اور ریٹ جلد شامل کیے جائیں گے
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
 
               return (
                 <div className="space-y-4">
@@ -570,15 +598,18 @@ export default function ProductDetailPage() {
                                   </span>
                                 )
                               ) : (
-                                <span className="text-destructive font-bold text-sm">N/A</span>
+                                <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300 font-extrabold text-sm">
+                                  <Clock className="h-3.5 w-3.5" />
+                                  {language === 'ur' ? 'کمنگ سون' : 'Coming Soon'}
+                                </span>
                               )}
                             </div>
                           </button>
                         );
                       })
                     ) : (
-                      <div className="py-4 text-center text-muted-foreground text-sm italic">
-                        Contact for pricing
+                      <div className="py-4 text-center text-amber-700 dark:text-amber-300 text-sm font-bold">
+                        {language === 'ur' ? 'کمنگ سون (ریٹ جلد شامل کیا جائے گا)' : 'Coming Soon'}
                       </div>
                     )}
                   </div>
@@ -617,7 +648,12 @@ export default function ProductDetailPage() {
                       <div className="flex items-center justify-between py-4 px-6 bg-primary/5 border border-primary/25 rounded-xl">
                         <span className="text-sm text-foreground font-bold">{labels.price}</span>
                         <div className="flex flex-col items-end">
-                          {isSale ? (
+                          {originalPrice <= 0 ? (
+                            <span className="inline-flex items-center gap-1.5 font-extrabold text-base text-amber-700 dark:text-amber-300">
+                              <Clock className="h-4 w-4" />
+                              {language === 'ur' ? 'کمنگ سون' : 'Coming Soon'}
+                            </span>
+                          ) : isSale ? (
                             <>
                               <span className="text-xs text-muted-foreground line-through font-semibold">
                                 PKR {originalPrice.toLocaleString()}
@@ -669,17 +705,6 @@ export default function ProductDetailPage() {
                       <Link href={`/order/${stoneItem.id}`}>
                         <ShoppingCart className="h-4 w-4" />
                         <span>{language === 'ur' ? 'مکمل کوٹیشن پیج' : 'Full Quotation Page'}</span>
-                      </Link>
-                    </Button>
-                    <Button
-                      asChild
-                      variant="outline"
-                      size="lg"
-                      className="font-bold h-12 rounded-xl gap-2 text-sm border-amber-500/60"
-                    >
-                      <Link href={`/visualizer?marble=${stoneItem.id}`}>
-                        <ImageIcon className="h-4 w-4" />
-                        <span>{language === 'ur' ? 'اپنی تصویر پر دیکھیں' : 'See on Your Photo'}</span>
                       </Link>
                     </Button>
                   </>

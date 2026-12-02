@@ -10,7 +10,6 @@ import { useTheme } from '@/context/theme-context';
 import { Button } from '@/components/ui/button';
 import { Sun, Moon, Clock, FileText, Sparkles } from 'lucide-react';
 import { AdminBackground } from '@/components/admin-background';
-import { FloatingAdminAiWidget } from '@/components/admin-ai/floating-ai-widget';
 
 export default function DashboardLayout({
   children,
@@ -33,11 +32,13 @@ export default function DashboardLayout({
                       <SidebarTrigger />
                   </div>
                   <div className="flex-1">
-                    <div className="hidden md:flex items-center gap-2">
+                    <div className="hidden md:flex items-center gap-2.5">
                       <SidebarTrigger />
+                      <Icons.logo src="/logo.png" alt="Stone Expert Logo" className="h-7 w-7 rounded-full object-contain shrink-0" />
                       <h1 className="font-headline text-xl font-bold">Admin Panel</h1>
                     </div>
                      <Link href="/dashboard" className="flex items-center gap-2 font-headline text-lg font-bold md:hidden">
+                          <Icons.logo src="/logo.png" alt="Stone Expert Logo" className="h-7 w-7 rounded-full object-contain shrink-0" />
                           <span>Admin Panel</span>
                      </Link>
                   </div>
@@ -93,7 +94,6 @@ export default function DashboardLayout({
             {children}
         </SidebarInset>
         </SidebarProvider>
-        <FloatingAdminAiWidget />
         <Toaster />
     </div>
   );

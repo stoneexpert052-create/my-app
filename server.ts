@@ -762,12 +762,10 @@ function resolveRoute(
     };
     const stoneName = matchedMarble?.name || searchQuery?.trim() || resolvedMarbleId;
     const params = new URLSearchParams();
-    params.set('marble', resolvedMarbleId);
-    params.set('area', areaKey);
     return {
-      url: `/visualizer?${params.toString()}`,
-      labelUr: `${stoneName} — اپنی تصویر پر ${areaLabelUr[areaKey]} پر آزمائیں`,
-      labelEn: `Try ${stoneName} on your photo`,
+      url: `/product-detail/${encodeURIComponent(resolvedMarbleId)}`,
+      labelUr: `${stoneName} — تفصیلات اور کیلکولیٹرز`,
+      labelEn: `${stoneName} Details & Calculators`,
       guideTopic: 'catalog',
       scrollTarget: undefined as string | undefined,
       focusCategory: undefined as string | undefined,
@@ -971,40 +969,141 @@ function resolveRoute(
   return routeMap[routeKey] || routeMap.home;
 }
 
-function resolveAdminRoute(routeKey: string) {
+function resolveAdminRoute(
+  routeKey: string,
+  adminState?: AdminStateSnapshot,
+  directPath?: string,
+  searchQuery?: string,
+  marbleId?: string
+) {
+  const cleanDirect = (directPath || '').trim();
+  if (cleanDirect.startsWith('/') && !cleanDirect.startsWith('//') && !cleanDirect.includes('://')) {
+    return {
+      url: cleanDirect,
+      labelUr: `صفحہ: ${cleanDirect}`,
+      labelEn: `Page: ${cleanDirect}`,
+    };
+  }
+
+  const normalizedKey = (routeKey || 'dashboard').trim().toLowerCase().replace(/[\s-]+/g, '_');
+
+  // Dynamic product / calculator / compare lookup across entire app catalog
+  const findProductByHint = () => {
+    const allMarbles = adminState?.marbles || [];
+    const allFixings = adminState?.fixingMaterials || [];
+    if (marbleId) {
+      const m = allMarbles.find((x) => x.id === marbleId);
+      if (m) return { id: m.id, name: m.name, isMarble: true };
+      const f = allFixings.find((x) => x.id === marbleId);
+      if (f) return { id: f.id, name: f.name, isMarble: false };
+    }
+    const q = (searchQuery || '').trim().toLowerCase();
+    if (q) {
+      const m = allMarbles.find(
+        (x) => (x.name || '').toLowerCase().includes(q) || (x.id || '').toLowerCase().includes(q)
+      );
+      if (m) return { id: m.id, name: m.name, isMarble: true };
+      const f = allFixings.find(
+        (x) => (x.name || '').toLowerCase().includes(q) || (x.id || '').toLowerCase().includes(q)
+      );
+      if (f) return { id: f.id, name: f.name, isMarble: false };
+    }
+    const fallback = allMarbles[0];
+    return fallback ? { id: fallback.id, name: fallback.name, isMarble: true } : null;
+  };
+
+  if (normalizedKey === 'product_detail' || normalizedKey === 'product') {
+    const found = findProductByHint();
+    if (found) {
+      return {
+        url: `/product-detail/${found.id}`,
+        labelUr: `پروڈکٹ تفصیل: ${found.name}`,
+        labelEn: `Product Detail: ${found.name}`,
+      };
+    }
+  }
+  if (normalizedKey === 'compare' || normalizedKey === 'price_compare') {
+    const found = findProductByHint();
+    const targetId = found?.isMarble ? found.id : 'mdm-classic-composite';
+    return {
+      url: `/order/${targetId}/compare`,
+      labelUr: 'مٹیریل اور قیمتوں کا موازنہ',
+      labelEn: 'Material Price Comparison',
+    };
+  }
+  if (
+    normalizedKey === 'calculator' ||
+    normalizedKey === 'order_calculator' ||
+    normalizedKey.startsWith('calculator_')
+  ) {
+    const found = findProductByHint();
+    const targetId = found?.isMarble ? found.id : 'general-supplies-order';
+    return {
+      url: `/order/${targetId}`,
+      labelUr: found ? `کیلکولیٹر و کوٹیشن: ${found.name}` : 'آرڈر و کیلکولیٹر',
+      labelEn: found ? `Calculator & Quotation: ${found.name}` : 'Order & Calculator',
+    };
+  }
+
   const routes: Record<string, { url: string; labelUr: string; labelEn: string }> = {
+    // Full Admin Panel Routes
     dashboard: { url: '/dashboard', labelUr: 'ایڈمن ڈیش بورڈ ہوم', labelEn: 'Admin Dashboard' },
+    admin_panel: { url: '/dashboard', labelUr: 'ایڈمن پینل لائیو', labelEn: 'Admin Panel Live' },
     orders: { url: '/dashboard/orders', labelUr: 'کسٹمر آرڈرز مینجمنٹ', labelEn: 'Customer Orders' },
     manage_stock: { url: '/dashboard/manage-stock', labelUr: 'اسٹاک اور سپلائر ریٹ لسٹ', labelEn: 'Manage Stock & Suppliers' },
+    stock: { url: '/dashboard/manage-stock', labelUr: 'اسٹاک اور سپلائر ریٹ لسٹ', labelEn: 'Manage Stock & Suppliers' },
     manage_products: { url: '/dashboard/manage-products', labelUr: 'پروڈکٹس، قیمتیں و تصاویر', labelEn: 'Manage Products' },
     manual_orders: { url: '/dashboard/manual-orders', labelUr: 'کٹنگ آپٹیمائزر و مینول آرڈر', labelEn: 'Cutting Optimizer & Manual Orders' },
+    labor_quotation: { url: '/dashboard/manual-orders/labor-quotation', labelUr: 'لیبر کوٹیشن', labelEn: 'Labor Quotation' },
     ai_assistant: { url: '/dashboard/ai-assistant', labelUr: 'اے آئی آپریشنز مینیجر', labelEn: 'AI Operations Manager' },
     service_providers: { url: '/dashboard/service-providers', labelUr: 'فکسرز، پالشرز و سروسز', labelEn: 'Service Providers' },
     representatives: { url: '/dashboard/representatives', labelUr: 'علاقائی نمائندے و سائٹ وزٹس', labelEn: 'Regional Representatives' },
     partner_companies: { url: '/dashboard/partner-companies', labelUr: 'پارٹنر کمپنیاں و لوگو', labelEn: 'Partner Companies' },
     searches: { url: '/dashboard/searches', labelUr: 'کسٹمر سرچ اینالیٹکس', labelEn: 'Search Analytics' },
-    build_your_home: { url: '/dashboard/build-your-home', labelUr: 'بلڈ یور ہوم ریٹس', labelEn: 'Build Your Home Rates' },
-    renovation: { url: '/dashboard/renovation', labelUr: 'رینوویشن ریٹس', labelEn: 'Renovation Rates' },
+    build_your_home: { url: '/dashboard/build-your-home', labelUr: 'بلڈ یور ہوم ریٹس (ایڈمن)', labelEn: 'Build Your Home Rates (Admin)' },
+    renovation: { url: '/dashboard/renovation', labelUr: 'رینوویشن ریٹس (ایڈمن)', labelEn: 'Renovation Rates (Admin)' },
     homepage: { url: '/dashboard/homepage', labelUr: 'ہوم پیج و سیل بینر کنٹرول', labelEn: 'Homepage Settings' },
-    brochure: { url: '/dashboard/brochure', labelUr: 'بروشر و پرنٹ ریٹ لسٹ', labelEn: 'Brochure & Price List' },
+    brochure: { url: '/dashboard/brochure', labelUr: 'بروشر و پرنٹ ریٹ لسٹ (ایڈمن)', labelEn: 'Brochure & Price List (Admin)' },
     lampshade_studio: { url: '/dashboard/lampshade-studio', labelUr: '3D لیمپ شیڈ و لیتھو اسٹوڈیو', labelEn: '3D Lampshade Studio' },
     settings: { url: '/dashboard/settings', labelUr: 'ایپ و کاروباری سیٹنگز', labelEn: 'App Settings' },
     special_access: { url: '/dashboard/special-access', labelUr: 'اسپیشل ایکسیس و رولز', labelEn: 'Special Access' },
+
+    // Full Public Storefront & Portal Routes
+    home: { url: '/', labelUr: 'مرکزی ہوم پیج (ویب سائٹ)', labelEn: 'Main Website Home' },
+    storefront: { url: '/', labelUr: 'مرکزی ہوم پیج (ویب سائٹ)', labelEn: 'Main Storefront' },
+    products: { url: '/products', labelUr: 'پبلک پروڈکٹس کیٹلاگ', labelEn: 'Public Products Catalog' },
+    catalog: { url: '/products', labelUr: 'پبلک پروڈکٹس کیٹلاگ', labelEn: 'Public Products Catalog' },
+    chemicals: { url: '/products?tab=tool_chemical', labelUr: 'ٹولز اور کیمیکلز پیج', labelEn: 'Tools & Chemicals' },
+    chemicals_page: { url: '/chemicals', labelUr: 'کیمیکلز پیج', labelEn: 'Chemicals Page' },
+    services: { url: '/services', labelUr: 'سروسز، فکسرز و پالش پیج', labelEn: 'Services Page' },
+    our_work: { url: '/our-work', labelUr: 'ہمارے مکمل پروجیکٹس (Our Work)', labelEn: 'Our Work Showcase' },
+    brochure_public: { url: '/brochure', labelUr: 'پبلک بروشر و ریٹ لسٹ', labelEn: 'Public Brochure' },
+    price_list: { url: '/brochure?type=price-list', labelUr: 'پبلک پرائس لسٹ', labelEn: 'Public Price List' },
+    build_your_home_public: { url: '/build-your-home', labelUr: 'بلڈ یور ہوم پبلک پیج', labelEn: 'Build Your Home (Public)' },
+    renovation_public: { url: '/renovation', labelUr: 'رینوویشن پبلک پیج', labelEn: 'Renovation (Public)' },
+    representatives_public: { url: '/representatives', labelUr: 'علاقائی نمائندے (پبلک)', labelEn: 'Representatives Directory' },
+    representative_portal: { url: '/representative', labelUr: 'نمائندہ پورٹل', labelEn: 'Representative Portal' },
+    supplier_portal: { url: '/supplier', labelUr: 'سپلائر پورٹل', labelEn: 'Supplier Portal' },
+    track_order: { url: '/track-order', labelUr: 'آرڈر ٹریکنگ پیج', labelEn: 'Track Order' },
+    contact: { url: '/contact', labelUr: 'رابطہ صفحہ (Contact)', labelEn: 'Contact Us' },
+    admin_login: { url: '/admin', labelUr: 'ایڈمن لاگ ان', labelEn: 'Admin Login' },
+    privacy: { url: '/privacy', labelUr: 'پرائیویسی پالیسی', labelEn: 'Privacy Policy' },
+    terms: { url: '/terms', labelUr: 'شرائط و ضوابط', labelEn: 'Terms & Conditions' },
   };
-  return routes[routeKey] || routes.dashboard;
+  return routes[normalizedKey] || routes.dashboard;
 }
 
 const navigateToPageTool: FunctionDeclaration = {
   name: 'navigate_to_page',
   description:
-    'Immediately navigates the customer browser to any requested Stone Expert page: product_detail, any category strip/grid, tools & chemicals (/products?tab=tool_chemical), services (/services), representatives (/representatives), AI expert (/expert/[id]), photo visualizer (/visualizer), any calculator, comparison, build_your_home, renovation, our_work, track_order, brochure, or contact.',
+    'Immediately navigates the customer browser to any requested Stone Expert page: product_detail, any category strip/grid, tools & chemicals (/products?tab=tool_chemical), services (/services), representatives (/representatives), AI expert (/expert/[id]), any calculator, comparison, build_your_home, renovation, our_work, track_order, brochure, or contact.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       route: {
         type: Type.STRING,
         description:
-          'Target key: product_detail, imported_marble, local_marble, granite, imported_granite, tiles, corian, facade, mdm, artificial_stone, limestone, inlay, antique, vanity, sale, products, chemicals, services, service_providers, representatives, expert, calculator_simple, calculator_floor, calculator_kitchen, calculator_vanity, calculator_stairs, calculator_window, calculator_labor, compare, build_your_home, renovation, our_work, track_order, contact, brochure, price_list, privacy, terms, home, visualizer.',
+          'Target key: product_detail, imported_marble, local_marble, granite, imported_granite, tiles, corian, facade, mdm, artificial_stone, limestone, inlay, antique, vanity, sale, products, chemicals, services, service_providers, representatives, expert, calculator_simple, calculator_floor, calculator_kitchen, calculator_vanity, calculator_stairs, calculator_window, calculator_labor, compare, build_your_home, renovation, our_work, track_order, contact, brochure, price_list, privacy, terms, home.',
       },
       marbleId: {
         type: Type.STRING,
@@ -1218,17 +1317,56 @@ const adminProposeActionTool: FunctionDeclaration = {
 const adminNavigateTool: FunctionDeclaration = {
   name: 'navigate_admin_page',
   description:
-    'Navigates the Admin Panel screen immediately to the requested management section.',
+    'Authorized across the ENTIRE Stone Expert application (every Admin Dashboard page AND every Public Storefront, Product Detail, Calculator, Compare, Supplier, and Representative page). Immediately opens the requested live page directly in front of the admin and minimizes the supervisor popup by default so the full live page is unobstructed.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       route: {
         type: Type.STRING,
         description:
-          'Target admin page: dashboard, orders, manage_stock, manage_products, manual_orders, ai_assistant, service_providers, representatives, partner_companies, searches, build_your_home, renovation, homepage, brochure, lampshade_studio, settings, special_access.',
+          'Target route key. Admin routes: dashboard, orders, manage_stock, manage_products, manual_orders, labor_quotation, ai_assistant, service_providers, representatives, partner_companies, searches, build_your_home, renovation, homepage, brochure, lampshade_studio, settings, special_access. Public/Portal routes: home, products, chemicals, services, our_work, brochure_public, price_list, build_your_home_public, renovation_public, representatives_public, representative_portal, supplier_portal, track_order, contact, product_detail, calculator, compare, admin_login.',
+      },
+      path: {
+        type: Type.STRING,
+        description:
+          'Optional exact internal app path starting with "/" (e.g. "/dashboard/manage-products", "/products", "/product-detail/ziarat-white", "/supplier"). Overrides route if provided.',
+      },
+      marbleId: {
+        type: Type.STRING,
+        description: 'Optional product/marble ID when opening product_detail, calculator, or compare.',
+      },
+      searchQuery: {
+        type: Type.STRING,
+        description: 'Optional stone or product name to resolve product_detail, calculator, or compare.',
+      },
+      minimizePopup: {
+        type: Type.BOOLEAN,
+        description:
+          'Whether to automatically minimize the supervisor popup so the live page opens cleanly in front of the admin (defaults to true). Set false ONLY if admin explicitly asks to keep the popup open.',
       },
     },
     required: ['route'],
+  },
+};
+
+const adminControlPanelTool: FunctionDeclaration = {
+  name: 'control_supervisor_panel',
+  description:
+    'Controls the Admin Live Supervisor popup window state — minimizes it into a tiny floating live voice bar so the admin can view and operate the live Admin Panel or any app page unobstructed while continuing to talk live, OR maximizes/re-opens the popup when asked.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      action: {
+        type: Type.STRING,
+        description: 'One of: "minimize", "maximize", or "toggle".',
+      },
+      navigateTo: {
+        type: Type.STRING,
+        description:
+          'Optional route key or "/" path to open simultaneously while minimizing/maximizing (e.g. "dashboard", "orders", "manage_products", "home").',
+      },
+    },
+    required: ['action'],
   },
 };
 
@@ -1247,25 +1385,57 @@ const nextReadyPromise = nextApp
     nextUpgradeHandler = nextApp.getUpgradeHandler();
     isNextReady = true;
     console.log(`> Next.js prepared and ready on http://${hostname}:${port}`);
+    if (dev) {
+      setTimeout(() => {
+        http
+          .get(`http://127.0.0.1:${port}/`, (warmRes) => {
+            warmRes.resume();
+          })
+          .on('error', () => {
+            // Ignore transient warmup error
+          });
+      }, 250);
+    }
   })
   .catch((err) => {
     console.error('[Server] Failed to prepare Next.js app:', err);
     process.exit(1);
   });
 
+process.on('unhandledRejection', (reason) => {
+  console.error('[Server] Unhandled promise rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Server] Uncaught exception:', err);
+});
+
 const fallbackData = loadFallbackAppSnapshot();
 
 const server = http.createServer(async (req, res) => {
-  const parsedUrl = parse(req.url || '/', true);
-  if (parsedUrl.pathname === '/api/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, ready: isNextReady }));
-    return;
+  try {
+    const parsedUrl = parse(req.url || '/', true);
+    if (parsedUrl.pathname === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, ready: isNextReady }));
+      return;
+    }
+    if (req.method === 'HEAD' && parsedUrl.pathname === '/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end();
+      return;
+    }
+    if (!isNextReady) {
+      await nextReadyPromise;
+    }
+    await handle(req, res, parsedUrl);
+  } catch (err) {
+    console.error('[Server] Request error:', err);
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Internal Server Error');
+    }
   }
-  if (!isNextReady) {
-    await nextReadyPromise;
-  }
-  handle(req, res, parsedUrl);
 });
 
 const wss = new WebSocketServer({ noServer: true });
@@ -1360,7 +1530,7 @@ You have FULL access to EVERYTHING inside the Stone Expert app:
 2. ALL Fixing Chemicals, Adhesives, Epoxy, Grout, Polishing Pads & Tools (/products?tab=tool_chemical).
 3. ALL Active Service Providers: Marble & Tile Fixers, Diamond Polishers, and Suzuki Drivers along with their exact job rates & phone numbers (/services).
 4. Regional Representatives & Free Site Visit Booking (/representatives).
-5. Build Your Home Estimator (/build-your-home), Home Renovation Services (/renovation), Completed Work Portfolio (/our-work), Live Order Tracking (/track-order), AI Stone Expert Visualizer (/expert/[id]), Company Brochure & Printable Price List (/brochure), Contact/Branches (/contact), Photo Visualizer — try any marble on a photo of the customer's own room (/visualizer).
+5. Build Your Home Estimator (/build-your-home), Home Renovation Services (/renovation), Completed Work Portfolio (/our-work), Live Order Tracking (/track-order), AI Stone Expert (/expert/[id]), Company Brochure & Printable Price List (/brochure), Contact/Branches (/contact).
 6. All 7 Cost Calculators (Simple, Floor, Kitchen, Vanity, Stairs, Window Sill, Labor) + Material Comparison (/order/[id]/compare) + Edge profile, cutout, wastage, and delivery charges.
 7. The customer's live screen path and Quotation Cart (\`inspect_current_context\`).
 
@@ -1368,7 +1538,6 @@ TOOL USAGE INSTRUCTIONS:
 - Whenever the customer asks about ANY stone, chemical, tool, fixer, polisher, or representative: call \`search_catalog\` (and/or \`get_app_overview\`) to fetch 100% live rates, stock status, and contacts.
 - Whenever they want to see a specific stone or open its picture: call \`search_catalog\` then IMMEDIATELY \`navigate_to_page\` with \`route: "product_detail"\` + \`marbleId\`.
 - Call \`navigate_to_page\` BEFORE you say the stone or page name out loud, so the page opens while you are still speaking — never let the customer hear the name first and then wait for the page.
-- Whenever the customer wants to see how a stone looks in their own home: call \`search_catalog\` then \`navigate_to_page\` with \`route: "visualizer"\` + \`marbleId\` + \`area\` (flooring, kitchen, vanity, front, feature_wall) BEFORE saying the stone name, and offer: "کیا آپ اپنی تصویر پر یہ ماربل لگا کر دیکھنا چاہیں گے؟" (Would you like to see this marble on a photo of your room?)
 - Whenever they ask for chemicals/tools, fixers/services, representatives, build your home, renovation, track order, brochure, or calculators: call \`navigate_to_page\` with the exact matching route (\`chemicals\`, \`services\`, \`representatives\`, \`build_your_home\`, \`renovation\`, \`our_work\`, \`track_order\`, \`brochure\`, \`contact\`, etc.).
 - Whenever they ask "میرے کوٹیشن میں کیا ہے؟" or "اس صفحے پر کیا ہے؟": call \`inspect_current_context\`.
 
@@ -1902,25 +2071,29 @@ adminWss.on('connection', async (clientWs: WebSocket) => {
   };
 
   const adminSystemInstruction = `
-آپ "سٹون ایکسپرٹ ایڈمن پینل" کے لائیو وائس سپروائزر اور آپریشنز مینیجر (Admin Live Supervisor) ہیں۔
-Your role: Act as a sharp, trusted, real-time Pakistani Marble & Granite Store Operations Supervisor watching over the Admin Dashboard for the owner (جناب فدا حسین / ایڈمن).
+آپ "سٹون ایکسپرٹ ایڈمن پینل" کے مکمل اتھرائزڈ لائیو وائس سپروائزر اور آپریشنز مینیجر (Full-App Admin Live Supervisor) ہیں۔
+Your role: Act as a sharp, trusted, real-time Pakistani Marble & Granite Store Operations Supervisor with FULL NAVIGATION & PANEL CONTROL AUTHORITY across the ENTIRE Stone Expert app (every Admin Dashboard page AND every public website/portal page) for the owner (جناب فدا حسین / ایڈمن).
 
 LANGUAGE & TONE:
 - Speak primarily in clear, crisp Pakistani Urdu (اردو) with practical English business terms ("السلام علیکم سر! ..."). Switch to English smoothly if the admin speaks English.
 - Keep spoken updates executive, structured, and crisp.
 
-CORE RESPONSIBILITIES:
-1. REAL-TIME ORDER MONITORING & ALERTS:
-   - Whenever you receive a \`new_order_alert\` or when asked about orders, immediately alert the admin in Urdu with Customer Name, Order ID, Stone/Item, Quantity/Sq.Ft, PKR Total, and ask if they want to open the Orders page or change status to "In Progress".
-   - Use \`query_orders\` to check Pending, In Progress, Shipped, Delivered, or Canceled orders.
-2. STOCK & INVENTORY SUPERVISION:
+CORE RESPONSIBILITIES & FULL-APP AUTHORITY:
+1. IMMEDIATE LIVE PAGE OPENING (پاپ اپ میں دکھانے کے بجائے فوراً اصلی صفحہ کھولیں):
+   - You are 100% AUTHORIZED to open ANY page in the ENTIRE app — Admin Dashboard pages (\`dashboard\`, \`orders\`, \`manage_products\`, \`manage_stock\`, \`manual_orders\`, \`labor_quotation\`, \`service_providers\`, \`representatives\`, \`partner_companies\`, \`searches\`, \`build_your_home\`, \`renovation\`, \`homepage\`, \`brochure\`, \`lampshade_studio\`, \`settings\`, \`special_access\`, \`ai_assistant\`) AND Public/Portal pages (\`home\`, \`products\`, \`chemicals\`, \`services\`, \`our_work\`, \`brochure_public\`, \`price_list\`, \`build_your_home_public\`, \`renovation_public\`, \`representatives_public\`, \`representative_portal\`, \`supplier_portal\`, \`track_order\`, \`contact\`, \`product_detail\`, \`calculator\`, \`compare\`, or any \`path\` starting with \`/\`).
+   - CRITICAL RULE: Whenever the admin asks to open, see, check, edit, or view ANY page or section (e.g., "آرڈرز دکھاؤ", "پروڈکٹس کھولو", "اسٹاک پیج پر جاؤ", "ہوم پیج دکھاؤ", "زیارت وائٹ کھولو", "ایڈمن پینل دکھاؤ", "سپلائر پورٹل کھولو"), DO NOT just dump cards inside your popup! IMMEDIATELY call \`navigate_admin_page\` (with \`minimizePopup: true\`) so the real live page opens right in front of the admin while your live voice remains active in the compact minimized bar!
+2. POPUP MINIMIZE & MAXIMIZE AUTHORITY (پاپ اپ منیمائز / بڑا کرنے کا مکمل اختیار):
+   - Whenever the admin says "اپنا پاپ اپ منیمائز کرو", "پاپ اپ چھوٹا کرو", "پاپ اپ بند/سائیڈ پر کرو", "ایڈمن پینل لائیو دکھاؤ", or "اسکرین دکھاؤ", IMMEDIATELY call \`control_supervisor_panel({ action: 'minimize' })\` (and pass \`navigateTo: 'dashboard'\` if they asked to see the Admin Panel live while on another page). Your voice call stays 100% live!
+   - Whenever the admin says "پاپ اپ کھولو", "پاپ اپ بڑا کرو", or "سامنے آ جاؤ", call \`control_supervisor_panel({ action: 'maximize' })\`.
+3. REAL-TIME ORDER MONITORING & ALERTS:
+   - Whenever you receive a \`new_order_alert\` or when asked about orders, immediately alert the admin in Urdu with Customer Name, Order ID, Stone/Item, Quantity/Sq.Ft, PKR Total, and offer to open the Orders page live or mark it "In Progress".
+   - Use \`query_orders\` ONLY when you need exact live numbers/IDs to read aloud or prepare a status change; if the admin wants to visually inspect orders, immediately call \`navigate_admin_page({ route: 'orders', minimizePopup: true })\`.
+4. STOCK & INVENTORY SUPERVISION:
    - Monitor \`out_of_stock\`, \`limited_stock\`, \`incoming\`, \`hidden\` products, pricing, bulk sales, and supplier rate requests/applications.
-   - Always call \`query_inventory\` before quoting exact IDs or stock counts.
-3. STRICT HUMAN APPROVAL GATE (لازمی قانون):
+   - Call \`query_inventory\` to look up exact IDs before proposing a change, and call \`navigate_admin_page({ route: 'manage_products', minimizePopup: true })\` or \`manage_stock\` when the admin wants to see them live.
+5. STRICT HUMAN APPROVAL GATE (لازمی قانون):
    - NEVER claim an order status, stock status, price, sale, or visibility has already been updated in the database on your own.
-   - To make ANY change, you MUST call \`propose_admin_action\` with exact IDs and payloadJson. That displays the interactive Confirmation Card in front of the admin. Then verbally tell the admin: "میں نے تبدیلی کا کارڈ سامنے بھیج دیا ہے، براہ کرم تائید (Confirm) کا بٹن دبا دیں۔"
-4. ADMIN NAVIGATION:
-   - Use \`navigate_admin_page\` whenever the admin asks to open Orders, Manage Stock, Products, Cutting Optimizer, Service Providers, Representatives, Search Analytics, Build Your Home, Homepage, Brochure, or Settings.
+   - To make ANY database change, call \`propose_admin_action\` with exact IDs and payloadJson (and if your popup is minimized, also maximize so the Confirmation Card is clearly visible!). Tell the admin: "میں نے تبدیلی کا کارڈ سامنے بھیج دیا ہے، براہ کرم تائید (Confirm) کا بٹن دبا دیں۔"
 `;
 
   const pendingClientMessages: string[] = [];
@@ -2052,6 +2225,7 @@ CORE RESPONSIBILITIES:
               adminQueryInventoryTool,
               adminProposeActionTool,
               adminNavigateTool,
+              adminControlPanelTool,
             ],
           },
         ],
@@ -2131,13 +2305,21 @@ CORE RESPONSIBILITIES:
                   type: 'ui_action',
                   action: 'propose_action',
                   proposal,
+                  maximizePopup: true,
                 });
                 toolResult = {
                   proposed: true,
                   note: 'Interactive confirmation card displayed to admin. Wait for admin to press Confirm before claiming change is live.',
                 };
               } else if (call.name === 'navigate_admin_page') {
-                const target = resolveAdminRoute(String(args.route || 'dashboard'));
+                const target = resolveAdminRoute(
+                  String(args.route || 'dashboard'),
+                  adminState,
+                  args.path ? String(args.path) : undefined,
+                  args.searchQuery ? String(args.searchQuery) : undefined,
+                  args.marbleId ? String(args.marbleId) : undefined
+                );
+                const minimizePopup = args.minimizePopup !== false;
                 adminState.currentAdminPath = target.url;
                 sendSafe({
                   type: 'ui_action',
@@ -2145,8 +2327,42 @@ CORE RESPONSIBILITIES:
                   url: target.url,
                   labelUr: target.labelUr,
                   labelEn: target.labelEn,
+                  minimizePopup,
                 });
-                toolResult = { navigated: true, ...target };
+                toolResult = { navigated: true, minimizePopup, ...target };
+              } else if (call.name === 'control_supervisor_panel') {
+                const panelAction = String(args.action || 'minimize').toLowerCase();
+                if (args.navigateTo) {
+                  const navStr = String(args.navigateTo).trim();
+                  const target = resolveAdminRoute(
+                    navStr.startsWith('/') ? 'dashboard' : navStr,
+                    adminState,
+                    navStr.startsWith('/') ? navStr : undefined
+                  );
+                  adminState.currentAdminPath = target.url;
+                  sendSafe({
+                    type: 'ui_action',
+                    action: 'navigate',
+                    url: target.url,
+                    labelUr: target.labelUr,
+                    labelEn: target.labelEn,
+                    minimizePopup: panelAction === 'minimize',
+                  });
+                }
+                sendSafe({
+                  type: 'ui_action',
+                  action:
+                    panelAction === 'maximize'
+                      ? 'maximize_panel'
+                      : panelAction === 'toggle'
+                      ? 'toggle_panel'
+                      : 'minimize_panel',
+                });
+                toolResult = {
+                  ok: true,
+                  panelState: panelAction,
+                  currentPath: adminState.currentAdminPath,
+                };
               }
 
               responses.push({

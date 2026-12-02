@@ -18,7 +18,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { MoreHorizontal, PlusCircle, Loader2, Trash2, Upload, X, Star, Edit, Camera, AlertCircle, Save, Check, Layers, Plus, Flame, Percent, Sparkles, LayoutGrid, Table2, Search, Maximize2, Images, EyeOff } from 'lucide-react';
+import { MoreHorizontal, PlusCircle, Loader2, Trash2, Upload, X, Star, Edit, Camera, AlertCircle, Save, Check, Layers, Plus, Flame, Percent, Sparkles, LayoutGrid, Table2, Search, Maximize2, Images, EyeOff, Clock } from 'lucide-react';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { cn } from '@/lib/utils';
 import {
@@ -309,6 +309,9 @@ export default function ManageProductsPage() {
   const [newProductSaleBadgeText, setNewProductSaleBadgeText] = useState('');
   const [newProductHeroHighlightOnSale, setNewProductHeroHighlightOnSale] = useState(true);
   const [newProductImage, setNewProductImage] = useState<File | null>(null);
+  const [newProductImagePreview, setNewProductImagePreview] = useState<string | null>(null);
+  const [editMarbleImageFile, setEditMarbleImageFile] = useState<File | null>(null);
+  const [editMarbleImagePreview, setEditMarbleImagePreview] = useState<string | null>(null);
 
   // Auto-sync material types with availableCategories
   useEffect(() => {
@@ -439,6 +442,8 @@ export default function ManageProductsPage() {
     setEditHeroHighlightOnSale(marble.heroHighlightOnSale !== false);
     setEditUnit(marble.unit || 'Square feet');
     setEditGallery(marble.gallery || []);
+    setEditMarbleImageFile(null);
+    if (editFileInputRef.current) editFileInputRef.current.value = '';
     setIsEditDialogOpen(true);
   };
 
@@ -448,16 +453,24 @@ export default function ManageProductsPage() {
     
     try {
         let currentImageUrl = marbleToEdit.imageUrl;
+        const selectedImageFile = editMarbleImageFile || editFileInputRef.current?.files?.[0] || null;
 
-        // If a new image was selected, upload it first
-        if (editFileInputRef.current?.files?.[0]) {
+        // If a new image was selected, upload and validate it first
+        if (selectedImageFile) {
             const imgFormData = new FormData();
             imgFormData.append('id', marbleToEdit.id);
-            imgFormData.append('image', editFileInputRef.current.files[0]);
+            imgFormData.append('image', selectedImageFile);
             const imgResult = await updateMarbleImage(imgFormData);
-            if (imgResult.success && imgResult.imageUrl) {
-                currentImageUrl = imgResult.imageUrl;
+            if (!imgResult.success || !imgResult.imageUrl) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Image Upload Failed',
+                    description: imgResult.error || 'Could not process or save product image.'
+                });
+                setIsSaving(false);
+                return;
             }
+            currentImageUrl = imgResult.imageUrl;
         }
 
         const result = await updateMarbleDetails(marbleToEdit.id, { 
@@ -482,14 +495,17 @@ export default function ManageProductsPage() {
           // Merge the update with the existing marble in state to be double-safe
           setMarbles(prev => prev.map(m => m.id === result.updatedMarble!.id ? { ...m, ...result.updatedMarble! } : m));
           toast({ title: 'Product Updated Successfully' });
+          setEditMarbleImageFile(null);
+          if (editFileInputRef.current) editFileInputRef.current.value = '';
           setIsEditDialogOpen(false);
         } else {
           toast({ variant: 'destructive', title: 'Update Failed', description: (result as any).error });
         }
     } catch (e: any) {
         toast({ variant: 'destructive', title: 'Update Failed', description: e.message });
+    } finally {
+        setIsSaving(false);
     }
-    setIsSaving(false);
   };
 
   const handleEditGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -499,18 +515,14 @@ export default function ManageProductsPage() {
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       try {
-        // Gallery photos are stored inline in the product's Firestore
-        // document (1 MB limit), so keep them small: 800px / 0.70 is about
-        // 100 KB each and 5 photos fit comfortably. Full-size 1280px photos
-        // made the save fail silently and the gallery vanished on reload.
-        const url = await processImageFile(file, 800, 800, 0.7);
+        const url = await processImageFile(file, 760, 760, 0.58, 130_000);
         const newImg: GalleryImage = {
           id: `gal-edit-${Date.now()}-${i}`,
           url,
           altText: 'Sample Application View'
         };
         setEditGallery(prev => [...prev, newImg]);
-        toast({ title: 'Sample image uploaded successfully' });
+        toast({ title: 'Sample image ready — click Save to store in Firebase' });
       } catch (err) {
         console.error("Error uploading edit gallery image:", err);
         toast({ variant: 'destructive', title: 'Upload Failed', description: 'Failed to process sample image' });
@@ -533,81 +545,87 @@ export default function ManageProductsPage() {
     }
 
     setIsAdding(true);
-    const formData = new FormData();
-    formData.append('name', newProductName);
-    formData.append('materialType', newProductMaterialType);
-    formData.append('category', newProductMaterialType);
-    formData.append('origin', newProductOrigin);
-    formData.append('unit', newProductUnit);
-    formData.append('description', newProductDescription);
-    formData.append('isFeatured', String(newProductIsFeatured));
-    formData.append('onSale', String(newProductOnSale));
-    formData.append('discount', String(newProductDiscount));
-    formData.append('discountType', newProductDiscountType);
-    formData.append('saleBadgeText', newProductSaleBadgeText);
-    formData.append('heroHighlightOnSale', String(newProductHeroHighlightOnSale));
-    
-    const isStone = !['Abrasive', 'Chemical', 'Adhesive', 'Tool'].includes(newProductMaterialType);
-    const formattedVariants = newProductVariants.map((v, idx) => ({
-      id: v.id || `v-new-${Date.now()}-${idx}`,
-      size: isStone ? (v.size || '') : '',
-      thickness: isStone ? (v.thickness || '') : '',
-      price: v.price === null ? 0 : Number(v.price)
-    }));
-    
-    formData.append('variants', JSON.stringify(formattedVariants));
-    if (newProductImage) {
-        formData.append('image', newProductImage);
-    }
+    try {
+      const formData = new FormData();
+      formData.append('name', newProductName);
+      formData.append('materialType', newProductMaterialType);
+      formData.append('category', newProductMaterialType);
+      formData.append('origin', newProductOrigin);
+      formData.append('unit', newProductUnit);
+      formData.append('description', newProductDescription);
+      formData.append('isFeatured', String(newProductIsFeatured));
+      formData.append('onSale', String(newProductOnSale));
+      formData.append('discount', String(newProductDiscount));
+      formData.append('discountType', newProductDiscountType);
+      formData.append('saleBadgeText', newProductSaleBadgeText);
+      formData.append('heroHighlightOnSale', String(newProductHeroHighlightOnSale));
+      
+      const isStone = !['Abrasive', 'Chemical', 'Adhesive', 'Tool'].includes(newProductMaterialType);
+      const formattedVariants = newProductVariants.map((v, idx) => ({
+        id: v.id || `v-new-${Date.now()}-${idx}`,
+        size: isStone ? (v.size || '') : '',
+        thickness: isStone ? (v.thickness || '') : '',
+        price: v.price === null ? 0 : Number(v.price)
+      }));
+      
+      formData.append('variants', JSON.stringify(formattedVariants));
+      if (newProductImage) {
+          formData.append('image', newProductImage);
+      }
 
-    // Add specific application gallery images if selected
-    if (newFloorImage) {
-        formData.append('galleryImages', newFloorImage);
-        formData.append('galleryTitles', 'Floor/Wall Application View');
-    }
-    if (newStairsImage) {
-        formData.append('galleryImages', newStairsImage);
-        formData.append('galleryTitles', 'Stairs/Steps Application View');
-    }
-    if (newCountertopImage) {
-        formData.append('galleryImages', newCountertopImage);
-        formData.append('galleryTitles', 'Kitchen/Countertop Application View');
-    }
+      // Add specific application gallery images if selected
+      if (newFloorImage) {
+          formData.append('galleryImages', newFloorImage);
+          formData.append('galleryTitles', 'Floor/Wall Application View');
+      }
+      if (newStairsImage) {
+          formData.append('galleryImages', newStairsImage);
+          formData.append('galleryTitles', 'Stairs/Steps Application View');
+      }
+      if (newCountertopImage) {
+          formData.append('galleryImages', newCountertopImage);
+          formData.append('galleryTitles', 'Kitchen/Countertop Application View');
+      }
 
-    // Add general gallery images
-    newProductGalleryImages.forEach((imgFile) => {
-        formData.append('galleryImages', imgFile);
-        formData.append('galleryTitles', 'Reference Sample View');
-    });
+      // Add general gallery images
+      newProductGalleryImages.forEach((imgFile) => {
+          formData.append('galleryImages', imgFile);
+          formData.append('galleryTitles', 'Reference Sample View');
+      });
 
-    // Add initial rating and reviews
-    formData.append('rating', String(newProductRating));
-    formData.append('reviews', JSON.stringify(newProductReviews));
+      // Add initial rating and reviews
+      formData.append('rating', String(newProductRating));
+      formData.append('reviews', JSON.stringify(newProductReviews));
 
-    const result = await addMarble(formData);
-    if (result.success && result.newMarble) {
-      setMarbles(prev => [result.newMarble!, ...prev]);
-      toast({ title: 'Product Added Successfully' });
-      setIsAddDialogOpen(false);
-      setNewProductName('');
-      setNewProductPrice(0);
-      setNewProductDescription('');
-      setNewProductImage(null);
-      setNewFloorImage(null);
-      setNewStairsImage(null);
-      setNewCountertopImage(null);
-      setNewProductRating(5);
-      setNewProductReviews([]);
-      setNewProductGalleryImages([]);
-      setNewProductVariants([
-        { id: 'v-new-0', size: 'Standard', thickness: '4-Sutar', price: 0 }
-      ]);
-      setTempReviewAuthor('');
-      setTempReviewComment('');
-    } else {
-      toast({ variant: 'destructive', title: 'Failed to Add', description: result.error });
+      const result = await addMarble(formData);
+      if (result.success && result.newMarble) {
+        setMarbles(prev => [result.newMarble!, ...prev]);
+        toast({ title: 'Product Added Successfully' });
+        setIsAddDialogOpen(false);
+        setNewProductName('');
+        setNewProductPrice(0);
+        setNewProductDescription('');
+        setNewProductImage(null);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        setNewFloorImage(null);
+        setNewStairsImage(null);
+        setNewCountertopImage(null);
+        setNewProductRating(5);
+        setNewProductReviews([]);
+        setNewProductGalleryImages([]);
+        setNewProductVariants([
+          { id: 'v-new-0', size: 'Standard', thickness: '4-Sutar', price: 0 }
+        ]);
+        setTempReviewAuthor('');
+        setTempReviewComment('');
+      } else {
+        toast({ variant: 'destructive', title: 'Failed to Add', description: result.error });
+      }
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'Failed to Add', description: err?.message || 'Unexpected error adding product.' });
+    } finally {
+      setIsAdding(false);
     }
-    setIsAdding(false);
   };
 
   const handleDeleteMarble = async () => {
@@ -650,6 +668,49 @@ export default function ManageProductsPage() {
   const [newFixingSaleBadgeText, setNewFixingSaleBadgeText] = useState('');
   const [newFixingHeroHighlightOnSale, setNewFixingHeroHighlightOnSale] = useState(true);
   const [newFixingImage, setNewFixingImage] = useState<File | null>(null);
+  const [newFixingImagePreview, setNewFixingImagePreview] = useState<string | null>(null);
+  const [editFixingImageFile, setEditFixingImageFile] = useState<File | null>(null);
+  const [editFixingImagePreview, setEditFixingImagePreview] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!editMarbleImageFile) {
+      setEditMarbleImagePreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(editMarbleImageFile);
+    setEditMarbleImagePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [editMarbleImageFile]);
+
+  useEffect(() => {
+    if (!newProductImage) {
+      setNewProductImagePreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(newProductImage);
+    setNewProductImagePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [newProductImage]);
+
+  useEffect(() => {
+    if (!newFixingImage) {
+      setNewFixingImagePreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(newFixingImage);
+    setNewFixingImagePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [newFixingImage]);
+
+  useEffect(() => {
+    if (!editFixingImageFile) {
+      setEditFixingImagePreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(editFixingImageFile);
+    setEditFixingImagePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [editFixingImageFile]);
 
   const [isEditFixingDialogOpen, setIsEditFixingDialogOpen] = useState(false);
   const [fixingToEdit, setFixingToEdit] = useState<FixingMaterial | null>(null);
@@ -669,6 +730,10 @@ export default function ManageProductsPage() {
   const [fixingToDelete, setFixingToDelete] = useState<FixingMaterial | null>(null);
 
   const handleAddFixing = async () => {
+    if (!newFixingName.trim()) {
+      toast({ variant: 'destructive', title: 'Name required' });
+      return;
+    }
     // Ensure category is in categoryOrder
     if (newFixingCategory && !categoryOrder.some(c => c.toLowerCase() === newFixingCategory.toLowerCase())) {
       const updated = [...categoryOrder, newFixingCategory];
@@ -677,32 +742,42 @@ export default function ManageProductsPage() {
     }
 
     setIsAddingFixing(true);
-    const formData = new FormData();
-    formData.append('name', newFixingName);
-    formData.append('description', newFixingDescription);
-    formData.append('price', newFixingPrice);
-    formData.append('unit', newFixingUnit);
-    formData.append('category', newFixingCategory);
-    formData.append('isFeatured', String(newFixingIsFeatured));
-    formData.append('onSale', String(newFixingOnSale));
-    formData.append('discount', String(newFixingDiscount));
-    formData.append('discountType', newFixingDiscountType);
-    formData.append('saleBadgeText', newFixingSaleBadgeText);
-    formData.append('heroHighlightOnSale', String(newFixingHeroHighlightOnSale));
-    if (newFixingImage) {
-        formData.append('image', newFixingImage);
-    }
+    try {
+      const formData = new FormData();
+      formData.append('name', newFixingName);
+      formData.append('description', newFixingDescription);
+      formData.append('price', newFixingPrice);
+      formData.append('unit', newFixingUnit);
+      formData.append('category', newFixingCategory);
+      formData.append('isFeatured', String(newFixingIsFeatured));
+      formData.append('onSale', String(newFixingOnSale));
+      formData.append('discount', String(newFixingDiscount));
+      formData.append('discountType', newFixingDiscountType);
+      formData.append('saleBadgeText', newFixingSaleBadgeText);
+      formData.append('heroHighlightOnSale', String(newFixingHeroHighlightOnSale));
+      if (newFixingImage) {
+          formData.append('image', newFixingImage);
+      }
 
-    const result = await addFixingMaterial(formData);
-    if (result.success && result.newMaterial) {
-      setFixingMaterials(prev => [result.newMaterial!, ...prev]);
-      toast({ title: 'Added Successfully' });
-      setIsAddFixingDialogOpen(false);
-      setNewFixingImage(null);
-    } else {
-      toast({ variant: 'destructive', title: 'Failed to Add', description: result.error });
+      const result = await addFixingMaterial(formData);
+      if (result.success && result.newMaterial) {
+        setFixingMaterials(prev => [result.newMaterial!, ...prev]);
+        toast({ title: 'Added Successfully' });
+        setIsAddFixingDialogOpen(false);
+        setNewFixingName('');
+        setNewFixingDescription('');
+        setNewFixingPrice('');
+        setNewFixingUnit('');
+        setNewFixingImage(null);
+        if (fixingFileInputRef.current) fixingFileInputRef.current.value = '';
+      } else {
+        toast({ variant: 'destructive', title: 'Failed to Add', description: result.error });
+      }
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'Failed to Add', description: err?.message || 'Unexpected error adding supply.' });
+    } finally {
+      setIsAddingFixing(false);
     }
-    setIsAddingFixing(false);
   };
 
   const handleUpdateFixing = async () => {
@@ -716,32 +791,40 @@ export default function ManageProductsPage() {
       }
 
       setIsSaving(true);
-      const formData = new FormData();
-      formData.append('id', fixingToEdit.id);
-      formData.append('name', editFixingName);
-      formData.append('description', editFixingDescription);
-      formData.append('price', editFixingPrice);
-      formData.append('unit', editFixingUnit);
-      formData.append('category', editFixingCategory);
-      formData.append('isFeatured', String(editFixingIsFeatured));
-      formData.append('onSale', String(editFixingOnSale));
-      formData.append('discount', String(editFixingDiscount));
-      formData.append('discountType', editFixingDiscountType);
-      formData.append('saleBadgeText', editFixingSaleBadgeText);
-      formData.append('heroHighlightOnSale', String(editFixingHeroHighlightOnSale));
-      if (editFixingFileInputRef.current?.files?.[0]) {
-          formData.append('image', editFixingFileInputRef.current.files[0]);
-      }
+      try {
+        const formData = new FormData();
+        formData.append('id', fixingToEdit.id);
+        formData.append('name', editFixingName);
+        formData.append('description', editFixingDescription);
+        formData.append('price', editFixingPrice);
+        formData.append('unit', editFixingUnit);
+        formData.append('category', editFixingCategory);
+        formData.append('isFeatured', String(editFixingIsFeatured));
+        formData.append('onSale', String(editFixingOnSale));
+        formData.append('discount', String(editFixingDiscount));
+        formData.append('discountType', editFixingDiscountType);
+        formData.append('saleBadgeText', editFixingSaleBadgeText);
+        formData.append('heroHighlightOnSale', String(editFixingHeroHighlightOnSale));
+        const selectedFixingFile = editFixingImageFile || editFixingFileInputRef.current?.files?.[0] || null;
+        if (selectedFixingFile) {
+            formData.append('image', selectedFixingFile);
+        }
 
-      const result = await updateFixingMaterialDetails(formData);
-      if (result.success && result.updatedMaterial) {
-          setFixingMaterials(prev => prev.map(m => m.id === result.updatedMaterial!.id ? { ...m, ...result.updatedMaterial! } : m));
-          toast({ title: "Updated Successfully" });
-          setIsEditFixingDialogOpen(false);
-      } else {
-          toast({ variant: 'destructive', title: "Update Failed", description: result.error });
+        const result = await updateFixingMaterialDetails(formData);
+        if (result.success && result.updatedMaterial) {
+            setFixingMaterials(prev => prev.map(m => m.id === result.updatedMaterial!.id ? { ...m, ...result.updatedMaterial! } : m));
+            toast({ title: "Updated Successfully" });
+            setEditFixingImageFile(null);
+            if (editFixingFileInputRef.current) editFixingFileInputRef.current.value = '';
+            setIsEditFixingDialogOpen(false);
+        } else {
+            toast({ variant: 'destructive', title: "Update Failed", description: result.error });
+        }
+      } catch (err: any) {
+        toast({ variant: 'destructive', title: "Update Failed", description: err?.message || 'Unexpected error updating supply.' });
+      } finally {
+        setIsSaving(false);
       }
-      setIsSaving(false);
   };
 
   const handleQuickReplaceMarbleImage = async (marbleId: string, file: File) => {
@@ -805,6 +888,8 @@ export default function ManageProductsPage() {
     setEditFixingDiscountType(item.discountType || 'percentage');
     setEditFixingSaleBadgeText(item.saleBadgeText || '');
     setEditFixingHeroHighlightOnSale(item.heroHighlightOnSale !== false);
+    setEditFixingImageFile(null);
+    if (editFixingFileInputRef.current) editFixingFileInputRef.current.value = '';
     setIsEditFixingDialogOpen(true);
   };
 
@@ -957,15 +1042,36 @@ export default function ManageProductsPage() {
                                 ) : filteredMarbles.map((marble) => (
                                 <TableRow key={marble.id}>
                                     <TableCell>
-                                        <div className="relative h-10 w-10 overflow-hidden rounded-md border">
-                                            <Image alt={marble.name} src={marble.imageUrl || 'https://placehold.co/100x100?text=No+Img'} fill className="object-cover" />
+                                        <div className="relative h-10 w-10 overflow-hidden rounded-md border bg-slate-950 flex items-center justify-center">
+                                            {marble.imageUrl && !marble.imageUrl.includes('placehold.co') ? (
+                                              <Image
+                                                  alt={marble.name}
+                                                  src={marble.imageUrl}
+                                                  fill
+                                                  className="object-cover"
+                                                  referrerPolicy="no-referrer"
+                                                  unoptimized={Boolean(marble.imageUrl.startsWith('data:') || marble.imageUrl.startsWith('blob:'))}
+                                              />
+                                            ) : (
+                                              <Clock className="h-4 w-4 text-amber-400" />
+                                            )}
                                         </div>
                                     </TableCell>
                                     <TableCell className="font-medium flex items-center gap-2">
                                         {marble.name} {marble.isFeatured && <Star className="h-3 w-3 text-yellow-500 fill-yellow-500" />}
                                     </TableCell>
                                     <TableCell><Badge variant="outline">{marble.materialType}</Badge></TableCell>
-                                    <TableCell className="text-primary font-bold">PKR {marble.variants[0]?.price?.toLocaleString() || '0'} / {marble.unit === 'Square feet' ? 'sqft' : marble.unit === 'Square meters' ? 'sqm' : (marble.unit || 'sqft').toLowerCase()}</TableCell>
+                                    <TableCell className="font-bold">
+                                        {(marble.variants?.[0]?.price || 0) > 0 ? (
+                                          <span className="text-primary">
+                                            PKR {marble.variants[0]?.price?.toLocaleString()} / {marble.unit === 'Square feet' ? 'sqft' : marble.unit === 'Square meters' ? 'sqm' : (marble.unit || 'sqft').toLowerCase()}
+                                          </span>
+                                        ) : (
+                                          <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-bold text-[11px]">
+                                            Coming Soon • کمنگ سون
+                                          </Badge>
+                                        )}
+                                    </TableCell>
                                     <TableCell className="text-right">
                                         <DropdownMenu>
                                             <DropdownMenuTrigger asChild><Button size="icon" variant="ghost"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
@@ -999,7 +1105,9 @@ export default function ManageProductsPage() {
                         ) : (
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                                 {filteredMarbles.map((marble) => {
-                                    const imgSrc = marble.imageUrl || 'https://placehold.co/600x450?text=No+Image';
+                                    const hasRealImage = Boolean(marble.imageUrl && marble.imageUrl.trim() !== '' && !marble.imageUrl.includes('placehold.co'));
+                                    const imgSrc = hasRealImage ? marble.imageUrl : '';
+                                    const firstPrice = Number(marble.variants?.[0]?.price) || 0;
                                     const unitLabel = marble.unit === 'Square feet' ? 'sqft' : marble.unit === 'Square meters' ? 'sqm' : (marble.unit || 'sqft').toLowerCase();
                                     const galleryCount = marble.gallery?.length || 0;
                                     const isUploadingThis = uploadingImageId === marble.id;
@@ -1016,25 +1124,45 @@ export default function ManageProductsPage() {
                                             <div
                                                 role="button"
                                                 tabIndex={0}
-                                                onClick={() => openGallery(buildProductGallery(imgSrc, marble.name, marble.gallery), 0)}
+                                                onClick={() => {
+                                                    if (hasRealImage) {
+                                                        openGallery(buildProductGallery(imgSrc, marble.name, marble.gallery), 0);
+                                                    } else {
+                                                        setQuickUploadMarbleId(marble.id);
+                                                        quickMarbleImageInputRef.current?.click();
+                                                    }
+                                                }}
                                                 onKeyDown={(e) => {
                                                     if (e.key === 'Enter' || e.key === ' ') {
                                                         e.preventDefault();
-                                                        openGallery(buildProductGallery(imgSrc, marble.name, marble.gallery), 0);
+                                                        if (hasRealImage) {
+                                                            openGallery(buildProductGallery(imgSrc, marble.name, marble.gallery), 0);
+                                                        } else {
+                                                            setQuickUploadMarbleId(marble.id);
+                                                            quickMarbleImageInputRef.current?.click();
+                                                        }
                                                     }
                                                 }}
-                                                title={`Click to inspect ${marble.name} photos`}
-                                                className="relative aspect-[4/3] w-full overflow-hidden bg-muted cursor-pointer select-none"
+                                                title={hasRealImage ? `Click to inspect ${marble.name} photos` : `Click to upload photo for ${marble.name}`}
+                                                className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950 cursor-pointer select-none"
                                             >
-                                                <Image
-                                                    alt={marble.name}
-                                                    src={imgSrc}
-                                                    fill
-                                                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-                                                    className="object-cover transition-transform duration-300 group-hover:scale-105"
-                                                    referrerPolicy="no-referrer"
-                                                    unoptimized={imgSrc.startsWith('data:')}
-                                                />
+                                                {hasRealImage ? (
+                                                    <Image
+                                                        alt={marble.name}
+                                                        src={imgSrc}
+                                                        fill
+                                                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                                                        className="object-cover transition-transform duration-300 group-hover:scale-105"
+                                                        referrerPolicy="no-referrer"
+                                                        unoptimized={imgSrc.startsWith('data:')}
+                                                    />
+                                                ) : (
+                                                    <div className="h-full w-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950">
+                                                        <Clock className="h-7 w-7 text-amber-400 mb-1.5" />
+                                                        <p className="text-xs font-black uppercase tracking-wider text-amber-300">Coming Soon</p>
+                                                        <p className="text-xs font-bold text-amber-100/90" dir="rtl">کمنگ سون • تصویر شامل کریں</p>
+                                                    </div>
+                                                )}
 
                                                 {/* Top Badges: Category, Origin, Featured / Sale / Hidden */}
                                                 <div className="absolute inset-x-2 top-2 flex flex-wrap items-start justify-between gap-1 z-10 pointer-events-none">
@@ -1052,7 +1180,7 @@ export default function ManageProductsPage() {
                                                                 <Star className="h-3 w-3 fill-current" />
                                                             </span>
                                                         )}
-                                                        {marble.onSale && (
+                                                        {marble.onSale && firstPrice > 0 && (
                                                             <Badge className="bg-red-600 text-white text-[10px] font-extrabold gap-0.5 px-1.5">
                                                                 <Flame className="h-2.5 w-2.5 fill-amber-300" />
                                                                 Sale
@@ -1074,8 +1202,8 @@ export default function ManageProductsPage() {
                                                         {galleryCount > 0 ? `${galleryCount} Sample${galleryCount > 1 ? 's' : ''}` : 'No Samples'}
                                                     </span>
                                                     <span className="inline-flex items-center gap-1 text-[10px] font-semibold opacity-0 group-hover:opacity-100 transition-opacity bg-black/60 px-2 py-0.5 rounded-md">
-                                                        <Maximize2 className="h-3 w-3" />
-                                                        Inspect
+                                                        {hasRealImage ? <Maximize2 className="h-3 w-3" /> : <Camera className="h-3 w-3" />}
+                                                        {hasRealImage ? 'Inspect' : 'Add Photo'}
                                                     </span>
                                                 </div>
 
@@ -1094,10 +1222,17 @@ export default function ManageProductsPage() {
                                                         {marble.name}
                                                     </h3>
                                                     <div className="flex items-center justify-between gap-2">
-                                                        <span className="text-sm font-extrabold text-primary">
-                                                            PKR {marble.variants[0]?.price?.toLocaleString() || '0'}
-                                                            <span className="text-[11px] font-medium text-muted-foreground"> / {unitLabel}</span>
-                                                        </span>
+                                                        {firstPrice > 0 ? (
+                                                            <span className="text-sm font-extrabold text-primary">
+                                                                PKR {firstPrice.toLocaleString()}
+                                                                <span className="text-[11px] font-medium text-muted-foreground"> / {unitLabel}</span>
+                                                            </span>
+                                                        ) : (
+                                                            <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-600 dark:text-amber-300">
+                                                                <Clock className="h-3 w-3" />
+                                                                Coming Soon • کمنگ سون
+                                                            </span>
+                                                        )}
                                                         <span className="text-[11px] text-muted-foreground font-medium">
                                                             {marble.variants?.length || 0} variant{(marble.variants?.length || 0) === 1 ? '' : 's'}
                                                         </span>
@@ -1232,12 +1367,31 @@ export default function ManageProductsPage() {
                                     ) : filteredFixingMaterials.map((item) => (
                                     <TableRow key={item.id}>
                                         <TableCell>
-                                            <div className="relative h-10 w-10 overflow-hidden rounded-md border">
-                                                <Image alt={item.name} src={item.imageUrl || 'https://placehold.co/100x100?text=No+Img'} fill className="object-cover" />
+                                            <div className="relative h-10 w-10 overflow-hidden rounded-md border bg-slate-950 flex items-center justify-center">
+                                                {item.imageUrl && !item.imageUrl.includes('placehold.co') ? (
+                                                  <Image
+                                                      alt={item.name}
+                                                      src={item.imageUrl}
+                                                      fill
+                                                      className="object-cover"
+                                                      referrerPolicy="no-referrer"
+                                                      unoptimized={Boolean(item.imageUrl.startsWith('data:') || item.imageUrl.startsWith('blob:'))}
+                                                  />
+                                                ) : (
+                                                  <Clock className="h-4 w-4 text-amber-400" />
+                                                )}
                                             </div>
                                         </TableCell>
                                         <TableCell className="font-medium">{item.name}</TableCell>
-                                        <TableCell className="text-primary font-bold">PKR {item.price.toLocaleString()} / {item.unit}</TableCell>
+                                        <TableCell className="font-bold">
+                                            {(Number(item.price) || 0) > 0 ? (
+                                              <span className="text-primary">PKR {item.price.toLocaleString()} / {item.unit}</span>
+                                            ) : (
+                                              <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-bold text-[11px]">
+                                                Coming Soon • کمنگ سون
+                                              </Badge>
+                                            )}
+                                        </TableCell>
                                         <TableCell className="text-right">
                                             <DropdownMenu>
                                                 <DropdownMenuTrigger asChild><Button size="icon" variant="ghost"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
@@ -1271,7 +1425,9 @@ export default function ManageProductsPage() {
                         ) : (
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                                 {filteredFixingMaterials.map((item) => {
-                                    const imgSrc = item.imageUrl || 'https://placehold.co/600x450?text=No+Image';
+                                    const hasRealImage = Boolean(item.imageUrl && item.imageUrl.trim() !== '' && !item.imageUrl.includes('placehold.co'));
+                                    const imgSrc = hasRealImage ? item.imageUrl : '';
+                                    const hasValidPrice = (Number(item.price) || 0) > 0;
                                     const isUploadingThis = uploadingImageId === item.id;
 
                                     return (
@@ -1285,25 +1441,45 @@ export default function ManageProductsPage() {
                                             <div
                                                 role="button"
                                                 tabIndex={0}
-                                                onClick={() => openImage(imgSrc, item.name)}
+                                                onClick={() => {
+                                                    if (hasRealImage) {
+                                                        openImage(imgSrc, item.name);
+                                                    } else {
+                                                        setQuickUploadFixingItem(item);
+                                                        quickFixingImageInputRef.current?.click();
+                                                    }
+                                                }}
                                                 onKeyDown={(e) => {
                                                     if (e.key === 'Enter' || e.key === ' ') {
                                                         e.preventDefault();
-                                                        openImage(imgSrc, item.name);
+                                                        if (hasRealImage) {
+                                                            openImage(imgSrc, item.name);
+                                                        } else {
+                                                            setQuickUploadFixingItem(item);
+                                                            quickFixingImageInputRef.current?.click();
+                                                        }
                                                     }
                                                 }}
-                                                title={`Click to inspect ${item.name} photo`}
-                                                className="relative aspect-[4/3] w-full overflow-hidden bg-muted cursor-pointer select-none"
+                                                title={hasRealImage ? `Click to inspect ${item.name} photo` : `Click to upload photo for ${item.name}`}
+                                                className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950 cursor-pointer select-none"
                                             >
-                                                <Image
-                                                    alt={item.name}
-                                                    src={imgSrc}
-                                                    fill
-                                                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-                                                    className="object-cover transition-transform duration-300 group-hover:scale-105"
-                                                    referrerPolicy="no-referrer"
-                                                    unoptimized={imgSrc.startsWith('data:')}
-                                                />
+                                                {hasRealImage ? (
+                                                    <Image
+                                                        alt={item.name}
+                                                        src={imgSrc}
+                                                        fill
+                                                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                                                        className="object-cover transition-transform duration-300 group-hover:scale-105"
+                                                        referrerPolicy="no-referrer"
+                                                        unoptimized={imgSrc.startsWith('data:')}
+                                                    />
+                                                ) : (
+                                                    <div className="h-full w-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950">
+                                                        <Clock className="h-7 w-7 text-amber-400 mb-1.5" />
+                                                        <p className="text-xs font-black uppercase tracking-wider text-amber-300">Coming Soon</p>
+                                                        <p className="text-xs font-bold text-amber-100/90" dir="rtl">کمنگ سون • تصویر شامل کریں</p>
+                                                    </div>
+                                                )}
                                                 <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1 z-10 pointer-events-none">
                                                     <Badge className="bg-black/70 text-white border-white/15 backdrop-blur-xs text-[10px] font-bold">
                                                         {item.category}
@@ -1314,7 +1490,7 @@ export default function ManageProductsPage() {
                                                                 <Star className="h-3 w-3 fill-current" />
                                                             </span>
                                                         )}
-                                                        {item.onSale && (
+                                                        {item.onSale && hasValidPrice && (
                                                             <Badge className="bg-red-600 text-white text-[10px] font-extrabold gap-0.5 px-1.5">
                                                                 <Flame className="h-2.5 w-2.5 fill-amber-300" />
                                                                 Sale
@@ -1325,8 +1501,8 @@ export default function ManageProductsPage() {
 
                                                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent px-2.5 py-2 flex items-center justify-end text-white">
                                                     <span className="inline-flex items-center gap-1 text-[10px] font-semibold opacity-0 group-hover:opacity-100 transition-opacity bg-black/60 px-2 py-0.5 rounded-md">
-                                                        <Maximize2 className="h-3 w-3" />
-                                                        Inspect
+                                                        {hasRealImage ? <Maximize2 className="h-3 w-3" /> : <Camera className="h-3 w-3" />}
+                                                        {hasRealImage ? 'Inspect' : 'Add Photo'}
                                                     </span>
                                                 </div>
 
@@ -1342,10 +1518,17 @@ export default function ManageProductsPage() {
                                                 <h3 className="font-semibold text-sm text-foreground leading-snug line-clamp-1" title={item.name}>
                                                     {item.name}
                                                 </h3>
-                                                <p className="text-sm font-extrabold text-primary">
-                                                    PKR {item.price.toLocaleString()}
-                                                    <span className="text-[11px] font-medium text-muted-foreground"> / {item.unit}</span>
-                                                </p>
+                                                {hasValidPrice ? (
+                                                    <p className="text-sm font-extrabold text-primary">
+                                                        PKR {item.price.toLocaleString()}
+                                                        <span className="text-[11px] font-medium text-muted-foreground"> / {item.unit}</span>
+                                                    </p>
+                                                ) : (
+                                                    <p className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-600 dark:text-amber-300">
+                                                        <Clock className="h-3 w-3" />
+                                                        Coming Soon • کمنگ سون
+                                                    </p>
+                                                )}
                                                 {item.description && (
                                                     <p className="text-[11px] text-muted-foreground line-clamp-2 pt-0.5">
                                                         {item.description}
@@ -1474,26 +1657,41 @@ export default function ManageProductsPage() {
                                             ref={editFileInputRef} 
                                             className="hidden" 
                                             accept="image/*" 
-                                            onChange={() => {
-                                                // Trigger update state so UI previews the file
-                                                setEditName(editName);
+                                            onChange={(e) => {
+                                                const file = e.target.files?.[0] || null;
+                                                setEditMarbleImageFile(file);
                                             }} 
                                         />
                                         
-                                        {editFileInputRef.current?.files?.[0] ? (
+                                        {editMarbleImagePreview ? (
                                             <div className="relative w-full max-w-sm aspect-video rounded-lg overflow-hidden border shadow-sm group">
                                                 <Image 
-                                                    src={URL.createObjectURL(editFileInputRef.current.files[0])} 
+                                                    src={editMarbleImagePreview} 
                                                     alt="New Texture Preview" 
                                                     fill 
                                                     className="object-cover" 
                                                     referrerPolicy="no-referrer"
+                                                    unoptimized
                                                 />
                                                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                                                     <p className="text-white text-xs font-semibold flex items-center gap-1">
                                                         <Camera className="h-4 w-4" /> Click to replace
                                                     </p>
                                                 </div>
+                                                <Button
+                                                    type="button"
+                                                    variant="destructive"
+                                                    size="icon"
+                                                    className="absolute top-2 right-2 h-7 w-7 rounded-full shadow-md z-10"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setEditMarbleImageFile(null);
+                                                        if (editFileInputRef.current) editFileInputRef.current.value = '';
+                                                    }}
+                                                    title="Cancel new photo"
+                                                >
+                                                    <X className="h-4 w-4" />
+                                                </Button>
                                             </div>
                                         ) : marbleToEdit?.imageUrl ? (
                                             <div className="relative w-full max-w-sm aspect-video rounded-lg overflow-hidden border shadow-sm group">
@@ -1503,6 +1701,7 @@ export default function ManageProductsPage() {
                                                     fill 
                                                     className="object-cover" 
                                                     referrerPolicy="no-referrer"
+                                                    unoptimized={marbleToEdit.imageUrl.startsWith('data:') || marbleToEdit.imageUrl.startsWith('blob:')}
                                                 />
                                                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                                                     <p className="text-white text-xs font-semibold flex items-center gap-1">
@@ -2049,14 +2248,15 @@ export default function ManageProductsPage() {
                                             onChange={(e) => setNewProductImage(e.target.files?.[0] || null)} 
                                         />
                                         
-                                        {newProductImage ? (
+                                        {newProductImagePreview ? (
                                             <div className="relative w-full max-w-sm aspect-video rounded-lg overflow-hidden border shadow-sm group">
                                                 <Image 
-                                                    src={URL.createObjectURL(newProductImage)} 
+                                                    src={newProductImagePreview} 
                                                     alt="Primary Texture Preview" 
                                                     fill 
                                                     className="object-cover" 
                                                     referrerPolicy="no-referrer"
+                                                    unoptimized
                                                 />
                                                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                                                     <p className="text-white text-xs font-semibold flex items-center gap-1">
@@ -2863,8 +3063,8 @@ export default function ManageProductsPage() {
                 <div className="space-y-4">
                     <div className="flex items-center gap-4">
                         <div className="relative h-16 w-16 overflow-hidden rounded-md border bg-muted">
-                            {newFixingImage ? (
-                                <Image src={URL.createObjectURL(newFixingImage)} alt="Preview" fill className="object-cover" />
+                            {newFixingImagePreview ? (
+                                <Image src={newFixingImagePreview} alt="Preview" fill className="object-cover" referrerPolicy="no-referrer" unoptimized />
                             ) : (
                                 <div className="flex h-full items-center justify-center text-[10px] text-muted-foreground text-center">No Image</div>
                             )}
@@ -3002,12 +3202,25 @@ export default function ManageProductsPage() {
                 <div className="space-y-4">
                     <div className="flex items-center gap-4">
                         <div className="relative h-16 w-16 overflow-hidden rounded-md border bg-muted">
-                            <Image src={editFixingFileInputRef.current?.files?.[0] ? URL.createObjectURL(editFixingFileInputRef.current.files[0]) : (fixingToEdit?.imageUrl || 'https://placehold.co/100x100?text=No+Img')} alt="Preview" fill className="object-cover" />
+                            <Image
+                                src={editFixingImagePreview || fixingToEdit?.imageUrl || 'https://placehold.co/100x100?text=No+Img'}
+                                alt="Preview"
+                                fill
+                                className="object-cover"
+                                referrerPolicy="no-referrer"
+                                unoptimized={Boolean(editFixingImagePreview || (fixingToEdit?.imageUrl && (fixingToEdit.imageUrl.startsWith('data:') || fixingToEdit.imageUrl.startsWith('blob:'))))}
+                            />
                         </div>
                         <Button variant="outline" size="sm" onClick={() => editFixingFileInputRef.current?.click()}>
                             <Upload className="mr-2 h-4 w-4" /> Change Image
                         </Button>
-                        <input type="file" ref={editFixingFileInputRef} className="hidden" accept="image/*" onChange={() => setEditFixingName(editFixingName)} />
+                        <input
+                            type="file"
+                            ref={editFixingFileInputRef}
+                            className="hidden"
+                            accept="image/*"
+                            onChange={(e) => setEditFixingImageFile(e.target.files?.[0] || null)}
+                        />
                     </div>
                     <div><Label>Name</Label><Input value={editFixingName} onChange={e => setEditFixingName(e.target.value)} /></div>
                     <div className="grid grid-cols-2 gap-2">

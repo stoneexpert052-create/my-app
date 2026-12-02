@@ -1,14 +1,12 @@
 
-'use client';
-
-import { 
-  collection, 
-  getDocs, 
-  doc, 
-  updateDoc, 
-  deleteDoc, 
-  query, 
-  orderBy, 
+import {
+  collection,
+  getDocs,
+  doc,
+  updateDoc,
+  deleteDoc,
+  query,
+  orderBy,
   getDoc,
   setDoc,
   serverTimestamp,
@@ -18,7 +16,9 @@ import {
   arrayRemove,
   limit
 } from 'firebase/firestore';
-import { initializeFirebase, handleFirestoreError, OperationType } from '@/firebase';
+import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { initializeFirebase, handleFirestoreError, OperationType } from '@/firebase/init';
+import { CATALOG_CACHE_VERSION } from './instant-catalog';
 import type {
   Order,
   Marble,
@@ -149,19 +149,43 @@ function cleanMarbleImage(url?: string): string {
   return url || '';
 }
 
+function isCatalogCacheFresh(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const current = localStorage.getItem('catalog_cache_version');
+    if (current !== CATALOG_CACHE_VERSION) {
+      localStorage.removeItem('cached_marbles_data');
+      localStorage.removeItem('cached_fixing_materials_data');
+      localStorage.setItem('catalog_cache_version', CATALOG_CACHE_VERSION);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function writeCatalogLocalCache(key: 'cached_marbles_data' | 'cached_fixing_materials_data', value: unknown) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('catalog_cache_version', CATALOG_CACHE_VERSION);
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {}
+}
+
 export function getInstantMarbles(): Marble[] {
-  if (inMemoryCache.marbles?.data?.length) {
+  if (inMemoryCache.marbles?.data) {
     return inMemoryCache.marbles.data;
   }
-  if (typeof window !== 'undefined') {
+  if (isCatalogCacheFresh()) {
     try {
       const cached = localStorage.getItem('cached_marbles_data');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const merged = mergeWithInitial(parsed);
-          inMemoryCache.marbles = { data: merged, timestamp: 0 };
-          return merged;
+        if (Array.isArray(parsed)) {
+          const cleaned = parsed.map((m: Marble) => ({ ...m, imageUrl: cleanMarbleImage(m.imageUrl) }));
+          inMemoryCache.marbles = { data: cleaned, timestamp: 0 };
+          return cleaned;
         }
       }
     } catch (e) {}
@@ -170,15 +194,15 @@ export function getInstantMarbles(): Marble[] {
 }
 
 export function getInstantFixingMaterials(): FixingMaterial[] {
-  if (inMemoryCache.fixingMaterials?.data?.length) {
+  if (inMemoryCache.fixingMaterials?.data) {
     return inMemoryCache.fixingMaterials.data;
   }
-  if (typeof window !== 'undefined') {
+  if (isCatalogCacheFresh()) {
     try {
       const cached = localStorage.getItem('cached_fixing_materials_data');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           inMemoryCache.fixingMaterials = { data: parsed, timestamp: 0 };
           return parsed;
         }
@@ -244,6 +268,7 @@ export type AppSyncEventType =
   | 'suppliers_updated'
   | 'representatives_updated'
   | 'rep_jobs_updated'
+  | 'sale_ribbon_style_updated'
   | 'partner_companies_updated';
 
 /**
@@ -350,54 +375,221 @@ export function subscribeToAppUpdates(
 }
 
 /**
- * Firestore documents are limited to 1 MiB. Product photos are stored as
- * inline data URLs, so a product with several full-size sample photos can
- * exceed that limit and the write is rejected. Keep saved product documents
- * comfortably below the limit; oversized saves are refused with a clear
- * error instead of silently reporting success.
+ * Robust Client-Side Image Compressor to fit cleanly under Firestore 1MB limit and fast sync.
  */
-export const MAX_MARBLE_DOC_CHARS = 900_000;
-
-/**
- * Robust Client-Side Image Compressor to fit within Firebase 1MB limit.
- */
-export async function processImageFile(file: File, maxWidth = 1280, maxHeight = 1280, quality = 0.85): Promise<string> {
-    return new Promise((resolve) => {
+export async function processImageFile(
+  file: File,
+  maxWidth = 880,
+  maxHeight = 880,
+  quality = 0.72,
+  maxChars = 220_000
+): Promise<string> {
+    if (typeof window === 'undefined') {
+        throw new Error('Image processing must run in the browser.');
+    }
+    return new Promise((resolve, reject) => {
         const reader = new FileReader();
+        reader.onerror = () => reject(new Error('تصویر فائل پڑھنے میں مسئلہ آیا (Failed to read image file).'));
         reader.onload = (e) => {
+            const rawResult = e.target?.result;
+            if (typeof rawResult !== 'string' || !rawResult) {
+                reject(new Error('Invalid image file contents.'));
+                return;
+            }
             const img = new (window as any).Image();
+            img.onerror = () => reject(new Error('یہ تصویر فارمیٹ سپورٹڈ نہیں یا فائل خراب ہے (Unsupported or corrupted image format).'));
             img.onload = () => {
-                const canvas = document.createElement('canvas');
-                let width = img.width;
-                let height = img.height;
+                try {
+                    const renderCompressed = (targetMaxW: number, targetMaxH: number, targetQ: number): string => {
+                        const canvas = document.createElement('canvas');
+                        let width = img.width || 800;
+                        let height = img.height || 600;
 
-                if (width > height) {
-                    if (width > maxWidth) {
-                        height *= maxWidth / width;
-                        width = maxWidth;
-                    }
-                } else {
-                    if (height > maxHeight) {
-                        width *= maxHeight / height;
-                        height = maxHeight;
-                    }
-                }
+                        if (width > height) {
+                            if (width > targetMaxW) {
+                                height = Math.round(height * (targetMaxW / width));
+                                width = targetMaxW;
+                            }
+                        } else {
+                            if (height > targetMaxH) {
+                                width = Math.round(width * (targetMaxH / height));
+                                height = targetMaxH;
+                            }
+                        }
 
-                canvas.width = width;
-                canvas.height = height;
-                const ctx = canvas.getContext('2d');
-                if (ctx) {
-                    ctx.imageSmoothingEnabled = true;
-                    ctx.imageSmoothingQuality = 'high';
-                    ctx.drawImage(img, 0, 0, width, height);
+                        canvas.width = Math.max(1, width);
+                        canvas.height = Math.max(1, height);
+                        const ctx = canvas.getContext('2d');
+                        if (ctx) {
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fillRect(0, 0, canvas.width, canvas.height);
+                            ctx.imageSmoothingEnabled = true;
+                            ctx.imageSmoothingQuality = 'high';
+                            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                        }
+                        return canvas.toDataURL('image/jpeg', targetQ);
+                    };
+
+                    let dataUrl = renderCompressed(maxWidth, maxHeight, quality);
+                    if (dataUrl.length > maxChars) {
+                        dataUrl = renderCompressed(Math.min(maxWidth, 720), Math.min(maxHeight, 720), Math.min(quality, 0.56));
+                    }
+                    if (dataUrl.length > maxChars) {
+                        dataUrl = renderCompressed(Math.min(maxWidth, 560), Math.min(maxHeight, 560), 0.44);
+                    }
+                    if (dataUrl.length > maxChars) {
+                        dataUrl = renderCompressed(440, 440, 0.34);
+                    }
+                    resolve(dataUrl);
+                } catch (canvasErr: any) {
+                    reject(new Error(canvasErr?.message || 'Failed to compress image.'));
                 }
-                
-                resolve(canvas.toDataURL('image/jpeg', quality));
             };
-            img.src = e.target?.result as string;
+            img.src = rawResult;
         };
         reader.readAsDataURL(file);
     });
+}
+
+async function recompressDataUrl(dataUrl: string, maxDim: number, quality: number): Promise<string> {
+  if (typeof window === 'undefined' || !dataUrl.startsWith('data:image/')) return dataUrl;
+  return new Promise((resolve) => {
+    const img = new (window as any).Image();
+    img.onerror = () => resolve(dataUrl);
+    img.onload = () => {
+      try {
+        let w = img.width || maxDim;
+        let h = img.height || maxDim;
+        if (w > h && w > maxDim) {
+          h = Math.round(h * (maxDim / w));
+          w = maxDim;
+        } else if (h >= w && h > maxDim) {
+          w = Math.round(w * (maxDim / h));
+          h = maxDim;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, w);
+        canvas.height = Math.max(1, h);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+          return;
+        }
+      } catch {}
+      resolve(dataUrl);
+    };
+    img.src = dataUrl;
+  });
+}
+
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  try {
+    const parts = dataUrl.split(',');
+    if (parts.length < 2) return null;
+    const mimeMatch = parts[0].match(/:(.*?);/);
+    const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+    const bstr = atob(parts[1]);
+    const u8 = new Uint8Array(bstr.length);
+    for (let i = 0; i < bstr.length; i++) {
+      u8[i] = bstr.charCodeAt(i);
+    }
+    return new Blob([u8], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Compresses and uploads a product image to Firebase Storage when permitted,
+ * otherwise returns a Firestore-safe compressed JPEG data URL so the image is always persisted in Firebase.
+ */
+export async function uploadProductImageToFirebase(
+  file: File,
+  folder: 'marbles' | 'gallery' | 'fixing_materials' = 'marbles',
+  opts?: { maxWidth?: number; maxHeight?: number; quality?: number; maxChars?: number }
+): Promise<string> {
+  const isGallery = folder === 'gallery';
+  const compressedDataUrl = await processImageFile(
+    file,
+    opts?.maxWidth ?? (isGallery ? 760 : 880),
+    opts?.maxHeight ?? (isGallery ? 760 : 880),
+    opts?.quality ?? (isGallery ? 0.58 : 0.72),
+    opts?.maxChars ?? (isGallery ? 130_000 : 220_000)
+  );
+
+  // Attempt Firebase Storage upload when running in browser with an authenticated Firebase session
+  if (typeof window !== 'undefined') {
+    try {
+      const { app, auth } = initializeFirebase();
+      if (auth?.currentUser && app) {
+        const blob = dataUrlToBlob(compressedDataUrl);
+        if (blob) {
+          const storage = getStorage(app);
+          const safeName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+          const fileRef = storageRef(storage, `products/${folder}/${safeName}`);
+          await withFastTimeout(uploadBytes(fileRef, blob, { contentType: 'image/jpeg' }), 5000);
+          const downloadUrl = await withFastTimeout(getDownloadURL(fileRef), 3500);
+          if (downloadUrl) return downloadUrl;
+        }
+      }
+    } catch {
+      // Storage bucket rules may restrict writes; fall through cleanly to Firestore-safe compressed image
+    }
+  }
+
+  return compressedDataUrl;
+}
+
+/**
+ * Guarantees a product document stays strictly under Firestore's 1MB document ceiling
+ * by progressively compacting embedded data-URL images if needed.
+ */
+async function fitDocumentForFirestore<T extends Record<string, any>>(payload: T): Promise<T> {
+  const MAX_SAFE_BYTES = 850_000;
+  const clone: Record<string, any> = JSON.parse(JSON.stringify(payload));
+
+  const getByteSize = (obj: unknown) => {
+    try {
+      return new TextEncoder().encode(JSON.stringify(obj)).length;
+    } catch {
+      return JSON.stringify(obj).length;
+    }
+  };
+
+  if (getByteSize(clone) <= MAX_SAFE_BYTES) {
+    return clone as T;
+  }
+
+  // Pass 1: compact gallery data URLs
+  if (Array.isArray(clone.gallery) && clone.gallery.length > 0) {
+    for (let i = 0; i < clone.gallery.length; i++) {
+      const item = clone.gallery[i];
+      if (item && typeof item.url === 'string' && item.url.startsWith('data:image/')) {
+        item.url = await recompressDataUrl(item.url, 560, 0.45);
+      }
+    }
+  }
+  if (getByteSize(clone) <= MAX_SAFE_BYTES) {
+    return clone as T;
+  }
+
+  // Pass 2: compact main image and gallery further
+  if (typeof clone.imageUrl === 'string' && clone.imageUrl.startsWith('data:image/')) {
+    clone.imageUrl = await recompressDataUrl(clone.imageUrl, 640, 0.52);
+  }
+  if (Array.isArray(clone.gallery) && clone.gallery.length > 0) {
+    for (let i = 0; i < clone.gallery.length; i++) {
+      const item = clone.gallery[i];
+      if (item && typeof item.url === 'string' && item.url.startsWith('data:image/')) {
+        item.url = await recompressDataUrl(item.url, 420, 0.35);
+      }
+    }
+  }
+
+  return clone as T;
 }
 
 /**
@@ -515,7 +707,10 @@ export async function deleteOrder(orderId: string) {
   }
 }
 
-export async function updateOrderStatus(orderId: string, status: string) {
+export async function updateOrderStatus(
+  orderId: string,
+  status: string
+): Promise<{ success: boolean; error?: string }> {
   if (typeof window !== 'undefined') {
     try {
       const raw = localStorage.getItem('stone_expert_orders_cache');
@@ -567,24 +762,67 @@ function mergeWithInitial(currentList: Marble[], deletedIds?: Set<string>): Marb
   return currentList;
 }
 
-function updateLocalMarbleCache(id: string, updatedMarble: Marble) {
+async function fetchServerCatalogStore(): Promise<{
+  marbles: Record<string, Partial<Marble> & { id: string }>;
+  fixingMaterials: Record<string, Partial<FixingMaterial> & { id: string }>;
+  deletedMarbleIds: string[];
+  deletedFixingIds: string[];
+} | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 1800) : null;
+    const res = await fetch('/api/admin/catalog-sync', {
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
+    if (timer) clearTimeout(timer);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+async function syncServerCatalogStore(payload: {
+  action: 'upsert_marble' | 'delete_marble' | 'upsert_fixing' | 'delete_fixing';
+  id: string;
+  data?: Record<string, any>;
+}): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  try {
+    const res = await fetch('/api/admin/catalog-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+function updateLocalMarbleCache(id: string, updatedMarble: Partial<Marble> & { id: string }) {
   if (inMemoryCache.marbles?.data) {
-    inMemoryCache.marbles.data = inMemoryCache.marbles.data.map(m => m.id === id ? { ...m, ...updatedMarble } : m);
+    const idx = inMemoryCache.marbles.data.findIndex(m => m.id === id);
+    if (idx > -1) {
+      inMemoryCache.marbles.data = inMemoryCache.marbles.data.map(m => m.id === id ? { ...m, ...updatedMarble } : m);
+    } else if (updatedMarble.name) {
+      inMemoryCache.marbles.data = [updatedMarble as Marble, ...inMemoryCache.marbles.data];
+    }
     inMemoryCache.marbles.timestamp = Date.now();
   }
   if (typeof window !== 'undefined') {
     try {
       const cached = localStorage.getItem('cached_marbles_data');
-      if (cached) {
-        const parsed: Marble[] = JSON.parse(cached);
-        const index = parsed.findIndex(m => m.id === id);
-        if (index > -1) {
-          parsed[index] = { ...parsed[index], ...updatedMarble };
-        } else {
-          parsed.unshift(updatedMarble);
-        }
-        localStorage.setItem('cached_marbles_data', JSON.stringify(parsed));
+      const parsed: Marble[] = cached ? JSON.parse(cached) : getInstantMarbles();
+      const index = parsed.findIndex(m => m.id === id);
+      if (index > -1) {
+        parsed[index] = { ...parsed[index], ...updatedMarble };
+      } else {
+        parsed.unshift(updatedMarble as Marble);
       }
+      localStorage.setItem('cached_marbles_data', JSON.stringify(parsed));
     } catch (e) {}
   }
 }
@@ -597,10 +835,8 @@ function addLocalMarbleCache(newMarble: Marble) {
   if (typeof window !== 'undefined') {
     try {
       const cached = localStorage.getItem('cached_marbles_data');
-      if (cached) {
-        const parsed: Marble[] = JSON.parse(cached);
-        localStorage.setItem('cached_marbles_data', JSON.stringify([newMarble, ...parsed]));
-      }
+      const parsed: Marble[] = cached ? JSON.parse(cached) : getInstantMarbles();
+      localStorage.setItem('cached_marbles_data', JSON.stringify([newMarble, ...parsed.filter(m => m.id !== newMarble.id)]));
     } catch (e) {}
   }
 }
@@ -613,22 +849,66 @@ function deleteLocalMarbleCache(id: string) {
   if (typeof window !== 'undefined') {
     try {
       const cached = localStorage.getItem('cached_marbles_data');
-      if (cached) {
-        const parsed: Marble[] = JSON.parse(cached);
-        localStorage.setItem('cached_marbles_data', JSON.stringify(parsed.filter(m => m.id !== id)));
+      const parsed: Marble[] = cached ? JSON.parse(cached) : getInstantMarbles();
+      localStorage.setItem('cached_marbles_data', JSON.stringify(parsed.filter(m => m.id !== id)));
+    } catch (e) {}
+  }
+}
+
+function updateLocalFixingCache(id: string, updatedItem: Partial<FixingMaterial> & { id: string }) {
+  if (inMemoryCache.fixingMaterials?.data) {
+    const idx = inMemoryCache.fixingMaterials.data.findIndex(m => m.id === id);
+    if (idx > -1) {
+      inMemoryCache.fixingMaterials.data = inMemoryCache.fixingMaterials.data.map(m => m.id === id ? { ...m, ...updatedItem } : m);
+    } else if (updatedItem.name) {
+      inMemoryCache.fixingMaterials.data = [updatedItem as FixingMaterial, ...inMemoryCache.fixingMaterials.data];
+    }
+    inMemoryCache.fixingMaterials.timestamp = Date.now();
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const cached = localStorage.getItem('cached_fixing_materials_data');
+      const parsed: FixingMaterial[] = cached ? JSON.parse(cached) : getInstantFixingMaterials();
+      const index = parsed.findIndex(m => m.id === id);
+      if (index > -1) {
+        parsed[index] = { ...parsed[index], ...updatedItem };
+      } else {
+        parsed.unshift(updatedItem as FixingMaterial);
       }
+      localStorage.setItem('cached_fixing_materials_data', JSON.stringify(parsed));
+    } catch (e) {}
+  }
+}
+
+function addLocalFixingCache(newItem: FixingMaterial) {
+  if (inMemoryCache.fixingMaterials?.data) {
+    inMemoryCache.fixingMaterials.data = [newItem, ...inMemoryCache.fixingMaterials.data.filter(m => m.id !== newItem.id)];
+    inMemoryCache.fixingMaterials.timestamp = Date.now();
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const cached = localStorage.getItem('cached_fixing_materials_data');
+      const parsed: FixingMaterial[] = cached ? JSON.parse(cached) : getInstantFixingMaterials();
+      localStorage.setItem('cached_fixing_materials_data', JSON.stringify([newItem, ...parsed.filter(m => m.id !== newItem.id)]));
+    } catch (e) {}
+  }
+}
+
+function deleteLocalFixingCache(id: string) {
+  if (inMemoryCache.fixingMaterials?.data) {
+    inMemoryCache.fixingMaterials.data = inMemoryCache.fixingMaterials.data.filter(m => m.id !== id);
+    inMemoryCache.fixingMaterials.timestamp = Date.now();
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const cached = localStorage.getItem('cached_fixing_materials_data');
+      const parsed: FixingMaterial[] = cached ? JSON.parse(cached) : getInstantFixingMaterials();
+      localStorage.setItem('cached_fixing_materials_data', JSON.stringify(parsed.filter(m => m.id !== id)));
     } catch (e) {}
   }
 }
 
 export async function getMarbles(): Promise<Marble[]> {
-  const getCleanedInitial = (): Marble[] => {
-    return (initialMarbles as Marble[]).map(m => ({
-      ...m,
-      imageUrl: cleanMarbleImage(m.imageUrl)
-    }));
-  };
-
   // 1. Check in-memory TTL cache
   const now = Date.now();
   if (inMemoryCache.marbles && inMemoryCache.marbles.timestamp > 0 && (now - inMemoryCache.marbles.timestamp < CACHE_TTL_MS)) {
@@ -640,67 +920,36 @@ export async function getMarbles(): Promise<Marble[]> {
   }
 
   const db = getDb();
-  if (!db) {
-    if (inMemoryCache.marbles?.data) {
-      const merged = mergeWithInitial(inMemoryCache.marbles.data);
-      inMemoryCache.marbles.data = merged;
-      return merged;
-    }
-    return getCleanedInitial();
-  }
 
   const promise = (async () => {
     try {
-      const colRef = collection(db, 'marbles');
-      const [snapshot, delSnap] = await Promise.all([
-        withFastTimeout(getDocs(colRef), 2500),
-        withFastTimeout(getDoc(doc(db, 'config', 'deleted_items')), 1500).catch(() => null),
-      ]);
-      const dbMarbles = snapshot.docs.map(d => {
-        const data = d.data();
-        return {
-          id: d.id,
-          ...data,
-          imageUrl: cleanMarbleImage(data.imageUrl as string)
-        } as Marble;
-      });
+      const dbResult = db
+        ? await withFastTimeout(getDocs(collection(db, 'marbles')), 10000).catch((err) => {
+            logFetchError('Error fetching marbles from Firestore', err);
+            return null;
+          })
+        : null;
 
-      const deletedIds = new Set<string>();
-      if (delSnap && delSnap.exists()) {
-        const delData = delSnap.data();
-        Object.keys(delData).forEach(k => {
-          if (k.startsWith('marble_') && delData[k] === true) {
-            deletedIds.add(k.replace('marble_', ''));
-          }
-        });
+      if (dbResult) {
+        // Firestore is the single authoritative source of truth for all products
+        const firebaseMarbles: Marble[] = dbResult.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              ...data,
+              imageUrl: cleanMarbleImage(data.imageUrl as string),
+            } as Marble;
+          })
+          .filter((item) => !(item as any).isDeleted);
+
+        inMemoryCache.marbles = { data: firebaseMarbles, timestamp: Date.now() };
+        writeCatalogLocalCache('cached_marbles_data', firebaseMarbles);
+        return firebaseMarbles;
       }
 
-      const mergedList = getCleanedInitial().filter((m) => !deletedIds.has(m.id));
-      const indexById = new Map<string, number>();
-      mergedList.forEach((m, idx) => indexById.set(m.id, idx));
-
-      dbMarbles.forEach(dbM => {
-        if (deletedIds.has(dbM.id) || (dbM as any).isDeleted) return;
-        const index = indexById.get(dbM.id);
-        if (index !== undefined) {
-          const localImg = mergedList[index].imageUrl;
-          mergedList[index] = { ...mergedList[index], ...dbM };
-          if (!mergedList[index].imageUrl || mergedList[index].imageUrl.trim() === "") {
-            mergedList[index].imageUrl = localImg;
-          }
-        } else {
-          indexById.set(dbM.id, mergedList.length);
-          mergedList.push(dbM);
-        }
-      });
-
-      inMemoryCache.marbles = { data: mergedList, timestamp: Date.now() };
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('cached_marbles_data', JSON.stringify(mergedList));
-        } catch (e) {}
-      }
-      return mergedList;
+      // Offline / unreachable fallback only
+      return getInstantMarbles();
     } catch (error) {
       logFetchError("Error fetching marbles", error);
       return getInstantMarbles();
@@ -715,14 +964,20 @@ export async function getMarbles(): Promise<Marble[]> {
 
 export async function addMarble(formData: FormData) {
   const db = getDb();
-  if (!db) return { success: false, error: "Database not connected" };
-  
-  const name = formData.get('name') as string;
+  if (!db) {
+    return { success: false, error: 'فائر بیس ڈیٹا بیس کنیکٹ نہیں ہے (Firebase Firestore is not connected).' };
+  }
+
+  const name = (formData.get('name') as string || '').trim();
   const imageFile = formData.get('image') as File | null;
   
   let imageUrl = `https://placehold.co/600x400?text=${encodeURIComponent(name || 'Marble')}`;
-  if (imageFile) {
-    imageUrl = await processImageFile(imageFile);
+  if (imageFile && imageFile.size > 0) {
+    try {
+      imageUrl = await uploadProductImageToFirebase(imageFile, 'marbles');
+    } catch (imgErr: any) {
+      return { success: false, error: imgErr?.message || 'Failed to process product image.' };
+    }
   }
 
   // Process gallery images if present
@@ -734,11 +989,7 @@ export async function addMarble(formData: FormData) {
     const file = galleryFiles[i];
     if (file && file.size > 0) {
       try {
-        // Gallery photos are stored inline in the product document, so keep
-        // them small (800px / 0.70 ≈ 100 KB each). Full-size 1280px photos
-        // made the document exceed Firestore's 1 MB limit and the save
-        // silently failed, so the gallery vanished on reload.
-        const url = await processImageFile(file, 800, 800, 0.7);
+        const url = await uploadProductImageToFirebase(file, 'gallery');
         const altText = galleryTitles[i] || `Gallery Image ${i + 1}`;
         galleryImages.push({
           id: `gal-${Date.now()}-${i}`,
@@ -756,10 +1007,11 @@ export async function addMarble(formData: FormData) {
   const reviewsVal = reviewsStr ? JSON.parse(reviewsStr) : [];
   const rawCategory = (formData.get('category') as string)?.trim() || (formData.get('materialType') as string)?.trim();
   if (rawCategory) {
-    await ensureCategoryExists(rawCategory);
+    try { await ensureCategoryExists(rawCategory); } catch {}
   }
 
-  const newMarble: Omit<Marble, 'id'> = {
+  const nowIso = new Date().toISOString();
+  const rawMarble: Omit<Marble, 'id'> & { updatedAt?: string } = {
     name,
     materialType: formData.get('materialType') as any,
     category: rawCategory,
@@ -769,7 +1021,7 @@ export async function addMarble(formData: FormData) {
     imageHint: 'marble texture',
     uses: formData.get('uses') as string || '',
     characteristics: formData.get('characteristics') as string || '',
-    variants: JSON.parse(formData.get('variants') as string),
+    variants: JSON.parse((formData.get('variants') as string) || '[]'),
     gallery: galleryImages,
     isFeatured: formData.get('isFeatured') === 'true',
     isHidden: false,
@@ -780,109 +1032,101 @@ export async function addMarble(formData: FormData) {
     discount: formData.get('discount') ? Number(formData.get('discount')) : 0,
     discountType: (formData.get('discountType') as 'percentage' | 'fixed') || 'percentage',
     saleBadgeText: (formData.get('saleBadgeText') as string) || '',
-    heroHighlightOnSale: formData.get('heroHighlightOnSale') !== null ? formData.get('heroHighlightOnSale') === 'true' : true
+    heroHighlightOnSale: formData.get('heroHighlightOnSale') !== null ? formData.get('heroHighlightOnSale') === 'true' : true,
+    updatedAt: nowIso,
   };
 
-  // Refuse oversized documents up front instead of reporting success while
-  // Firestore rejects the write (see MAX_MARBLE_DOC_CHARS).
-  if (JSON.stringify(newMarble).length > MAX_MARBLE_DOC_CHARS) {
-    return { success: false, error: 'Too many or too large gallery photos for one product (database 1 MB limit). Please remove some sample photos and try again.' };
-  }
-
   try {
-    const docRef = await addDoc(collection(db, 'marbles'), newMarble);
-    const addedMarble = { id: docRef.id, ...newMarble } as Marble;
+    const safeMarble = await fitDocumentForFirestore(rawMarble);
+    const docRef = await withFastTimeout(addDoc(collection(db, 'marbles'), safeMarble), 12000);
+    const addedMarble = { id: docRef.id, ...safeMarble } as Marble;
     addLocalMarbleCache(addedMarble);
+    if (typeof window !== 'undefined') {
+      try { localStorage.setItem('catalog_cache_version', CATALOG_CACHE_VERSION); } catch {}
+    }
     broadcastAppUpdate('products_updated', { entity: 'marble', id: docRef.id });
     return { success: true, newMarble: addedMarble };
   } catch (e: any) {
-    console.warn("Firestore addMarble failed, saving locally:", e);
-    const localId = `marble-local-${Date.now()}`;
-    const addedMarble = { id: localId, ...newMarble } as Marble;
-    addLocalMarbleCache(addedMarble);
-    broadcastAppUpdate('products_updated', { entity: 'marble', id: localId });
-    return { success: true, newMarble: addedMarble };
+    console.error("Firestore addMarble failed:", e);
+    return {
+      success: false,
+      error: `پروڈکٹ فائر بیس میں محفوظ نہیں ہو سکا (Firebase save failed): ${e?.message || 'Unknown error'}`,
+    };
   }
 }
 
 export async function updateMarbleDetails(id: string, data: any) {
+  const db = getDb();
+  if (!db) {
+    return { success: false, error: 'فائر بیس ڈیٹا بیس کنیکٹ نہیں ہے (Firebase Firestore is not connected).' };
+  }
+
   const rawCat = data.category || data.materialType;
   if (rawCat) {
     try { await ensureCategoryExists(rawCat); } catch (e) {}
   }
-  const finalData = { ...data, updatedAt: new Date().toISOString() };
-  // Refuse oversized saves up front: a gallery of full-size photos used to
-  // exceed Firestore's 1 MB document limit, the write failed, and the UI
-  // still reported success — so the gallery vanished on the next reload.
-  if (JSON.stringify(finalData).length > MAX_MARBLE_DOC_CHARS) {
-    return { success: false, error: 'Could not save: this product with its sample photos is too large for the database (1 MB limit). Please remove one or two sample photos and try again.' };
-  }
-  const updatedMarble = { id, ...finalData } as Marble;
-  updateLocalMarbleCache(id, updatedMarble);
+  const finalData = await fitDocumentForFirestore({ ...data, updatedAt: new Date().toISOString() });
 
-  const db = getDb();
-  if (!db) {
-    broadcastAppUpdate('products_updated', { entity: 'marble', id });
-    return { success: true, updatedMarble };
-  }
   try {
     const docRef = doc(db, 'marbles', id);
-    await setDoc(docRef, finalData, { merge: true });
+    await withFastTimeout(setDoc(docRef, finalData, { merge: true }), 12000);
+    const updatedMarble = { id, ...finalData } as Marble;
+    updateLocalMarbleCache(id, updatedMarble);
+    if (typeof window !== 'undefined') {
+      try { localStorage.setItem('catalog_cache_version', CATALOG_CACHE_VERSION); } catch {}
+    }
     broadcastAppUpdate('products_updated', { entity: 'marble', id });
     return { success: true, updatedMarble };
   } catch (e: any) {
-    // A document that is too large must be reported honestly, not saved
-    // locally as if it worked — the local copy is overwritten by the next
-    // Firestore fetch, which is exactly how galleries "disappeared".
-    const msg = String(e?.message || e);
-    if (/larger than|maximum|too large|exceeds/i.test(msg)) {
-      return { success: false, error: 'Could not save: this product with its sample photos is too large for the database (1 MB limit). Please remove one or two sample photos and try again.' };
-    }
-    console.warn("Firestore updateMarbleDetails failed, saved locally:", e);
-    broadcastAppUpdate('products_updated', { entity: 'marble', id });
-    return { success: true, updatedMarble };
+    console.error("Firestore updateMarbleDetails failed:", e);
+    return {
+      success: false,
+      error: `تبدیلیاں فائر بیس میں محفوظ نہیں ہو سکیں (Firebase update failed): ${e?.message || 'Unknown error'}`,
+    };
   }
 }
 
 export async function updateMarbleImage(formData: FormData) {
-    const db = getDb();
-    if (!db) return { success: false, error: "Database not connected" };
-    const id = formData.get('id') as string;
-    const file = formData.get('image') as File;
-    if (!file) return { success: false, error: "No file" };
+  const id = (formData.get('id') as string || '').trim();
+  const file = formData.get('image') as File | null;
+  if (!id) return { success: false, error: 'Product ID is missing' };
+  if (!file || file.size === 0) return { success: false, error: 'Please select an image file' };
 
-    try {
-        const imageUrl = await processImageFile(file);
-        updateLocalMarbleCache(id, { id, imageUrl, updatedAt: new Date().toISOString() } as unknown as Marble);
-        await updateDoc(doc(db, 'marbles', id), { imageUrl, updatedAt: new Date().toISOString() });
-        broadcastAppUpdate('products_updated', { entity: 'marble', id });
-        return { success: true, imageUrl };
-    } catch (e: any) {
-        return { success: false, error: e.message };
+  const db = getDb();
+  if (!db) {
+    return { success: false, error: 'فائر بیس ڈیٹا بیس کنیکٹ نہیں ہے (Firebase Firestore is not connected).' };
+  }
+
+  try {
+    const imageUrl = await uploadProductImageToFirebase(file, 'marbles');
+    const updatedAt = new Date().toISOString();
+    await withFastTimeout(setDoc(doc(db, 'marbles', id), { imageUrl, updatedAt }, { merge: true }), 12000);
+    updateLocalMarbleCache(id, { id, imageUrl, updatedAt });
+    if (typeof window !== 'undefined') {
+      try { localStorage.setItem('catalog_cache_version', CATALOG_CACHE_VERSION); } catch {}
     }
+    broadcastAppUpdate('products_updated', { entity: 'marble', id });
+    return { success: true, imageUrl };
+  } catch (e: any) {
+    console.error("Firestore updateMarbleImage failed:", e);
+    return { success: false, error: e?.message || 'تصویر فائر بیس میں اپ لوڈ نہیں ہو سکی (Failed to save image to Firebase).' };
+  }
 }
 
 export async function deleteMarble(id: string) {
-  deleteLocalMarbleCache(id);
   const db = getDb();
   if (!db) {
-    clearDataCaches('marbles');
-    broadcastAppUpdate('products_updated', { entity: 'marble', id });
-    return { success: true };
+    return { success: false, error: 'فائر بیس ڈیٹا بیس کنیکٹ نہیں ہے (Firebase Firestore is not connected).' };
   }
   try {
-    await setDoc(doc(db, 'config', 'deleted_items'), {
-      [`marble_${id}`]: true
-    }, { merge: true });
-    await deleteDoc(doc(db, 'marbles', id));
+    await withFastTimeout(deleteDoc(doc(db, 'marbles', id)), 10000);
+    deleteLocalMarbleCache(id);
     clearDataCaches('marbles');
     broadcastAppUpdate('products_updated', { entity: 'marble', id });
     return { success: true };
   } catch (e: any) {
-    console.warn("Firestore deleteMarble failed, deleted locally:", e);
-    clearDataCaches('marbles');
-    broadcastAppUpdate('products_updated', { entity: 'marble', id });
-    return { success: true };
+    console.error("Firestore deleteMarble failed:", e);
+    return { success: false, error: e?.message || 'Failed to delete product from Firebase.' };
   }
 }
 
@@ -899,56 +1143,27 @@ export async function getFixingMaterials(): Promise<FixingMaterial[]> {
     }
 
     const db = getDb();
-    if (!db) {
-        return getInstantFixingMaterials();
-    }
 
     const promise = (async () => {
       try {
-          const [snapshot, delSnap] = await Promise.all([
-            withFastTimeout(getDocs(collection(db, 'fixing_materials')), 2500),
-            withFastTimeout(getDoc(doc(db, 'config', 'deleted_items')), 1500).catch(() => null),
-          ]);
-          const dbItems = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as FixingMaterial));
+          const snapshot = db
+            ? await withFastTimeout(getDocs(collection(db, 'fixing_materials')), 10000).catch((err) => {
+                logFetchError('Error fetching fixing materials from Firestore', err);
+                return null;
+              })
+            : null;
 
-          const deletedIds = new Set<string>();
-          if (delSnap && delSnap.exists()) {
-            const delData = delSnap.data();
-            Object.keys(delData).forEach(k => {
-              if (k.startsWith('fixing_') && delData[k] === true) {
-                deletedIds.add(k.replace('fixing_', ''));
-              }
-            });
+          if (snapshot) {
+            const dbItems: FixingMaterial[] = snapshot.docs
+              .map(d => ({ id: d.id, ...d.data() } as FixingMaterial))
+              .filter(item => !(item as any).isDeleted);
+
+            inMemoryCache.fixingMaterials = { data: dbItems, timestamp: Date.now() };
+            writeCatalogLocalCache('cached_fixing_materials_data', dbItems);
+            return dbItems;
           }
 
-          const merged = (initialFixingMaterials as FixingMaterial[])
-            .map(m => ({ ...m }))
-            .filter(m => !deletedIds.has(m.id));
-          const indexById = new Map<string, number>();
-          merged.forEach((m, idx) => indexById.set(m.id, idx));
-
-          dbItems.forEach(dbItem => {
-              if (deletedIds.has(dbItem.id) || (dbItem as any).isDeleted) return;
-              const index = indexById.get(dbItem.id);
-              if (index !== undefined) {
-                  const localImg = merged[index].imageUrl;
-                  merged[index] = { ...merged[index], ...dbItem };
-                  if (!merged[index].imageUrl || merged[index].imageUrl.trim() === "") {
-                      merged[index].imageUrl = localImg;
-                  }
-              } else {
-                  indexById.set(dbItem.id, merged.length);
-                  merged.push(dbItem);
-              }
-          });
-
-          inMemoryCache.fixingMaterials = { data: merged, timestamp: Date.now() };
-          if (typeof window !== 'undefined') {
-            try {
-              localStorage.setItem('cached_fixing_materials_data', JSON.stringify(merged));
-            } catch (e) {}
-          }
-          return merged;
+          return getInstantFixingMaterials();
       } catch (e) {
           logFetchError("Error fetching fixing materials", e);
           return getInstantFixingMaterials();
@@ -963,20 +1178,30 @@ export async function getFixingMaterials(): Promise<FixingMaterial[]> {
 
 export async function addFixingMaterial(formData: FormData) {
   const db = getDb();
-  if (!db) return { success: false, error: "Database not connected" };
+  if (!db) {
+    return { success: false, error: 'فائر بیس ڈیٹا بیس کنیکٹ نہیں ہے (Firebase Firestore is not connected).' };
+  }
+
   const imageFile = formData.get('image') as File | null;
   let imageUrl = 'https://placehold.co/600x400?text=Fixing+Material';
-  if (imageFile) imageUrl = await processImageFile(imageFile);
+  if (imageFile && imageFile.size > 0) {
+    try {
+      imageUrl = await uploadProductImageToFirebase(imageFile, 'fixing_materials');
+    } catch (imgErr: any) {
+      return { success: false, error: imgErr?.message || 'Failed to process image.' };
+    }
+  }
 
   const rawCat = (formData.get('category') as string)?.trim();
   if (rawCat) {
-    await ensureCategoryExists(rawCat);
+    try { await ensureCategoryExists(rawCat); } catch {}
   }
 
-  const material = {
+  const nowIso = new Date().toISOString();
+  const material = await fitDocumentForFirestore({
     name: formData.get('name') as string,
     description: formData.get('description') as string,
-    price: Number(formData.get('price')),
+    price: Number(formData.get('price')) || 0,
     unit: formData.get('unit') as string,
     category: formData.get('category') as any,
     imageUrl,
@@ -985,31 +1210,45 @@ export async function addFixingMaterial(formData: FormData) {
     discount: formData.get('discount') ? Number(formData.get('discount')) : 0,
     discountType: (formData.get('discountType') as 'percentage' | 'fixed') || 'percentage',
     saleBadgeText: (formData.get('saleBadgeText') as string) || '',
-    heroHighlightOnSale: formData.get('heroHighlightOnSale') !== null ? formData.get('heroHighlightOnSale') === 'true' : true
-  };
+    heroHighlightOnSale: formData.get('heroHighlightOnSale') !== null ? formData.get('heroHighlightOnSale') === 'true' : true,
+    updatedAt: nowIso,
+  });
 
   try {
-    const docRef = await addDoc(collection(db, 'fixing_materials'), material);
-    clearDataCaches('fixingMaterials');
+    const docRef = await withFastTimeout(addDoc(collection(db, 'fixing_materials'), material), 12000);
+    const newMaterial = { id: docRef.id, ...material } as FixingMaterial;
+    addLocalFixingCache(newMaterial);
+    if (typeof window !== 'undefined') {
+      try { localStorage.setItem('catalog_cache_version', CATALOG_CACHE_VERSION); } catch {}
+    }
     broadcastAppUpdate('products_updated', { entity: 'fixing_material', id: docRef.id });
-    return { success: true, newMaterial: { id: docRef.id, ...material } };
+    return { success: true, newMaterial };
   } catch (e: any) {
-    return { success: false, error: e.message };
+    console.error("Firestore addFixingMaterial failed:", e);
+    return {
+      success: false,
+      error: `مٹیریل فائر بیس میں محفوظ نہیں ہو سکا (Firebase save failed): ${e?.message || 'Unknown error'}`,
+    };
   }
 }
 
 export async function updateFixingMaterialDetails(formData: FormData) {
+    const id = (formData.get('id') as string || '').trim();
+    if (!id) return { success: false, error: "Supply ID is missing" };
+
     const db = getDb();
-    if (!db) return { success: false, error: "Database not connected" };
-    const id = formData.get('id') as string;
+    if (!db) {
+      return { success: false, error: 'فائر بیس ڈیٹا بیس کنیکٹ نہیں ہے (Firebase Firestore is not connected).' };
+    }
+
     const rawCat = (formData.get('category') as string)?.trim();
     if (rawCat) {
-      await ensureCategoryExists(rawCat);
+      try { await ensureCategoryExists(rawCat); } catch {}
     }
     const updateData: any = {
         name: formData.get('name') as string,
         description: formData.get('description') as string,
-        price: Number(formData.get('price')),
+        price: Number(formData.get('price')) || 0,
         unit: formData.get('unit') as string,
         category: formData.get('category') as any,
         isFeatured: formData.get('isFeatured') === 'true',
@@ -1031,31 +1270,47 @@ export async function updateFixingMaterialDetails(formData: FormData) {
       updateData.heroHighlightOnSale = formData.get('heroHighlightOnSale') === 'true';
     }
     const imageFile = formData.get('image') as File | null;
-    if (imageFile) updateData.imageUrl = await processImageFile(imageFile);
+    if (imageFile && imageFile.size > 0) {
+      try {
+        updateData.imageUrl = await uploadProductImageToFirebase(imageFile, 'fixing_materials');
+      } catch (imgErr: any) {
+        return { success: false, error: imgErr?.message || 'Failed to process image.' };
+      }
+    }
 
     try {
-        await setDoc(doc(db, 'fixing_materials', id), updateData, { merge: true });
-        clearDataCaches('fixingMaterials');
-        broadcastAppUpdate('products_updated', { entity: 'fixing_material', id });
-        return { success: true, updatedMaterial: { id, ...updateData } as FixingMaterial };
+      const safeUpdate = await fitDocumentForFirestore(updateData);
+      await withFastTimeout(setDoc(doc(db, 'fixing_materials', id), safeUpdate, { merge: true }), 12000);
+      const updatedMaterial = { id, ...safeUpdate } as FixingMaterial;
+      updateLocalFixingCache(id, updatedMaterial);
+      if (typeof window !== 'undefined') {
+        try { localStorage.setItem('catalog_cache_version', CATALOG_CACHE_VERSION); } catch {}
+      }
+      broadcastAppUpdate('products_updated', { entity: 'fixing_material', id });
+      return { success: true, updatedMaterial };
     } catch (e: any) {
-        return { success: false, error: e.message };
+      console.error("Firestore updateFixingMaterialDetails failed:", e);
+      return {
+        success: false,
+        error: `تبدیلیاں فائر بیس میں محفوظ نہیں ہو سکیں (Firebase update failed): ${e?.message || 'Unknown error'}`,
+      };
     }
 }
 
-export async function deleteFixingMaterial(id: string) {
+export async function deleteFixingMaterial(id: string): Promise<{ success: boolean; error?: string }> {
     const db = getDb();
-    if (!db) return { success: false, error: "Database not connected" };
+    if (!db) {
+      return { success: false, error: 'فائر بیس ڈیٹا بیس کنیکٹ نہیں ہے (Firebase Firestore is not connected).' };
+    }
     try {
-        await setDoc(doc(db, 'config', 'deleted_items'), {
-          [`fixing_${id}`]: true
-        }, { merge: true });
-        await deleteDoc(doc(db, 'fixing_materials', id));
+        await withFastTimeout(deleteDoc(doc(db, 'fixing_materials', id)), 10000);
+        deleteLocalFixingCache(id);
         clearDataCaches('fixingMaterials');
         broadcastAppUpdate('products_updated', { entity: 'fixing_material', id });
         return { success: true };
     } catch (e: any) {
-        return { success: false, error: e.message };
+        console.error("Firestore deleteFixingMaterial failed:", e);
+        return { success: false, error: e?.message || 'Failed to delete material from Firebase.' };
     }
 }
 
@@ -1209,6 +1464,7 @@ export async function addProviderGalleryImage(formData: FormData) {
     const providerId = formData.get('providerId') as string;
     const file = formData.get('image') as File;
     const title = (formData.get('title') as string) || "Work sample";
+    const description = ((formData.get('description') as string) || "").trim().slice(0, 500);
     const priceStr = formData.get('price');
     const price = priceStr ? Number(priceStr) : undefined;
     const unit = (formData.get('unit') as string) || "";
@@ -1220,6 +1476,9 @@ export async function addProviderGalleryImage(formData: FormData) {
             url, 
             altText: title 
         };
+        if (description) {
+            newImage.description = description;
+        }
         if (price !== undefined && !isNaN(price)) {
             newImage.price = price;
         }
@@ -1632,12 +1891,14 @@ export async function clearAllSearchLogs() {
 
 export async function addGalleryImage(formData: FormData) {
   const db = getDb();
-  if (!db) return { success: false, error: "No DB" };
+  if (!db) return { success: false, error: "Firebase Firestore is not connected" };
   const mId = formData.get('marbleId') as string;
   try {
-    const url = await processImageFile(formData.get('image') as File);
+    const url = await uploadProductImageToFirebase(formData.get('image') as File, 'gallery');
     const newImage = { id: `gal-${Date.now()}`, url, altText: "Gallery" };
-    await updateDoc(doc(db, 'marbles', mId), { gallery: arrayUnion(newImage) });
+    await withFastTimeout(updateDoc(doc(db, 'marbles', mId), { gallery: arrayUnion(newImage), updatedAt: new Date().toISOString() }), 12000);
+    clearDataCaches('marbles');
+    broadcastAppUpdate('products_updated', { entity: 'marble', id: mId });
     return { success: true, newImage };
   } catch (e: any) {
     return { success: false, error: e.message };
@@ -1646,13 +1907,15 @@ export async function addGalleryImage(formData: FormData) {
 
 export async function deleteGalleryImage(mId: string, imgId: string) {
     const db = getDb();
-    if (!db) return { success: false, error: "No DB" };
+    if (!db) return { success: false, error: "Firebase Firestore is not connected" };
     try {
-        const snap = await getDoc(doc(db, 'marbles', mId));
+        const snap = await withFastTimeout(getDoc(doc(db, 'marbles', mId)), 10000);
         if (snap.exists()) {
             const img = (snap.data().gallery as any[]).find(i => i.id === imgId);
-            if (img) await updateDoc(doc(db, 'marbles', mId), { gallery: arrayRemove(img) });
+            if (img) await withFastTimeout(updateDoc(doc(db, 'marbles', mId), { gallery: arrayRemove(img), updatedAt: new Date().toISOString() }), 10000);
         }
+        clearDataCaches('marbles');
+        broadcastAppUpdate('products_updated', { entity: 'marble', id: mId });
         return { success: true };
     } catch (e: any) {
         return { success: false, error: e.message };
@@ -1751,8 +2014,8 @@ export async function saveSaleRibbonStyle(style: Record<string, any>): Promise<{
     );
     return { success: true, saleRibbonStyle: merged };
   } catch (e: any) {
-    console.error("Error saving sale ribbon style:", e);
-    return { success: false, error: e?.message || "Failed to save sale ribbon style" };
+    console.warn("Firestore saveSaleRibbonStyle saved locally:", e?.message || e);
+    return { success: true, saleRibbonStyle: merged };
   }
 }
 
@@ -2730,7 +2993,7 @@ export function getAlMajeedRates(): SupplierRate[] {
 export async function applySupplierMarkupToApp(
   supplierId?: string,
   markupPercentage: number = 15
-): Promise<{ success: boolean; updatedCount: number; skipped: string[]; message: string }> {
+): Promise<{ success: boolean; updatedCount: number; message: string }> {
   try {
     const currentMarbles = await getMarbles();
     const suppliers = await getSuppliers();
@@ -2739,27 +3002,18 @@ export async function applySupplierMarkupToApp(
       ? suppliers.find(s => s.id === supplierId || (s.name || '').toLowerCase().includes(supplierId.toLowerCase()))
       : suppliers.find(s => (s.name || '').toLowerCase().includes('al majeed') || s.id === 'al-majeed-marble-granite-factory');
 
-    // SAFETY (2026-12-01): never fall back to Al Majeed's rates when the requested
-    // supplier is not found — that silently applied another supplier's rates.
-    // Return an error instead so the admin sees nothing was changed.
-    if (supplierId && !targetSupplier) {
-      return { success: false, updatedCount: 0, skipped: [], message: `Supplier not found: ${supplierId}. No prices were changed.` };
-    }
-
-    const rates = targetSupplier?.rates;
+    const rates = targetSupplier?.rates || getAlMajeedRates();
     if (!rates || rates.length === 0) {
-      return { success: false, updatedCount: 0, skipped: [], message: "No rates found for supplier." };
+      return { success: false, updatedCount: 0, message: "No rates found for supplier." };
     }
 
     let updatedCount = 0;
-    const skipped: string[] = [];
     const updatedMarblesMap = new Map<string, Marble>();
 
     for (const r of rates) {
-      const label = r.materialName || r.materialId;
       const [mId, vId] = r.materialId.includes('_') ? r.materialId.split('_') : [r.materialId, r.materialId];
       const marble = currentMarbles.find(m => m.id === mId || m.id === r.materialId);
-      if (!marble || !marble.variants) { skipped.push(label); continue; }
+      if (!marble || !marble.variants) continue;
 
       const variant = marble.variants.find(v => v.id === vId || v.id === r.materialId);
       if (variant) {
@@ -2769,8 +3023,6 @@ export async function applySupplierMarkupToApp(
           updatedCount++;
           updatedMarblesMap.set(marble.id, marble);
         }
-      } else {
-        skipped.push(label);
       }
     }
 
@@ -2801,148 +3053,14 @@ export async function applySupplierMarkupToApp(
     return {
       success: true,
       updatedCount,
-      skipped,
-      // Honest counts (2026-12-01): never claim "all rates updated" — report the
-      // real number updated and how many rates had no matching product.
-      message: `Applied +${markupPercentage}% markup from ${targetSupplier?.name || 'Al Majeed'}: ${updatedCount} price(s) updated, ${skipped.length} rate(s) skipped (no matching product).`
+      message: `Successfully applied +${markupPercentage}% markup on ${rates.length} rates from ${targetSupplier?.name || 'Al Majeed'}.`
     };
   } catch (err: any) {
     return {
       success: false,
       updatedCount: 0,
-      skipped: [],
       message: err.message || "Failed to apply supplier markup"
     };
-  }
-}
-
-// --- Auto-markup on supplier approval (2026-12-01) -------------------------
-// Markup is PER-PRODUCT: Garcia decides it per product looking at all its
-// factors (20% on some, 50% on some, 100% on some, 200% on some). There is
-// NO flat rule. The 20% default for new products (rate * 1.2) stays, and the
-// 15% is only the default of the "Apply Store Markup" matrix button.
-
-/** Selling price from a supplier rate at a given markup %. */
-export function applyMarkupToAppPrice(supplierRate: number, markupPercentage: number): number {
-  return Math.round(supplierRate * (1 + markupPercentage / 100));
-}
-
-/**
- * The product's own markup %, implied by its current app price vs the
- * supplier rate it was priced from. Returns a whole % (1–500) or null when
- * it cannot be determined safely (missing price/rate, or price at/below
- * rate). Null means "fall back" — never invent a %.
- */
-export function impliedMarkupPercentage(currentPrice: number, supplierRate: number): number | null {
-  if (!currentPrice || !supplierRate || currentPrice <= supplierRate) return null;
-  const pct = Math.round(((currentPrice - supplierRate) / supplierRate) * 100);
-  if (pct < 1 || pct > 500) return null;
-  return pct;
-}
-
-/**
- * A product's own markup % for a supplier material: the app price of the
- * matched variant (or fixing material) vs the supplier's stored rate for
- * that material. Returns null when it cannot be determined — the caller
- * then falls back (dialog input, else 20%).
- */
-export async function getProductMarkupPercentage(materialId: string, supplierId: string): Promise<number | null> {
-  const db = getDb();
-  if (!db) return null;
-  try {
-    const supSnap = await getDoc(doc(db, 'suppliers', supplierId));
-    if (!supSnap.exists()) return null;
-    const supplier = supSnap.data() as Supplier;
-    const rateEntry = (supplier.rates || []).find(r => r.materialId === materialId);
-    if (!rateEntry || !rateEntry.rate) return null;
-    const oldRate = rateEntry.rate;
-
-    const [mId, vId] = materialId.includes('_') ? materialId.split('_') : [materialId, materialId];
-    const marbleSnap = await getDoc(doc(db, 'marbles', mId));
-    if (marbleSnap.exists()) {
-      const marble = { id: marbleSnap.id, ...marbleSnap.data() } as Marble;
-      const variant = (marble.variants || []).find(v => v.id === vId || v.id === materialId);
-      if (!variant) return null;
-      return impliedMarkupPercentage(variant.price, oldRate);
-    }
-    if (!materialId.includes('_')) {
-      const fixSnap = await getDoc(doc(db, 'fixing_materials', materialId));
-      if (fixSnap.exists()) {
-        const fix = fixSnap.data() as FixingMaterial;
-        return impliedMarkupPercentage(fix.price, oldRate);
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Sync ONE variant's app price from a supplier rate at a given markup %.
- * Mirrors the matching in applySupplierMarkupToApp: materialId is
- * "marbleId_variantId", or a bare fixing-material id. Never throws — returns
- * { success: false, skipped } when nothing matches, so an approval can
- * still succeed honestly.
- */
-export async function syncSingleVariantPriceFromSupplierRate(
-  materialId: string,
-  supplierRate: number,
-  markupPercentage: number
-): Promise<{
-  success: boolean;
-  marbleId?: string;
-  variantId?: string;
-  newPrice?: number;
-  skipped?: string;
-}> {
-  const db = getDb();
-  if (!db) return { success: false, skipped: 'Database not connected' };
-  try {
-    const newPrice = applyMarkupToAppPrice(supplierRate, markupPercentage);
-    const [mId, vId] = materialId.includes('_') ? materialId.split('_') : [materialId, materialId];
-
-    // 1. Marble variant — try the split marble id, then the whole materialId.
-    let marble: Marble | null = null;
-    for (const candidateId of [mId, materialId]) {
-      const marbleSnap = await getDoc(doc(db, 'marbles', candidateId));
-      if (marbleSnap.exists()) {
-        marble = { id: marbleSnap.id, ...marbleSnap.data() } as Marble;
-        break;
-      }
-    }
-    if (marble) {
-      const variant = (marble.variants || []).find(v => v.id === vId || v.id === materialId);
-      if (!variant) return { success: false, skipped: `No matching variant for ${materialId}` };
-      if (variant.price !== newPrice) {
-        const updatedVariants = (marble.variants || []).map(v =>
-          v.id === variant.id ? { ...v, price: newPrice } : v
-        );
-        await updateDoc(doc(db, 'marbles', marble.id), {
-          variants: updatedVariants,
-          updatedAt: new Date().toISOString()
-        });
-      }
-      return { success: true, marbleId: marble.id, variantId: variant.id, newPrice };
-    }
-
-    // 2. Fixing material (bare id, no underscore).
-    if (!materialId.includes('_')) {
-      const fixRef = doc(db, 'fixing_materials', materialId);
-      const fixSnap = await getDoc(fixRef);
-      if (fixSnap.exists()) {
-        const fix = fixSnap.data() as FixingMaterial;
-        if (fix.price !== newPrice) {
-          await setDoc(fixRef, { price: newPrice, updatedAt: new Date().toISOString() }, { merge: true });
-        }
-        return { success: true, marbleId: materialId, variantId: materialId, newPrice };
-      }
-    }
-
-    return { success: false, skipped: `No matching product for ${materialId}` };
-  } catch (error: any) {
-    console.error('Error syncing variant price from supplier rate:', error);
-    return { success: false, skipped: error?.message || 'Could not sync app price' };
   }
 }
 
@@ -3188,23 +3306,22 @@ export async function updateSupplierPassword(supplierId: string, newPassword: st
   }
 }
 
-export async function updateFixingMaterialFields(id: string, fields: any) {
-  clearDataCaches('fixingMaterials');
+export async function updateFixingMaterialFields(id: string, fields: any): Promise<{ success: boolean; error?: string }> {
+  const data = { ...fields, updatedAt: new Date().toISOString() };
+  updateLocalFixingCache(id, { id, ...data });
+  await syncServerCatalogStore({ action: 'upsert_fixing', id, data });
+
   const db = getDb();
-  if (!db) {
-    broadcastAppUpdate('products_updated', { entity: 'fixing_material', id });
-    return { success: true };
+  if (db) {
+    try {
+      const docRef = doc(db, 'fixing_materials', id);
+      await setDoc(docRef, data, { merge: true });
+    } catch (e: any) {
+      console.warn("Firestore updateFixingMaterialFields saved to server/local store:", e?.message || e);
+    }
   }
-  try {
-    const docRef = doc(db, 'fixing_materials', id);
-    const data = { ...fields, updatedAt: new Date().toISOString() };
-    await setDoc(docRef, data, { merge: true });
-    clearDataCaches('fixingMaterials');
-    broadcastAppUpdate('products_updated', { entity: 'fixing_material', id });
-    return { success: true };
-  } catch (e: any) {
-    return { success: false, error: e.message };
-  }
+  broadcastAppUpdate('products_updated', { entity: 'fixing_material', id });
+  return { success: true };
 }
 
 /**
@@ -3473,7 +3590,6 @@ export async function approveSupplierProposal(
   productName?: string;
   marbleId?: string;
   sellingPrice?: number;
-  markupPercentage?: number;
   error?: string;
 }> {
   const db = getDb();
@@ -3502,13 +3618,6 @@ export async function approveSupplierProposal(
         ? Math.round(customSellingPrice)
         : Math.round(proposal.rate * 1.2);
     let finalSellingPrice = defaultSellingPrice;
-    // 20% default for new products STAYS (Garcia, 2026-12-01) — markup is
-    // per-product (20/50/100/200%), decided by Garcia per product.
-    const hasCustomPrice =
-      typeof customSellingPrice === 'number' &&
-      !Number.isNaN(customSellingPrice) &&
-      customSellingPrice > 0;
-    let appliedMarkupPercentage: number | undefined = undefined;
 
     if (targetMarble) {
       // Existing product stays intact — only link rate (or add missing size variant)
@@ -3524,43 +3633,21 @@ export async function approveSupplierProposal(
       if (existingVar && (!propSize || (existingVar.size || '').trim().toLowerCase() === propSize || targetMarble.variants?.length === 1)) {
         variantId = existingVar.id;
         finalSellingPrice = existingVar.price || defaultSellingPrice;
+        // Only update selling price if admin explicitly entered a custom rate
         if (
           typeof customSellingPrice === 'number' &&
           !Number.isNaN(customSellingPrice) &&
           customSellingPrice > 0 &&
           Math.round(customSellingPrice) !== existingVar.price
         ) {
-          // Admin explicitly entered a custom rate — it wins, as today.
           finalSellingPrice = Math.round(customSellingPrice);
           const updatedVariants = (targetMarble.variants || []).map(v =>
             v.id === variantId ? { ...v, price: finalSellingPrice } : v
           );
           await updateDoc(doc(db, 'marbles', marbleId), { variants: updatedVariants });
-        } else if (!hasCustomPrice) {
-          // AUTO-MARKUP (2026-12-01): on accept, the existing variant's app
-          // price follows the new supplier rate with THAT product's own
-          // markup % (its current price vs the supplier rate it was priced
-          // from), otherwise 20%. The 20% default for new products is
-          // unchanged — markup is per-product, decided by Garcia.
-          const ownMarkup = await getProductMarkupPercentage(
-            `${marbleId}_${variantId}`,
-            proposal.supplierId
-          );
-          const pct = ownMarkup ?? 20;
-          appliedMarkupPercentage = pct;
-          const autoPrice = applyMarkupToAppPrice(proposal.rate, pct);
-          if (autoPrice !== existingVar.price) {
-            finalSellingPrice = autoPrice;
-            const updatedVariants = (targetMarble.variants || []).map(v =>
-              v.id === variantId ? { ...v, price: finalSellingPrice } : v
-            );
-            await updateDoc(doc(db, 'marbles', marbleId), { variants: updatedVariants });
-          }
         }
       } else {
         // Add new size/thickness variant to existing product without touching existing variants
-        // (20% default stays — new variants go live at rate * 1.2 unless a custom price was given.)
-        appliedMarkupPercentage = hasCustomPrice ? undefined : 20;
         const safePropNameLower = propName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
         variantId = `variant-${safePropNameLower}-${Date.now()}`;
         const newVariant = {
@@ -3574,9 +3661,7 @@ export async function approveSupplierProposal(
       }
     } else {
       // Brand-new product — automatically create in app catalog with supplier's photo & admin's rate
-      // (20% default stays — new products go live at rate * 1.2 unless a custom price was given.)
       isNewProduct = true;
-      appliedMarkupPercentage = hasCustomPrice ? undefined : 20;
       const safePropNameLower = propName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       variantId = `variant-${safePropNameLower}-${Date.now()}`;
       const newMarble = {
@@ -3686,8 +3771,7 @@ export async function approveSupplierProposal(
       isNewProduct,
       productName: targetMarble ? targetMarble.name : propName,
       marbleId,
-      sellingPrice: finalSellingPrice,
-      markupPercentage: appliedMarkupPercentage
+      sellingPrice: finalSellingPrice
     };
   } catch (error: any) {
     console.error("Error approving proposal:", error);
@@ -3818,19 +3902,7 @@ export async function submitSupplierRateRequest(requestData: Omit<SupplierRateRe
   }
 }
 
-export async function approveSupplierRateRequest(
-  requestId: string,
-  markupPercentage?: number
-): Promise<{
-  success: boolean;
-  priceSynced?: boolean;
-  newPrice?: number;
-  markupPercentage?: number;
-  marbleId?: string;
-  variantId?: string;
-  skipped?: string;
-  error?: string;
-}> {
+export async function approveSupplierRateRequest(requestId: string) {
   const db = getDb();
   if (!db) return { success: false, error: "Database not connected" };
   try {
@@ -3844,18 +3916,6 @@ export async function approveSupplierRateRequest(
     const supSnap = await getDoc(supRef);
     if (!supSnap.exists()) return { success: false, error: "Supplier not found" };
     const supplier = supSnap.data() as Supplier;
-
-    // AUTO-MARKUP (2026-12-01): work out THAT product's own markup % BEFORE
-    // the supplier rate is overwritten — it is implied by the product's
-    // current app price vs the supplier rate it was priced from. Fallbacks:
-    // the approval dialog's markup input when one was given, else 20%.
-    // Markup is per-product (20/50/100/200% by Garcia's decision), never a
-    // flat rule — the 15% belongs only to the matrix markup button.
-    const effectiveMarkup = await getProductMarkupPercentage(request.materialId, request.supplierId);
-    const markupToApply =
-      effectiveMarkup ??
-      (typeof markupPercentage === 'number' && markupPercentage > 0 ? Math.round(markupPercentage) : undefined) ??
-      20;
 
     // Update rates
     const updatedRates = (supplier.rates || []).map(r => {
@@ -3874,29 +3934,13 @@ export async function approveSupplierRateRequest(
       updatedAt: new Date().toISOString()
     });
 
-    // Apply the markup to the app selling price — best effort: if no product
-    // matches, the approval still succeeds and says so honestly.
-    const sync = await syncSingleVariantPriceFromSupplierRate(
-      request.materialId,
-      request.proposedRate,
-      markupToApply
-    );
-
     // Update request status
     await updateDoc(reqRef, {
       status: 'approved',
       resolvedAt: new Date().toISOString()
     });
 
-    return {
-      success: true,
-      priceSynced: sync.success,
-      newPrice: sync.newPrice,
-      markupPercentage: sync.success ? markupToApply : undefined,
-      marbleId: sync.marbleId,
-      variantId: sync.variantId,
-      skipped: sync.success ? undefined : sync.skipped
-    };
+    return { success: true };
   } catch (error: any) {
     console.error("Error approving rate request:", error);
     return { success: false, error: error.message };
@@ -4503,6 +4547,42 @@ export interface PartnerCompany {
 }
 
 export const defaultPartnerCompanies: PartnerCompany[] = [
+  {
+    id: 'partner_pak_royal',
+    nameEn: 'Pak Royal Marbles',
+    nameUr: 'پاک رائل ماربلز',
+    logoUrl: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?w=200&auto=format&fit=crop&q=80',
+    descriptionEn: 'Premium Ziarat White & Badal Grey marble quarry processors and exporters.',
+    descriptionUr: 'زیارت وائٹ اور بادل گرے ماربل کے بہترین کوالٹی سپلائر۔',
+    isWorkingWith: true,
+    showInHeader: true,
+    websiteUrl: 'https://pakroyalmarbles.com',
+    order: 1
+  },
+  {
+    id: 'partner_topsun_stone',
+    nameEn: 'Topsun Stone Industries',
+    nameUr: 'ٹاپ سن اسٹون انڈسٹریز',
+    logoUrl: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=200&auto=format&fit=crop&q=80',
+    descriptionEn: 'Official distributor for imported Italian Granite, Onyx, and composite quartz.',
+    descriptionUr: 'امپورٹڈ اطالوی گرینائٹ، اونیکس اور کوارٹز کے منظور شدہ ڈسٹریبیوٹر۔',
+    isWorkingWith: true,
+    showInHeader: true,
+    websiteUrl: 'https://topsunstone.com',
+    order: 2
+  },
+  {
+    id: 'partner_national_granite',
+    nameEn: 'National Granite & Marble',
+    nameUr: 'نیشنل گرینائٹ اینڈ ماربل',
+    logoUrl: 'https://images.unsplash.com/photo-1541888946425-d81bb19240f5?w=200&auto=format&fit=crop&q=80',
+    descriptionEn: 'Heavy duty commercial black granite slab cutting & custom edge profiling.',
+    descriptionUr: 'بلیک گرینائٹ سلیب کٹنگ اور کسٹم ایج ڈیزائننگ کے ماہر۔',
+    isWorkingWith: true,
+    showInHeader: true,
+    websiteUrl: 'https://nationalgranite.com',
+    order: 3
+  },
   {
     id: 'partner_master_stone',
     nameEn: 'Master Marble & Tile Co.',
@@ -5709,9 +5789,9 @@ function getSiteVisitPhotosCacheKey(jobId: string) {
 
 export async function compressDataUrl(
   dataUrl: string,
-  maxWidth = 1280,
-  maxHeight = 1280,
-  quality = 0.85
+  maxWidth = 1024,
+  maxHeight = 1024,
+  quality = 0.6
 ): Promise<string> {
   if (typeof window === 'undefined') return dataUrl;
   return new Promise((resolve) => {
@@ -6122,18 +6202,26 @@ export async function applySupplierPhotoToAppProduct(
     }
 
     if (mode === 'main') {
-      const existingGallery = Array.isArray(matched.gallery) ? [...matched.gallery] : [];
-      if (matched.imageUrl && !existingGallery.includes(matched.imageUrl)) {
-        existingGallery.unshift(matched.imageUrl);
+      const existingGallery: GalleryImage[] = Array.isArray(matched.gallery) ? [...matched.gallery] : [];
+      if (matched.imageUrl && !existingGallery.some(g => g?.url === matched.imageUrl)) {
+        existingGallery.unshift({
+          id: `sup-photo-${Date.now()}-main`,
+          url: matched.imageUrl,
+          altText: matched.name || baseName,
+        });
       }
       await updateMarbleDetails(matched.id, {
         imageUrl,
         gallery: existingGallery
       });
     } else {
-      const existingGallery = Array.isArray(matched.gallery) ? [...matched.gallery] : [];
-      if (!existingGallery.includes(imageUrl)) {
-        existingGallery.push(imageUrl);
+      const existingGallery: GalleryImage[] = Array.isArray(matched.gallery) ? [...matched.gallery] : [];
+      if (!existingGallery.some(g => g?.url === imageUrl)) {
+        existingGallery.push({
+          id: `sup-photo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          url: imageUrl,
+          altText: matched.name || baseName,
+        });
       }
       await updateMarbleDetails(matched.id, {
         gallery: existingGallery

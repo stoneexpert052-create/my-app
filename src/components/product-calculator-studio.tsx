@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import {
   Calculator,
   ChefHat,
@@ -19,16 +20,38 @@ import { useCalculation } from '@/context/calculation-context';
 import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import { SimpleCalculator } from '@/components/simple-calculator';
-import { KitchenDesigner } from '@/components/kitchen-designer';
-import { VanityDesigner } from '@/components/vanity-designer';
-import { StairDesigner } from '@/components/stair-designer';
-import { OrderForm } from '@/components/order-form';
-import { FloorPlanner } from '@/components/floor-planner';
 import {
   CalculatorVoiceGuide,
   type GuidedCalculatorType,
 } from '@/components/calculator-voice-guide';
 import { cn } from '@/lib/utils';
+
+const CalculatorFallback = () => (
+  <div className="p-8 text-center text-sm text-muted-foreground animate-pulse">
+    Loading calculator...
+  </div>
+);
+
+const KitchenDesigner = dynamic(
+  () => import('@/components/kitchen-designer').then((m) => m.KitchenDesigner),
+  { ssr: false, loading: CalculatorFallback }
+);
+const VanityDesigner = dynamic(
+  () => import('@/components/vanity-designer').then((m) => m.VanityDesigner),
+  { ssr: false, loading: CalculatorFallback }
+);
+const StairDesigner = dynamic(
+  () => import('@/components/stair-designer').then((m) => m.StairDesigner),
+  { ssr: false, loading: CalculatorFallback }
+);
+const OrderForm = dynamic(
+  () => import('@/components/order-form').then((m) => m.OrderForm),
+  { ssr: false, loading: CalculatorFallback }
+);
+const FloorPlanner = dynamic(
+  () => import('@/components/floor-planner').then((m) => m.FloorPlanner),
+  { ssr: false, loading: CalculatorFallback }
+);
 
 type StudioCalcTab = 'simple' | 'kitchen' | 'vanity' | 'stairs' | 'window-sill' | 'floor';
 
@@ -127,7 +150,7 @@ export function ProductCalculatorStudio({
   const handleSaveCalculation = (data: {
     total: number;
     details: any;
-    variant: MarbleVariant;
+    variant?: MarbleVariant;
   }) => {
     const reqType = activeCalc as RequirementType;
     const targetVariant = data.variant || validVariant;
@@ -136,7 +159,6 @@ export function ProductCalculatorStudio({
       total: Math.round(data.total || 0),
       details: data.details,
       variant: targetVariant,
-      isConfigured: true,
     });
 
     const tabMeta = STUDIO_CALCULATOR_TABS.find((t) => t.id === activeCalc);

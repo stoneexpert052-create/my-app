@@ -51,24 +51,39 @@ export function getBundledCostsConfig() {
   return costsConfig;
 }
 
+export const CATALOG_CACHE_VERSION = 'v5_restored_images_and_rates';
+
+function ensureCatalogCacheVersion(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const current = localStorage.getItem('catalog_cache_version');
+    if (current !== CATALOG_CACHE_VERSION) {
+      localStorage.removeItem('cached_marbles_data');
+      localStorage.removeItem('cached_fixing_materials_data');
+      localStorage.setItem('catalog_cache_version', CATALOG_CACHE_VERSION);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Client-only snapshot getters that check localStorage after mount/hydration
- * for instant display of recently synced prices without blocking on Firestore.
+ * Client-only snapshot getters that check versioned localStorage after mount/hydration
+ * for instant display of recently synced Firebase products without re-injecting deleted items.
  */
 export function getClientInstantMarbles(): Marble[] {
-  if (typeof window !== 'undefined') {
+  if (ensureCatalogCacheVersion()) {
     try {
       const cached = localStorage.getItem('cached_marbles_data');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const cleanedParsed: Marble[] = parsed.map((m: Marble) => ({
+        if (Array.isArray(parsed)) {
+          return parsed.map((m: Marble) => ({
             ...m,
             imageUrl: cleanMarbleImageUrl(m.imageUrl),
           }));
-          const existingIds = new Set(cleanedParsed.map((m) => m.id));
-          const missing = BUNDLED_MARBLES.filter((m) => !existingIds.has(m.id));
-          return missing.length > 0 ? [...cleanedParsed, ...missing] : cleanedParsed;
         }
       }
     } catch {
@@ -79,12 +94,12 @@ export function getClientInstantMarbles(): Marble[] {
 }
 
 export function getClientInstantFixingMaterials(): FixingMaterial[] {
-  if (typeof window !== 'undefined') {
+  if (ensureCatalogCacheVersion()) {
     try {
       const cached = localStorage.getItem('cached_fixing_materials_data');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           return parsed as FixingMaterial[];
         }
       }

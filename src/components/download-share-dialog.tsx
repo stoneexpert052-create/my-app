@@ -24,6 +24,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { getPublicOrigin, OFFICIAL_CARD_QR_URL, OFFICIAL_CARD_QR_OPTIONS } from '@/lib/utils';
 import { useLanguage } from '@/context/language-context';
+import { usePwa } from '@/components/pwa-provider';
 import { getHomepageConfig } from '@/lib/admin-actions';
 import defaultConfig from '@/lib/config.json';
 
@@ -46,8 +47,9 @@ export function DownloadShareDialog({ isOpen, onOpenChange }: DownloadShareDialo
   const [copied, setCopied] = useState<boolean>(false);
   const { toast } = useToast();
   const { language, t } = useLanguage();
+  const { isInstallable, isInstalled, installApp } = usePwa();
   const [appUrl, setAppUrl] = useState<string>('');
-  const [logoUrl, setLogoUrl] = useState<string>(defaultConfig.logoUrl);
+  const [logoUrl, setLogoUrl] = useState<string>(defaultConfig.logoUrl || '/logo.png');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -56,10 +58,10 @@ export function DownloadShareDialog({ isOpen, onOpenChange }: DownloadShareDialo
       
       // Fetch logo URL from config
       getHomepageConfig().then(dbConfig => {
-        if (dbConfig?.logoUrl) {
+        if (dbConfig?.logoUrl && dbConfig.logoUrl !== '/logo.svg') {
           setLogoUrl(dbConfig.logoUrl);
         } else {
-          setLogoUrl(defaultConfig.logoUrl);
+          setLogoUrl('/logo.png');
         }
       }).catch(err => {
         console.error('Error loading config for logo', err);
@@ -171,8 +173,8 @@ export function DownloadShareDialog({ isOpen, onOpenChange }: DownloadShareDialo
         <div className="relative p-6 sm:p-8 space-y-6">
           <ShadcnDialogHeader className="space-y-2 text-center sm:text-left">
             <ShadcnDialogTitle className="text-2xl font-extrabold tracking-tight font-headline flex items-center justify-center sm:justify-start gap-3">
-              <span className="p-1 bg-slate-900 border border-slate-800 rounded-xl flex items-center justify-center w-11 h-11">
-                <Icons.logo src={logoUrl} alt="Logo" className="h-full w-full object-contain" />
+              <span className="rounded-full overflow-hidden flex items-center justify-center w-11 h-11 shrink-0 shadow-md">
+                <Icons.logo src={logoUrl} alt="Logo" className="h-full w-full object-contain rounded-full" />
               </span>
               <div className="flex flex-col text-left">
                 <span className="text-[#dfb96c]">
@@ -195,9 +197,9 @@ export function DownloadShareDialog({ isOpen, onOpenChange }: DownloadShareDialo
                 </div>
 
                 <div className="flex-1 flex flex-col items-center justify-center space-y-3">
-                  <div className="w-20 h-20 p-2 bg-slate-950/60 border border-slate-800/80 rounded-2xl flex items-center justify-center shadow-lg relative group">
-                    <Icons.logo src={logoUrl} alt="App Logo" className="h-full w-full object-contain" />
-                    <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5">
+                  <div className="w-20 h-20 rounded-full flex items-center justify-center shadow-lg relative group">
+                    <Icons.logo src={logoUrl} alt="App Logo" className="h-full w-full object-contain rounded-full" />
+                    <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                       <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500 border border-slate-900"></span>
                     </span>
@@ -213,12 +215,24 @@ export function DownloadShareDialog({ isOpen, onOpenChange }: DownloadShareDialo
                 <div className="w-full space-y-2 mt-auto pb-2">
                   <div className="h-1.5 w-1/2 bg-slate-800 rounded mx-auto" />
                   <div className="text-[9px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 py-1 px-2.5 rounded-full font-bold inline-block">
-                    {language === 'ur' ? 'انسٹالیشن کے لیے تیار' : 'PWA App Ready'}
+                    {isInstalled
+                      ? (language === 'ur' ? 'ایپ انسٹال ہے' : 'App Installed')
+                      : (language === 'ur' ? 'انسٹالیشن کے لیے تیار' : 'PWA App Ready')}
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-col gap-1.5 w-full max-w-[200px]">
+              <div className="flex flex-col gap-2 w-full max-w-[200px]">
+                {isInstallable && !isInstalled && (
+                  <Button
+                    onClick={installApp}
+                    size="sm"
+                    className="w-full text-xs font-extrabold bg-[#dfb96c] hover:bg-[#cfa85b] text-slate-950 h-10 shadow-md"
+                  >
+                    <Smartphone className="mr-1.5 h-4 w-4" />
+                    {language === 'ur' ? 'موبائل ایپ انسٹال کریں' : 'Install Mobile App'}
+                  </Button>
+                )}
                 <Button 
                   onClick={handleDownloadShortcut} 
                   variant="outline" 

@@ -22,7 +22,6 @@ const PRODUCTION_PUBLIC_ROUTES = [
 
 const DEV_PRIORITY_ROUTES = [
   '/products',
-  '/order/general-supplies-order',
 ];
 
 export function AppPreloader() {
@@ -44,13 +43,18 @@ export function AppPreloader() {
       // 1. Single upfront batch: preload all catalog, pricing, rep & config data into RAM + localStorage
       warmupAllAppData().catch(() => {});
 
-      // 2. Ask active Service Worker to cache primary product thumbnails locally
+      // 2. Ask active Service Worker to cache official logo and primary product thumbnails locally
       if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
         try {
-          const topImageUrls = getClientInstantMarbles()
-            .slice(0, 16)
-            .map((m) => (m.imageUrl ? getSeoImageUrl(m.imageUrl, m.name, { productId: m.id }) : ''))
-            .filter(Boolean);
+          const topImageUrls = [
+            '/logo.png',
+            '/icon-192.png',
+            '/icon-512.png',
+            ...getClientInstantMarbles()
+              .slice(0, 16)
+              .map((m) => (m.imageUrl ? getSeoImageUrl(m.imageUrl, m.name, { productId: m.id }) : ''))
+              .filter(Boolean),
+          ];
           if (topImageUrls.length > 0) {
             navigator.serviceWorker.controller.postMessage({
               type: 'WARM_URLS',
@@ -62,13 +66,11 @@ export function AppPreloader() {
         }
       }
 
-      // 3. Prefetch App Router routes:
-      //    - In production, routes are prebuilt so prefetching all core routes is instantaneous.
-      //    - In dev preview, stagger only the top 2 routes gently so on-demand compilation stays fast & light.
+      // 3. Prefetch App Router routes gently on idle so navigation across pages is instantaneous
       const isProd = process.env.NODE_ENV === 'production';
       const routesToPrefetch = isProd ? PRODUCTION_PUBLIC_ROUTES : DEV_PRIORITY_ROUTES;
-      const initialDelay = isProd ? 100 : 2500;
-      const stepDelay = isProd ? 160 : 1500;
+      const initialDelay = isProd ? 80 : 1200;
+      const stepDelay = isProd ? 100 : 750;
 
       await new Promise((resolve) => setTimeout(resolve, initialDelay));
 

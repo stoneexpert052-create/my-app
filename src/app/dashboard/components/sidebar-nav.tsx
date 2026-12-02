@@ -52,8 +52,9 @@ export function DashboardSidebarNav() {
     <>
       <SidebarHeader>
         <div className="flex items-center justify-between">
-          <Link href="/" onClick={() => setOpenMobile(false)} className="flex items-center gap-2">
-            <span className="font-headline text-lg font-bold">
+          <Link href="/" onClick={() => setOpenMobile(false)} className="flex items-center gap-2.5">
+            <Icons.logo src="/logo.png" alt="Stone Expert Logo" className="h-8 w-8 rounded-full object-contain shrink-0 shadow-sm" />
+            <span className="font-headline text-lg font-bold" style={{ color: '#dfb96c' }}>
               Stone Expert
             </span>
           </Link>

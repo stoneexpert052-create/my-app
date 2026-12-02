@@ -186,12 +186,12 @@ export default function PrivacyPolicyPage() {
             </div>
 
             <div className="flex flex-col md:flex-row md:items-center gap-5">
-              <div className="h-16 w-16 rounded-2xl bg-slate-900 border border-emerald-400/40 p-2 flex items-center justify-center shrink-0 shadow-lg">
+              <div className="h-16 w-16 rounded-full overflow-hidden flex items-center justify-center shrink-0 shadow-lg">
                 <Image
-                  src="/logo.svg"
+                  src="/logo.png"
                   alt="Stone Expert Logo"
-                  width={48}
-                  height={48}
+                  width={64}
+                  height={64}
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-contain"
                 />
@@ -361,14 +361,14 @@ export default function PrivacyPolicyPage() {
       <footer className="border-t bg-muted/40 py-6 px-4 md:px-8">
         <div className="container max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
           <Link href="/" className="flex items-center gap-2">
-            <div className="h-7 w-7 rounded-full overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center">
+            <div className="h-7 w-7 rounded-full overflow-hidden flex items-center justify-center shrink-0">
               <Image
-                src="/logo.svg"
+                src="/logo.png"
                 alt="Stone Expert"
-                width={24}
-                height={24}
+                width={28}
+                height={28}
                 referrerPolicy="no-referrer"
-                className="h-full w-full object-contain p-0.5"
+                className="h-full w-full object-contain"
               />
             </div>
             <span className="font-headline font-extrabold text-sm" style={{ color: '#dfb96c' }}>

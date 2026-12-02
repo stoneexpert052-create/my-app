@@ -1,5 +1,5 @@
-// Stone Expert Offline & Instant-Navigation Service Worker (v4)
-const CACHE_VERSION = 'v4';
+// Stone Expert Offline & Instant-Navigation Service Worker (v5)
+const CACHE_VERSION = 'v5';
 const SHELL_CACHE = `stone-expert-shell-${CACHE_VERSION}`;
 const STATIC_CACHE = `stone-expert-static-${CACHE_VERSION}`;
 const IMAGE_CACHE = `stone-expert-images-${CACHE_VERSION}`;
@@ -8,10 +8,14 @@ const PAGE_CACHE = `stone-expert-pages-${CACHE_VERSION}`;
 const APP_SHELL_ASSETS = [
   '/',
   '/manifest.json',
+  '/logo.png',
   '/icon-192.png',
   '/icon-512.png',
+  '/icon-maskable-192.png',
+  '/icon-maskable-512.png',
   '/apple-touch-icon.png',
-  '/logo.svg',
+  '/favicon.png',
+  '/favicon.ico',
 ];
 
 const BYPASS_PREFIXES = [

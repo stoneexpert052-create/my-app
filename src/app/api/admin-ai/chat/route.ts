@@ -1,6 +1,11 @@
 import { GoogleGenAI } from "@google/genai";
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminAiContext } from "@/lib/admin-actions";
+import {
+  readServerCatalogStore,
+  mergeMarblesWithStore,
+  mergeFixingsWithStore,
+} from "@/lib/server-catalog-store";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -60,7 +65,13 @@ export async function POST(req: NextRequest) {
     }
 
     // Load real-time database context (including suppliers & their rate sheets)
-    const context = await getAdminAiContext();
+    const rawContext = await getAdminAiContext();
+    const serverStore = readServerCatalogStore();
+    const context = {
+      ...rawContext,
+      marbles: mergeMarblesWithStore(rawContext.marbles as any[], serverStore),
+      fixingMaterials: mergeFixingsWithStore(rawContext.fixingMaterials as any[], serverStore),
+    };
 
     const systemInstruction = `
 You are the Official AI Operations, Supplier Rate Sheet OCR & Inventory Manager for "Stone Expert" (سٹون ایکسپرٹ ایڈمن اے آئی).
@@ -235,14 +246,45 @@ VALID actionType VALUES AND PAYLOAD SHAPES:
       parts: userParts
     });
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents,
-      config: {
-        systemInstruction,
-        temperature: 0.2,
+    const candidateModels = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
+    let response: any = null;
+    let lastModelError: any = null;
+
+    for (let i = 0; i < candidateModels.length; i++) {
+      const modelName = candidateModels[i];
+      try {
+        response = await ai.models.generateContent({
+          model: modelName,
+          contents,
+          config: {
+            systemInstruction,
+          }
+        });
+        break;
+      } catch (modelErr: any) {
+        lastModelError = modelErr;
+        const msg = String(modelErr?.message || modelErr || '');
+        const isTransient =
+          modelErr?.status === 503 ||
+          modelErr?.status === 429 ||
+          msg.includes('503') ||
+          msg.includes('429') ||
+          msg.includes('UNAVAILABLE') ||
+          msg.includes('RESOURCE_EXHAUSTED') ||
+          msg.includes('high demand');
+        if (!isTransient) {
+          throw modelErr;
+        }
+        console.warn(`[AdminAI Chat] ${modelName} temporarily busy (${msg.slice(0, 120)}), trying next model...`);
+        if (i < candidateModels.length - 1) {
+          await new Promise((r) => setTimeout(r, 700));
+        }
       }
-    });
+    }
+
+    if (!response) {
+      throw lastModelError || new Error("AI سروس پر اس وقت عارضی رش ہے۔ براہ کرم چند لمحوں بعد دوبارہ کوشش کریں۔");
+    }
 
     const rawReply = response.text || "کوئی جواب موصول نہیں ہوا۔ براہ کرم دوبارہ کوشش کریں۔";
 
@@ -267,9 +309,20 @@ VALID actionType VALUES AND PAYLOAD SHAPES:
 
   } catch (error: any) {
     console.error("Admin AI Chat Error:", error);
+    const rawMsg = String(error?.message || '');
+    const isBusy =
+      rawMsg.includes('503') ||
+      rawMsg.includes('429') ||
+      rawMsg.includes('high demand') ||
+      rawMsg.includes('UNAVAILABLE') ||
+      rawMsg.includes('RESOURCE_EXHAUSTED') ||
+      rawMsg.includes('Quota');
+    const friendlyMsg = isBusy
+      ? "اس وقت AI سروس پر عارضی رش یا کوٹہ حد پوری ہے۔ براہ کرم چند سیکنڈ بعد دوبارہ کوشش کریں۔"
+      : rawMsg || "An error occurred while communicating with Gemini.";
     return NextResponse.json(
-      { error: error.message || "An error occurred while communicating with Gemini." },
-      { status: 500 }
+      { error: friendlyMsg },
+      { status: isBusy ? 503 : 500 }
     );
   }
 }

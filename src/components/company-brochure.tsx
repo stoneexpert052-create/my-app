@@ -41,7 +41,7 @@ export function CompanyBrochure({
 }: CompanyBrochureProps) {
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
   const [websiteUrl, setWebsiteUrl] = useState<string>('https://stoneexpert.net');
-  const [logoUrl, setLogoUrl] = useState<string>(config.logoUrl || '/logo.svg');
+  const [logoUrl, setLogoUrl] = useState<string>(config.logoUrl || '/logo.png');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -91,12 +91,12 @@ export function CompanyBrochure({
 
             {/* Official App Logo + Brand Name */}
             <div className="flex items-center gap-3.5 sm:gap-4">
-              <div className="p-1.5 rounded-2xl bg-slate-900/95 border-2 border-amber-400/70 shadow-xl shrink-0">
+              <div className="rounded-full shadow-xl shrink-0">
                 <Icons.logo
                   src={logoUrl}
                   alt="Stone Expert Official Logo"
                   crossOrigin="anonymous"
-                  className="h-14 w-14 sm:h-16 sm:w-16 md:h-20 md:w-20 object-contain rounded-xl"
+                  className="h-16 w-16 sm:h-20 sm:w-20 object-contain rounded-full"
                 />
               </div>
               <div className="space-y-1">
@@ -605,7 +605,7 @@ export function CompanyBrochure({
             src={logoUrl}
             alt="Stone Expert Logo"
             crossOrigin="anonymous"
-            className="h-7 w-7 object-contain rounded-md p-0.5 bg-slate-900 border border-amber-500/40 shrink-0"
+            className="h-7 w-7 object-contain rounded-full shrink-0"
           />
           <span>
             © {new Date().getFullYear()} <strong>Stone Expert (سٹون ایکسپرٹ)</strong> • All Rights Reserved.

@@ -23,6 +23,7 @@ import {
 import { ActionConfirmationCard } from './action-confirmation-card';
 import type { AdminActionProposal } from '@/app/api/admin-ai/chat/route';
 import { useToast } from '@/hooks/use-toast';
+import { processImageFile } from '@/lib/admin-actions';
 
 export interface ChatMessage {
   id: string;
@@ -140,8 +141,9 @@ export function AdminAiChatInterface({
     }
   };
 
-  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
@@ -153,18 +155,21 @@ export function AdminAiChatInterface({
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      setSelectedImageBase64(result);
-      setSelectedImageMime(file.type || 'image/jpeg');
+    try {
+      const compressedDataUrl = await processImageFile(file, 1400, 1400, 0.78);
+      setSelectedImageBase64(compressedDataUrl);
+      setSelectedImageMime('image/jpeg');
       setSelectedImageName(file.name);
       if (!input.trim()) {
         setInput('یہ ریٹ لسٹ المجید ماربل فیکٹری کی ہے، اس کے حساب سے سپلائر اور پوری ایپ کے ریٹس اپ ڈیٹ کر دیں۔');
       }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    } catch (err: any) {
+      toast({
+        title: 'تصویر پروسیس نہ ہو سکی',
+        description: err?.message || 'دوسری تصویر منتخب کر کے دوبارہ کوشش کریں۔',
+        variant: 'destructive'
+      });
+    }
   };
 
   const clearSelectedImage = () => {

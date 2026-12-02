@@ -109,9 +109,10 @@ async function serveLocalPublicImage(localUrlPath: string, seoFilename: string):
 
 export async function GET(
   req: NextRequest,
-  context: { params: { slug: string } }
+  context: { params: Promise<{ slug: string }> }
 ) {
-  const seoFilename = sanitizeSlug(context.params?.slug || 'stone-expert-marble.jpg');
+  const resolvedParams = await context.params;
+  const seoFilename = sanitizeSlug(resolvedParams?.slug || 'stone-expert-marble.jpg');
   const { searchParams } = new URL(req.url);
   const idParam = searchParams.get('id');
   const srcParam = searchParams.get('src');

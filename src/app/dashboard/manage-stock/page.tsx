@@ -1677,7 +1677,7 @@ export default function ManageStockPage() {
                       {prop.imageUrl && (
                         <button
                           type="button"
-                          onClick={() => openGallery([{ url: prop.imageUrl, alt: prop.productName }], 0)}
+                          onClick={() => openGallery([{ url: prop.imageUrl || '', alt: prop.productName }], 0)}
                           title="تصویر بڑی دیکھنے کے لیے کلک کریں"
                           className="h-14 w-14 rounded-lg overflow-hidden border border-border/60 shrink-0 bg-muted cursor-pointer hover:opacity-90 transition-opacity"
                         >
@@ -3672,15 +3672,22 @@ function RowComponent({
         title="Click to view full-size image"
         className="relative h-32 w-full overflow-hidden bg-muted group cursor-pointer shrink-0 select-none"
       >
-        <Image
-          src={row.imageUrl}
-          alt={row.name}
-          fill
-          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-          className="object-cover transition-transform duration-300 group-hover:scale-105"
-          referrerPolicy="no-referrer"
-          unoptimized={typeof row.imageUrl === 'string' && row.imageUrl.startsWith('data:')}
-        />
+        {row.imageUrl && row.imageUrl.trim() && !row.imageUrl.includes('placehold.co') ? (
+          <Image
+            src={row.imageUrl}
+            alt={row.name}
+            fill
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+            className="object-cover transition-transform duration-300 group-hover:scale-105"
+            referrerPolicy="no-referrer"
+            unoptimized={typeof row.imageUrl === 'string' && row.imageUrl.startsWith('data:')}
+          />
+        ) : (
+          <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950 text-amber-300 px-3 text-center">
+            <span className="text-xs font-black uppercase tracking-wider">Coming Soon</span>
+            <span className="text-[11px] font-bold text-amber-100/80" dir="rtl">کمنگ سون</span>
+          </div>
+        )}
 
         {/* Top Row Over Image: Stock Status / Sale Flag & Storefront Visibility Toggle */}
         <div className="absolute inset-x-2 top-2 flex items-center justify-between gap-1.5 z-10">

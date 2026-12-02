@@ -30,7 +30,7 @@ export async function getMarketRates(): Promise<MarketRate[]> {
 const prompt = ai.definePrompt({
   name: 'marketRatesPrompt',
   output: { schema: MarketRatesOutputSchema },
-  model: 'googleai/gemini-1.5-flash',
+  model: 'googleai/gemini-2.5-flash',
   prompt: `You are a financial data analyst for a Pakistani construction materials website. Your task is to generate a list of current, realistic (but simulated) market rates for today.
 
 Please provide rates for the following items:

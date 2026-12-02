@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import type { Marble } from '@/lib/types';
-import { Calculator, Gem, Truck, Globe, ShoppingCart, Flame, Percent, Maximize2 } from 'lucide-react';
+import { Calculator, Gem, Truck, Globe, ShoppingCart, Flame, Maximize2, Clock } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { formatSaleBadgeText } from '@/lib/utils';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
@@ -29,37 +29,66 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
   const { openGallery } = useFullscreenImage();
   const OriginIcon = marble.origin === 'Local' ? Truck : Globe;
   const isPerPiece = ['Vanity', 'Inlay', 'Antique'].includes(marble.materialType);
-  
-  // Safe Image URL with SEO filename containing Stone Expert + exact material name
-  const rawImageUrl = (marble.imageUrl && marble.imageUrl.trim() !== "") 
-    ? marble.imageUrl 
-    : `https://placehold.co/600x400?text=${encodeURIComponent(`Stone Expert - ${marble.name || 'Marble'}`)}`;
-  const imageUrl = getSeoImageUrl(rawImageUrl, marble.name, { productId: marble.id });
+
+  const hasRealImage = Boolean(
+    marble.imageUrl &&
+    marble.imageUrl.trim() !== '' &&
+    !marble.imageUrl.includes('placehold.co')
+  );
+  const imageUrl = hasRealImage
+    ? getSeoImageUrl(marble.imageUrl, marble.name, { productId: marble.id })
+    : '';
   const imageAlt = getSeoImageAlt(marble.name, marble.materialType);
+
+  const prices = marble.variants?.map(v => v.price).filter((p): p is number => typeof p === 'number' && p > 0) || [];
+  const minPrice = prices.length > 0 ? Math.min(...prices) : null;
+  const isComingSoonCard = !hasRealImage && !minPrice;
 
   return (
     <>
       <Card className="group flex h-full w-full flex-col overflow-hidden border border-border/80 bg-card transition-all duration-300 ease-in-out hover:shadow-2xl hover:-translate-y-1.5 hover:border-primary/30">
         
-        {/* Material Image - aspect-square for a significantly larger, clearer, and premium display */}
+        {/* Material Image or Coming Soon Visual */}
         <Link 
           href={`/product-detail/${marble.id}`}
           prefetch={false}
-          className="aspect-square w-full overflow-hidden relative block"
+          className="aspect-square w-full overflow-hidden relative block bg-slate-950"
         >
-          <Image
-            src={imageUrl}
-            alt={imageAlt}
-            width={600}
-            height={600}
-            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-            loading="lazy"
-            decoding="async"
-            data-ai-hint={marble.imageHint}
-            referrerPolicy="no-referrer"
-            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
-            unoptimized={imageUrl.startsWith('data:') || imageUrl.startsWith('/api/stone-image/')}
-          />
+          {hasRealImage ? (
+            <Image
+              src={imageUrl}
+              alt={imageAlt}
+              width={600}
+              height={600}
+              sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+              loading="lazy"
+              decoding="async"
+              data-ai-hint={marble.imageHint}
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
+              unoptimized={imageUrl.startsWith('data:') || imageUrl.startsWith('/api/stone-image/')}
+            />
+          ) : (
+            <div className="h-full w-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950 relative">
+              <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,rgba(245,158,11,0.16),transparent_65%)]" />
+              <div className="relative z-10 flex flex-col items-center gap-2.5">
+                <div className="h-14 w-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shadow-lg">
+                  <Clock className="h-7 w-7 text-amber-400" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-base sm:text-lg font-black tracking-wider uppercase text-amber-300">
+                    Coming Soon
+                  </p>
+                  <p className="text-sm font-bold text-amber-100/90" dir="rtl">
+                    کمنگ سون
+                  </p>
+                </div>
+                <span className="text-[10px] font-semibold tracking-wider uppercase text-slate-400">
+                  Photo &amp; Rate Updating Soon
+                </span>
+              </div>
+            </div>
+          )}
           
           {/* Top-Left Category Overlay Badge */}
           <div className="absolute top-3 left-3 z-10 pointer-events-none">
@@ -78,7 +107,7 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
           </div>
 
           {/* Sale & Discount Overlay Badge */}
-          {(marble.onSale || (typeof marble.discount === 'number' && marble.discount > 0)) && (
+          {minPrice && (marble.onSale || (typeof marble.discount === 'number' && marble.discount > 0)) && (
             <div className="absolute top-10 left-3 z-10 pointer-events-none">
               <Badge className="flex items-center gap-1 text-[10px] font-black tracking-wider uppercase py-1 px-2.5 bg-gradient-to-r from-red-600 via-rose-600 to-amber-600 text-white border border-white/20 rounded-full shadow-lg">
                 <Flame className="h-3 w-3 fill-amber-300 text-amber-200" />
@@ -95,29 +124,31 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
           )}
 
           {/* Gradient Overlay and Product Name at the Bottom */}
-          <div className="absolute bottom-0 left-0 w-full p-4 pt-12 pb-4 bg-gradient-to-t from-black/95 via-black/50 to-transparent flex flex-col gap-1 z-10">
+          <div className="absolute bottom-0 left-0 w-full p-4 pt-12 pb-4 bg-gradient-to-t from-black/95 via-black/55 to-transparent flex flex-col gap-1 z-10">
             <h3 className="font-headline text-lg sm:text-xl font-black text-white leading-tight tracking-tight drop-shadow-md group-hover:text-primary transition-colors duration-300">
               {marble.name}
             </h3>
             <span className="text-[10px] text-primary font-bold uppercase tracking-widest opacity-90 group-hover:opacity-100 transition-opacity">
-              Click to View Details
+              {isComingSoonCard ? 'Coming Soon • کمنگ سون' : 'Click to View Details'}
             </span>
           </div>
 
-          {/* Quick Fullscreen Gallery Lightbox Button */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              openGallery(buildProductGallery(imageUrl, marble.name, marble.gallery), 0);
-            }}
-            title={`View ${marble.name} full-size gallery`}
-            aria-label={`View ${marble.name} full-size gallery`}
-            className="absolute bottom-3.5 right-3.5 z-20 flex h-8 w-8 items-center justify-center rounded-lg bg-black/75 text-white border border-white/15 shadow-md transition-colors hover:bg-primary hover:text-primary-foreground cursor-pointer"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
+          {/* Quick Fullscreen Gallery Lightbox Button (only when real image exists) */}
+          {hasRealImage && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openGallery(buildProductGallery(imageUrl, marble.name, marble.gallery), 0);
+              }}
+              title={`View ${marble.name} full-size gallery`}
+              aria-label={`View ${marble.name} full-size gallery`}
+              className="absolute bottom-3.5 right-3.5 z-20 flex h-8 w-8 items-center justify-center rounded-lg bg-black/75 text-white border border-white/15 shadow-md transition-colors hover:bg-primary hover:text-primary-foreground cursor-pointer"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           {/* Subtle Hover Overlay */}
           <div className="absolute inset-0 bg-black/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
@@ -127,8 +158,6 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
         <CardContent className="flex-grow p-4 pt-4 flex flex-col justify-end">
           <div className="space-y-3">
             {(() => {
-              const prices = marble.variants?.map(v => v.price).filter((p): p is number => typeof p === 'number' && p > 0) || [];
-              const minPrice = prices.length > 0 ? Math.min(...prices) : null;
               const isSale = !!(marble.onSale || (typeof marble.discount === 'number' && marble.discount > 0));
               const discountVal = typeof marble.discount === 'number' ? marble.discount : 0;
               
@@ -167,8 +196,14 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
                 );
               }
               return (
-                <div className="py-2 px-3.5 text-center text-muted-foreground text-xs italic font-medium bg-muted/30 rounded-xl border">
-                  Contact for pricing
+                <div className="flex items-center justify-between py-2 px-3.5 rounded-xl border border-amber-500/35 bg-amber-500/10">
+                  <span className="text-[11px] text-amber-700 dark:text-amber-300 font-extrabold uppercase tracking-wider flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5" />
+                    Coming Soon
+                  </span>
+                  <span className="text-xs font-extrabold text-amber-800 dark:text-amber-200" dir="rtl">
+                    کمنگ سون
+                  </span>
                 </div>
               );
             })()}

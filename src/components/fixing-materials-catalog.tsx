@@ -479,22 +479,35 @@ export function FixingMaterialsCatalog({
 
               {/* Product Image Stage with Zoom */}
               <div 
-                className="relative w-full aspect-[4/3] bg-muted overflow-hidden border-b border-border cursor-pointer group/img"
-                onClick={() => openImage(material.imageUrl, material.name)}
-                title={language === 'ur' ? 'فل سکرین تصویر دیکھیں' : 'Click to view full image'}
+                className="relative w-full aspect-[4/3] bg-slate-950 overflow-hidden border-b border-border cursor-pointer group/img"
+                onClick={() => {
+                  if (material.imageUrl && material.imageUrl.trim()) {
+                    openImage(material.imageUrl, material.name);
+                  }
+                }}
+                title={material.imageUrl && material.imageUrl.trim() ? (language === 'ur' ? 'فل سکرین تصویر دیکھیں' : 'Click to view full image') : 'Coming Soon'}
               >
-                <Image 
-                  src={material.imageUrl} 
-                  alt={material.name} 
-                  fill 
-                  className="object-cover group-hover:scale-105 transition-transform duration-500" 
-                  referrerPolicy="no-referrer" 
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-transparent pointer-events-none" />
-                <div className="absolute bottom-2.5 right-2.5 bg-black/70 backdrop-blur-xs text-[10px] text-white px-2 py-0.5 rounded-md font-medium flex items-center gap-1 opacity-0 group-hover/img:opacity-100 transition-opacity">
-                  <Maximize className="h-3 w-3" />
-                  <span>{language === 'ur' ? 'بڑا دیکھیں' : 'Zoom'}</span>
-                </div>
+                {material.imageUrl && material.imageUrl.trim() && !material.imageUrl.includes('placehold.co') ? (
+                  <>
+                    <Image 
+                      src={material.imageUrl} 
+                      alt={material.name} 
+                      fill 
+                      className="object-cover group-hover:scale-105 transition-transform duration-500" 
+                      referrerPolicy="no-referrer" 
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-transparent pointer-events-none" />
+                    <div className="absolute bottom-2.5 right-2.5 bg-black/70 backdrop-blur-xs text-[10px] text-white px-2 py-0.5 rounded-md font-medium flex items-center gap-1 opacity-0 group-hover/img:opacity-100 transition-opacity">
+                      <Maximize className="h-3 w-3" />
+                      <span>{language === 'ur' ? 'بڑا دیکھیں' : 'Zoom'}</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="h-full w-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950">
+                    <p className="text-sm font-black uppercase tracking-wider text-amber-300">Coming Soon</p>
+                    <p className="text-xs font-bold text-amber-100/90 mt-0.5" dir="rtl">کمنگ سون</p>
+                  </div>
+                )}
               </div>
 
               {/* Content Body */}

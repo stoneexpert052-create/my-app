@@ -22,6 +22,16 @@ export function SharedDomainRedirect() {
     const hostname = window.location.hostname;
     if (!isAiStudioSharedHost(hostname)) return;
 
+    const path = window.location.pathname || '/';
+    if (
+      path.startsWith('/dashboard') ||
+      path.startsWith('/admin') ||
+      path.startsWith('/representative') ||
+      path.startsWith('/supplier')
+    ) {
+      return;
+    }
+
     const nextUrl = `${LIVE_SITE_ORIGIN}${window.location.pathname}${window.location.search}${window.location.hash}`;
     setTargetUrl(nextUrl);
 

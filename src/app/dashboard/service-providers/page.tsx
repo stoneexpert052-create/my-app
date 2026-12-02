@@ -53,6 +53,7 @@ import { getServiceProviders, addServiceProvider, updateServiceProvider, deleteS
 import { Skeleton } from '@/components/ui/skeleton';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
   SelectContent,
@@ -689,13 +690,42 @@ export default function ManageServiceProvidersPage() {
 
                     {providerToEdit.id && (
                     <div>
-                        <Label className="font-semibold text-base">Work Gallery</Label>
-                        <p className="text-sm text-muted-foreground">Showcase this provider's best work.</p>
-                        <div className="mt-2 grid grid-cols-3 sm:grid-cols-4 gap-2">
+                        <Label className="font-semibold text-base">Work Showcase &amp; Photo Rates Gallery</Label>
+                        <p className="text-sm text-muted-foreground">Showcase this provider&apos;s best work and label each sample with detailed notes.</p>
+                        <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {(providerToEdit.gallery || []).map((image) => (
-                            <div key={image.id} className="relative group aspect-square">
-                            <Image src={image.url} alt={image.altText} fill className="object-cover rounded-md" />
-                            <Button variant="destructive" size="icon" className="absolute top-1 right-1 h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => handleDeleteGalleryImage(image.id)}><X className="h-4 w-4" /></Button>
+                            <div key={image.id} className="rounded-lg border bg-muted/20 p-2 space-y-2">
+                                <div className="relative group aspect-video w-full overflow-hidden rounded-md bg-muted">
+                                    <Image src={image.url} alt={image.altText || 'Work sample'} fill className="object-cover" />
+                                    <Button type="button" variant="destructive" size="icon" className="absolute top-1 right-1 h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => handleDeleteGalleryImage(image.id)}><X className="h-4 w-4" /></Button>
+                                </div>
+                                <Input
+                                    value={image.altText || ''}
+                                    maxLength={140}
+                                    onChange={(e) => {
+                                        const val = e.target.value.slice(0, 140);
+                                        setProviderToEdit(prev => prev ? {
+                                            ...prev,
+                                            gallery: (prev.gallery || []).map(img => img.id === image.id ? { ...img, altText: val } : img)
+                                        } : null);
+                                    }}
+                                    placeholder="Short work title..."
+                                    className="h-8 text-xs bg-background"
+                                />
+                                <Textarea
+                                    value={image.description || ''}
+                                    maxLength={500}
+                                    rows={2}
+                                    onChange={(e) => {
+                                        const val = e.target.value.slice(0, 500);
+                                        setProviderToEdit(prev => prev ? {
+                                            ...prev,
+                                            gallery: (prev.gallery || []).map(img => img.id === image.id ? { ...img, description: val } : img)
+                                        } : null);
+                                    }}
+                                    placeholder="Detailed work label (stone type, finish, scope, or rate details)..."
+                                    className="text-xs bg-background min-h-[56px] resize-y"
+                                />
                             </div>
                         ))}
                         </div>

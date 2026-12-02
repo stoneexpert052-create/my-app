@@ -1635,7 +1635,13 @@ export function OrderForm({
                     <h4 className="font-bold text-center mb-2">Cost Breakdown for {appTitle}</h4>
                     <div className="space-y-1 text-sm">
                         <div className="flex items-center gap-4">
-                            <Image src={marble.imageUrl} alt={marble.name} width={80} height={80} className="rounded-md object-cover" />
+                            {marble.imageUrl && marble.imageUrl.trim() ? (
+                              <Image src={marble.imageUrl} alt={marble.name} width={80} height={80} className="rounded-md object-cover" referrerPolicy="no-referrer" />
+                            ) : (
+                              <div className="h-20 w-20 rounded-md bg-slate-900 border border-amber-500/30 flex items-center justify-center text-[10px] font-bold text-amber-300 text-center px-1 shrink-0">
+                                Coming Soon
+                              </div>
+                            )}
                             <div className="w-full">
                                 <p className="font-semibold text-base">{marble.name}</p>
                                 <div className="flex justify-between text-xs text-muted-foreground">
