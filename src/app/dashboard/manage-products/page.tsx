@@ -499,7 +499,11 @@ export default function ManageProductsPage() {
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       try {
-        const url = await processImageFile(file);
+        // Gallery photos are stored inline in the product's Firestore
+        // document (1 MB limit), so keep them small: 800px / 0.70 is about
+        // 100 KB each and 5 photos fit comfortably. Full-size 1280px photos
+        // made the save fail silently and the gallery vanished on reload.
+        const url = await processImageFile(file, 800, 800, 0.7);
         const newImg: GalleryImage = {
           id: `gal-edit-${Date.now()}-${i}`,
           url,

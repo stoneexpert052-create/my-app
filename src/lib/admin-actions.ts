@@ -350,6 +350,15 @@ export function subscribeToAppUpdates(
 }
 
 /**
+ * Firestore documents are limited to 1 MiB. Product photos are stored as
+ * inline data URLs, so a product with several full-size sample photos can
+ * exceed that limit and the write is rejected. Keep saved product documents
+ * comfortably below the limit; oversized saves are refused with a clear
+ * error instead of silently reporting success.
+ */
+export const MAX_MARBLE_DOC_CHARS = 900_000;
+
+/**
  * Robust Client-Side Image Compressor to fit within Firebase 1MB limit.
  */
 export async function processImageFile(file: File, maxWidth = 1280, maxHeight = 1280, quality = 0.85): Promise<string> {
@@ -725,7 +734,11 @@ export async function addMarble(formData: FormData) {
     const file = galleryFiles[i];
     if (file && file.size > 0) {
       try {
-        const url = await processImageFile(file);
+        // Gallery photos are stored inline in the product document, so keep
+        // them small (800px / 0.70 ≈ 100 KB each). Full-size 1280px photos
+        // made the document exceed Firestore's 1 MB limit and the save
+        // silently failed, so the gallery vanished on reload.
+        const url = await processImageFile(file, 800, 800, 0.7);
         const altText = galleryTitles[i] || `Gallery Image ${i + 1}`;
         galleryImages.push({
           id: `gal-${Date.now()}-${i}`,
@@ -770,6 +783,12 @@ export async function addMarble(formData: FormData) {
     heroHighlightOnSale: formData.get('heroHighlightOnSale') !== null ? formData.get('heroHighlightOnSale') === 'true' : true
   };
 
+  // Refuse oversized documents up front instead of reporting success while
+  // Firestore rejects the write (see MAX_MARBLE_DOC_CHARS).
+  if (JSON.stringify(newMarble).length > MAX_MARBLE_DOC_CHARS) {
+    return { success: false, error: 'Too many or too large gallery photos for one product (database 1 MB limit). Please remove some sample photos and try again.' };
+  }
+
   try {
     const docRef = await addDoc(collection(db, 'marbles'), newMarble);
     const addedMarble = { id: docRef.id, ...newMarble } as Marble;
@@ -792,6 +811,12 @@ export async function updateMarbleDetails(id: string, data: any) {
     try { await ensureCategoryExists(rawCat); } catch (e) {}
   }
   const finalData = { ...data, updatedAt: new Date().toISOString() };
+  // Refuse oversized saves up front: a gallery of full-size photos used to
+  // exceed Firestore's 1 MB document limit, the write failed, and the UI
+  // still reported success — so the gallery vanished on the next reload.
+  if (JSON.stringify(finalData).length > MAX_MARBLE_DOC_CHARS) {
+    return { success: false, error: 'Could not save: this product with its sample photos is too large for the database (1 MB limit). Please remove one or two sample photos and try again.' };
+  }
   const updatedMarble = { id, ...finalData } as Marble;
   updateLocalMarbleCache(id, updatedMarble);
 
@@ -806,6 +831,13 @@ export async function updateMarbleDetails(id: string, data: any) {
     broadcastAppUpdate('products_updated', { entity: 'marble', id });
     return { success: true, updatedMarble };
   } catch (e: any) {
+    // A document that is too large must be reported honestly, not saved
+    // locally as if it worked — the local copy is overwritten by the next
+    // Firestore fetch, which is exactly how galleries "disappeared".
+    const msg = String(e?.message || e);
+    if (/larger than|maximum|too large|exceeds/i.test(msg)) {
+      return { success: false, error: 'Could not save: this product with its sample photos is too large for the database (1 MB limit). Please remove one or two sample photos and try again.' };
+    }
     console.warn("Firestore updateMarbleDetails failed, saved locally:", e);
     broadcastAppUpdate('products_updated', { entity: 'marble', id });
     return { success: true, updatedMarble };
