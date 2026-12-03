@@ -51,7 +51,7 @@ export function getBundledCostsConfig() {
   return costsConfig;
 }
 
-export const CATALOG_CACHE_VERSION = 'v5_restored_images_and_rates';
+export const CATALOG_CACHE_VERSION = 'v6_separated_tools_chemicals';
 
 function ensureCatalogCacheVersion(): boolean {
   if (typeof window === 'undefined') return false;

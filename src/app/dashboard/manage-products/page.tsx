@@ -51,7 +51,7 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import type { Marble, MarbleVariant, GalleryImage, FixingMaterial } from '@/lib/types';
-import { materialTypes, fixingMaterialCategories } from '@/lib/data';
+import { materialTypes, fixingMaterialCategories, isToolOrChemicalCategory } from '@/lib/data';
 import { 
   getMarbles, 
   getFixingMaterials, 
@@ -105,6 +105,7 @@ export default function ManageProductsPage() {
   const [newCustomSizeValue, setNewCustomSizeValue] = useState('');
   
   // Filter & View Mode States
+  const [activeTab, setActiveTab] = useState<'materials' | 'fixing'>('materials');
   const [marbleFilter, setMarbleFilter] = useState('All');
   const [fixingFilter, setFixingFilter] = useState('All');
   const [productSearch, setProductSearch] = useState('');
@@ -133,12 +134,12 @@ export default function ManageProductsPage() {
   };
 
   const stoneFilterOptions = useMemo(() => {
-    return ['All', ...deduplicateCategories(categoryOrder)];
+    return ['All', ...deduplicateCategories(categoryOrder).filter(c => !isToolOrChemicalCategory(c))];
   }, [categoryOrder]);
 
   const availableCategories = useMemo(() => {
-    // Strictly respect the user's categoryOrder configured in Settings
-    const configured = deduplicateCategories(categoryOrder);
+    // Strictly keep only stone categories for Marble & Granite (exclude Tools & Marble Chemicals)
+    const configured = deduplicateCategories(categoryOrder).filter(c => !isToolOrChemicalCategory(c));
     if (configured.length > 0) {
       return configured;
     }
@@ -156,8 +157,16 @@ export default function ManageProductsPage() {
       'Inlay',
       'Antique',
       'Vanity'
-    ]);
+    ]).filter(c => !isToolOrChemicalCategory(c));
   }, [categoryOrder]);
+
+  const fixingCategoryOptions = useMemo(() => {
+    const dynamicFromItems = fixingMaterials
+      .map(m => (m.category || '').trim())
+      .filter(Boolean);
+    const merged = Array.from(new Set([...fixingMaterialCategories, ...dynamicFromItems]));
+    return merged.filter(c => c.toLowerCase() !== 'tools');
+  }, [fixingMaterials]);
 
   useEffect(() => {
     const cachedMarbles = getClientInstantMarbles();
@@ -218,6 +227,11 @@ export default function ManageProductsPage() {
     const filterClean = marbleFilter.trim().toLowerCase();
 
     return marbles.filter(m => {
+        // Strictly keep Tools & Marble Chemicals out of the Marble & Granite Stone Collection
+        if (isToolOrChemicalCategory(m.materialType) || isToolOrChemicalCategory(m.category)) {
+          return false;
+        }
+
         if (searchLower) {
           const matchesSearch =
             (m.name || '').toLowerCase().includes(searchLower) ||
@@ -260,8 +274,16 @@ export default function ManageProductsPage() {
 
   const filteredFixingMaterials = useMemo(() => {
     const searchLower = productSearch.trim().toLowerCase();
+    const filterLower = fixingFilter.trim().toLowerCase();
     return fixingMaterials.filter(m => {
-      if (fixingFilter !== 'All' && m.category !== fixingFilter) return false;
+      if (fixingFilter !== 'All') {
+        const catLower = (m.category || '').trim().toLowerCase();
+        const matchesCat =
+          catLower === filterLower ||
+          `${catLower}s` === filterLower ||
+          `${filterLower}s` === catLower;
+        if (!matchesCat) return false;
+      }
       if (searchLower) {
         return (
           (m.name || '').toLowerCase().includes(searchLower) ||
@@ -923,7 +945,7 @@ export default function ManageProductsPage() {
           }}
         />
 
-        <Tabs defaultValue="materials">
+        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v === 'fixing' ? 'fixing' : 'materials')}>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                  <TabsList>
                     <TabsTrigger value="materials">Stone Collection</TabsTrigger>
@@ -989,12 +1011,16 @@ export default function ManageProductsPage() {
                     </div>
 
                     <Button size="sm" onClick={() => {
-                        if (availableCategories.length > 0) {
-                            setNewProductMaterialType(availableCategories[0]);
+                        if (activeTab === 'fixing') {
+                            setIsAddFixingDialogOpen(true);
+                        } else {
+                            if (availableCategories.length > 0) {
+                                setNewProductMaterialType(availableCategories[0]);
+                            }
+                            setIsAddDialogOpen(true);
                         }
-                        setIsAddDialogOpen(true);
                     }}>
-                        <PlusCircle className="mr-2 h-4 w-4" /> Add Product
+                        <PlusCircle className="mr-2 h-4 w-4" /> {activeTab === 'fixing' ? 'Add Tool / Chemical' : 'Add Product'}
                     </Button>
                 </div>
             </div>
@@ -1339,7 +1365,7 @@ export default function ManageProductsPage() {
                         </div>
                         <div className="flex flex-wrap gap-2 pt-2">
                             <Button variant={fixingFilter === 'All' ? 'default' : 'outline'} size="sm" onClick={() => setFixingFilter('All')}>All</Button>
-                            {fixingMaterialCategories.map(cat => (
+                            {fixingCategoryOptions.map(cat => (
                                 <Button key={cat} variant={fixingFilter === cat ? 'default' : 'outline'} size="sm" onClick={() => setFixingFilter(cat)}>{cat}</Button>
                             ))}
                         </div>
@@ -3124,7 +3150,7 @@ export default function ManageProductsPage() {
                             <Select value={newFixingCategory} onValueChange={(v: any) => setNewFixingCategory(v)}>
                                 <SelectTrigger><SelectValue /></SelectTrigger>
                                 <SelectContent className="max-h-72">
-                                    {Array.from(new Set([...fixingMaterialCategories, ...availableCategories])).map(c => (
+                                    {fixingCategoryOptions.map(c => (
                                         <SelectItem key={c} value={c}>{c}</SelectItem>
                                     ))}
                                 </SelectContent>
@@ -3272,7 +3298,7 @@ export default function ManageProductsPage() {
                             <Select value={editFixingCategory} onValueChange={(v: any) => setEditFixingCategory(v)}>
                                 <SelectTrigger><SelectValue /></SelectTrigger>
                                 <SelectContent className="max-h-72">
-                                    {Array.from(new Set([...fixingMaterialCategories, ...availableCategories])).map(c => (
+                                    {fixingCategoryOptions.map(c => (
                                         <SelectItem key={c} value={c}>{c}</SelectItem>
                                     ))}
                                 </SelectContent>

@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
+import { isToolOrChemicalCategory } from '@/lib/data';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -158,7 +159,10 @@ export default function ManualOrdersPage() {
   );
 
   const [categoryOrder, setCategoryOrder] = useState<string[]>(() => config.categoryOrder);
-  const categories = useMemo(() => ['All', ...categoryOrder], [categoryOrder]);
+  const categories = useMemo(
+    () => ['All', ...categoryOrder.filter(c => !isToolOrChemicalCategory(c))],
+    [categoryOrder]
+  );
 
   useEffect(() => {
     try {

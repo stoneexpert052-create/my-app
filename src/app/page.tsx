@@ -373,19 +373,15 @@ export default function Home() {
         setIsLoading(true);
       }
       try {
-        const [marbs, fixMats, hpContent, hpConfig, dbProviders, partnerComps] = await Promise.all([
+        // Prioritize core catalog & homepage config so stones/rates update first
+        const [marbs, fixMats, hpContent, hpConfig] = await Promise.all([
           getMarbles().catch(err => { console.error("getMarbles failed", err); return []; }),
           getFixingMaterials().catch(err => { console.error("getFixingMaterials failed", err); return []; }),
           getHomepageContent().catch(err => { console.error("getHomepageContent failed", err); return { success: false, content: null }; }),
           getHomepageConfig().catch(err => { console.error("getHomepageConfig failed", err); return null; }),
-          getServiceProviders().catch(err => { console.error("getServiceProviders failed", err); return []; }),
-          getPartnerCompanies().catch(err => { console.error("getPartnerCompanies failed", err); return []; })
         ]);
-        setMarbles(marbs);
-        setFixingMaterials(fixMats);
-        if (partnerComps && partnerComps.length > 0) {
-          setPartnerCompanies(partnerComps.filter(p => p.isWorkingWith));
-        }
+        if (marbs.length > 0) setMarbles(marbs);
+        if (fixMats.length > 0) setFixingMaterials(fixMats);
         if (hpContent && hpContent.success && hpContent.content) {
           setHomepageContent(hpContent.content);
         }
@@ -407,11 +403,21 @@ export default function Home() {
             googleMapsUrl: hpConfig.googleMapsUrl || config.googleMapsUrl
           });
         }
-        if (dbProviders && dbProviders.length > 0) {
-          setServiceProviders(dbProviders.filter(p => p.status === 'active') as ServiceProvider[]);
-        } else {
-          setServiceProviders(serviceProvidersData.filter(p => p.status === 'active') as ServiceProvider[]);
-        }
+
+        // Load secondary lower-page sections in parallel without blocking primary catalog paint
+        Promise.all([
+          getServiceProviders().catch(err => { console.error("getServiceProviders failed", err); return []; }),
+          getPartnerCompanies().catch(err => { console.error("getPartnerCompanies failed", err); return []; })
+        ]).then(([dbProviders, partnerComps]) => {
+          if (partnerComps && partnerComps.length > 0) {
+            setPartnerCompanies(partnerComps.filter(p => p.isWorkingWith));
+          }
+          if (dbProviders && dbProviders.length > 0) {
+            setServiceProviders(dbProviders.filter(p => p.status === 'active') as ServiceProvider[]);
+          } else {
+            setServiceProviders(serviceProvidersData.filter(p => p.status === 'active') as ServiceProvider[]);
+          }
+        }).catch(() => {});
       } catch (err) {
         console.error("Failed to load home page data:", err);
       } finally {
@@ -862,7 +868,10 @@ export default function Home() {
               (m.name && m.name.toLowerCase().includes('mdm'))
             ))
           ).length +
-          visibleFixing.filter(f => f.category && f.category.toLowerCase() === catLower).length;
+          visibleFixing.filter(f => {
+            const fc = (f.category || '').trim().toLowerCase();
+            return fc === catLower || `${fc}s` === catLower || `${catLower}s` === fc;
+          }).length;
       }
     }
     return counts;
@@ -1472,7 +1481,7 @@ export default function Home() {
                                 {items.length > 0 && (
                                     <Carousel opts={{ align: "start", loop: items.length > 4, watchDrag: true }}>
                                         <CarouselContent className="-ml-4">
-                                            {items.slice(0, 8).map((marble, index) => (
+                                            {items.slice(0, 6).map((marble, index) => (
                                                 <CarouselItem key={marble.id} className="pl-4 basis-full sm:basis-1/2 md:basis-1/3 lg:basis-1/4">
                                                     <MarbleCard
                                                         marble={marble}
@@ -1492,7 +1501,7 @@ export default function Home() {
                                 {fixingItems.length > 0 && (
                                     <Carousel opts={{ align: "start", loop: fixingItems.length > 4, watchDrag: true }}>
                                         <CarouselContent className="-ml-4">
-                                            {fixingItems.slice(0, 8).map((material) => (
+                                            {fixingItems.slice(0, 6).map((material) => (
                                                 <CarouselItem key={material.id} className="pl-4 basis-full sm:basis-1/2 md:basis-1/3 lg:basis-1/4">
                                                     <FixingMaterialCard material={material} onImageClick={handleFixingMaterialClick} />
                                                 </CarouselItem>
@@ -1575,7 +1584,7 @@ export default function Home() {
               )}
 
 
-             <div id="our-team" className="space-y-6 scroll-mt-28">
+             <div id="our-team" className="space-y-6 scroll-mt-28 [content-visibility:auto] [contain-intrinsic-size:520px]">
                <div id="service-teams" className="scroll-mt-28" />
                 <div className="flex items-baseline gap-4">
                     <h2 className="font-headline flex items-center gap-3 text-3xl font-bold tracking-tighter">
@@ -1638,7 +1647,7 @@ export default function Home() {
             </div>
           </section>
 
-          <section id="build-with-us" className="w-full py-12 md:py-24 lg:py-32 bg-card border-y overflow-hidden">
+          <section id="build-with-us" className="w-full py-12 md:py-24 lg:py-32 bg-card border-y overflow-hidden [content-visibility:auto] [contain-intrinsic-size:640px]">
             <div className="container px-4 md:px-6">
               <div className="flex flex-col items-center justify-center gap-8 text-center">
                 <div className="space-y-4 w-full max-w-3xl mx-auto flex flex-col items-center">
@@ -1720,7 +1729,7 @@ export default function Home() {
           {/* Editorial SEO Guide: Marble Price in Islamabad, Rawalpindi & Pakistan */}
           <section
             aria-label="Marble Price in Islamabad, Rawalpindi and Pakistan"
-            className="w-full py-12 md:py-16 border-t border-border/60 bg-muted/20"
+            className="w-full py-12 md:py-16 border-t border-border/60 bg-muted/20 [content-visibility:auto] [contain-intrinsic-size:360px]"
           >
             <div className="container mx-auto px-4 md:px-6 max-w-6xl space-y-6">
               <div className="max-w-3xl space-y-2">

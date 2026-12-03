@@ -50,7 +50,7 @@ export function AppBackground() {
       aria-hidden="true" 
       className="fixed inset-0 pointer-events-none -z-10 overflow-hidden select-none print:hidden"
     >
-      {/* Background Marble Factory Photo with Dynamic Volume & Filters */}
+      {/* Background Marble Factory Photo (no expensive full-screen CSS blur on fixed layer for 60fps mobile scroll) */}
       <img
         src={imgError ? fallbackFactoryUrl : activeImageUrl}
         alt="Marble Factory and Stone Processing Plant"
@@ -61,11 +61,9 @@ export function AppBackground() {
         fetchPriority="low"
         suppressHydrationWarning
         style={{
-          filter: `blur(${blurVal}px) brightness(${highlightVal}%) contrast(${contrastVal}%)`,
           opacity: opacityVal / 100,
-          transform: `scale(${blurVal > 0 ? 1.04 : 1})`,
         }}
-        className="w-full h-full object-cover object-center transition-opacity duration-300 ease-out"
+        className="w-full h-full object-cover object-center"
       />
 
       {/* Theme-Adaptive Ambient Overlay Gradients */}

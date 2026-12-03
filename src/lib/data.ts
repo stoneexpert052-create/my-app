@@ -4,20 +4,55 @@ import marblesData from './marbles-data.json';
 import fixingMaterialsData from './fixing-materials-data.json';
 
 
-// Dynamically generate the material types from the actual data.
-// This makes the filters update automatically when new products with new types are added.
-const uniqueMaterialTypes = [...new Set(marblesData.map(marble => marble.materialType))];
-// Ensure our new types are included even if no products use them yet.
-const requiredTypes = ['MDM Material', 'Facade Stone', 'Abrasive', 'Chemical', 'Adhesive', 'Tool'];
-requiredTypes.forEach(t => {
+const TOOL_OR_CHEMICAL_CATEGORIES = new Set([
+  'tool',
+  'tools',
+  'chemical',
+  'chemicals',
+  'marble chemical',
+  'marble chemicals',
+  'adhesive',
+  'adhesives',
+  'abrasive',
+  'abrasives',
+  'sealant',
+  'sealants',
+  'tools & chemicals',
+  'chemical & tools',
+  'fixing material',
+  'fixing materials',
+]);
+
+export function isToolOrChemicalCategory(value?: string | null): boolean {
+  if (!value) return false;
+  const clean = value.trim().toLowerCase();
+  return clean.length > 0 && TOOL_OR_CHEMICAL_CATEGORIES.has(clean);
+}
+
+// Dynamically generate stone material types from actual stone data (excluding tool/chemical types).
+const uniqueMaterialTypes = [
+  ...new Set(
+    marblesData
+      .map(marble => marble.materialType)
+      .filter(t => t && !isToolOrChemicalCategory(t))
+  ),
+];
+const requiredStoneTypes = ['MDM Material', 'Facade Stone'];
+requiredStoneTypes.forEach(t => {
   if (!uniqueMaterialTypes.includes(t)) {
     uniqueMaterialTypes.push(t);
   }
 });
 export const materialTypes = uniqueMaterialTypes.sort();
 
-const uniqueFixingCategories = [...new Set(fixingMaterialsData.map(material => material.category))];
-export const fixingMaterialCategories = uniqueFixingCategories.sort();
+const defaultFixingCategories = ['Tool', 'Marble Chemical', 'Chemical', 'Adhesive', 'Abrasive', 'Other'];
+const uniqueFixingCategories = [
+  ...new Set([
+    ...defaultFixingCategories,
+    ...fixingMaterialsData.map(material => material.category).filter(Boolean),
+  ]),
+];
+export const fixingMaterialCategories = uniqueFixingCategories;
 
 
 // IMPORTANT: All product data is now managed in marbles-data.json and fixing-materials-data.json.

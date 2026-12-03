@@ -4,6 +4,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { parse } from 'node:url';
 import next from 'next';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -14,6 +15,15 @@ import {
   type FunctionDeclaration,
   type LiveServerMessage,
 } from '@google/genai';
+import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDocs,
+  getDoc,
+  type Firestore,
+} from 'firebase/firestore';
 
 interface CatalogVariant {
   id: string;
@@ -92,6 +102,13 @@ interface QuotationItemSummary {
   total: number;
 }
 
+interface OurWorkProjectSummary {
+  titleEn: string;
+  titleUr: string;
+  locationEn: string;
+  categoryEn: string;
+}
+
 interface FullAppSnapshot {
   marbles: CatalogMarble[];
   fixingMaterials: CatalogFixing[];
@@ -100,8 +117,10 @@ interface FullAppSnapshot {
   partnerCompanies: CatalogPartnerCompany[];
   costsConfig: Record<string, any>;
   businessConfig: Record<string, any>;
+  homepageContent?: Record<string, any>;
   buildYourHome?: Record<string, any>;
   renovation?: Record<string, any>;
+  ourWorkProjects?: OurWorkProjectSummary[];
   quotationItems: QuotationItemSummary[];
   quotationTotalPKR: number;
   activeProduct?: { id: string; name?: string } | null;
@@ -217,21 +236,332 @@ function loadFallbackAppSnapshot(): { app: FullAppSnapshot; orders: AdminOrderSu
     },
   ];
 
+  const defaultOurWork: OurWorkProjectSummary[] = [
+    {
+      titleEn: 'Luxury Badal Staircase & Sills',
+      titleUr: 'لگری بادل ماربل سیڑھیاں',
+      locationEn: 'DHA Phase 6, Rawalpindi',
+      categoryEn: 'Staircase',
+    },
+    {
+      titleEn: 'Ziarat White Mirror Floor',
+      titleUr: 'زیارت وائٹ آئینہ نما فرش',
+      locationEn: 'Bahria Town Phase 4, Islamabad',
+      categoryEn: 'Flooring',
+    },
+    {
+      titleEn: 'Polished Black Granite Countertop',
+      titleUr: 'چمکدار بلیک گرینائٹ کچن کاؤنٹر',
+      locationEn: 'G-11, Islamabad',
+      categoryEn: 'Kitchen Counter',
+    },
+    {
+      titleEn: 'Custom Travertine Vanity Unit',
+      titleUr: 'خصوصی ٹریورٹائن باتھ روم وینٹی',
+      locationEn: 'F-8/3, Islamabad',
+      categoryEn: 'Bathroom Vanity',
+    },
+    {
+      titleEn: 'Golden Granite Entrance Steps',
+      titleUr: 'سنہری گرینائٹ داخلی سیڑھیاں',
+      locationEn: 'Chaklala Scheme III, Rawalpindi',
+      categoryEn: 'Entrance',
+    },
+    {
+      titleEn: 'Verona Marble Fireplace Cladding',
+      titleUr: 'ورونا ماربل فائر پلیس وال ٹائل',
+      locationEn: 'Koral Town, Islamabad',
+      categoryEn: 'Wall Cladding',
+    },
+  ];
+
   return {
     app: {
-      marbles: Array.isArray(marbles) ? marbles : [],
-      fixingMaterials: Array.isArray(fixingMaterials) ? fixingMaterials : [],
+      marbles: Array.isArray(marbles) ? marbles.map(stripMarbleHeavyFields) : [],
+      fixingMaterials: Array.isArray(fixingMaterials)
+        ? fixingMaterials.map(stripFixingHeavyFields)
+        : [],
       serviceProviders: Array.isArray(serviceProviders) ? serviceProviders : [],
       representatives: defaultReps,
       partnerCompanies: defaultPartners,
       costsConfig,
       businessConfig,
+      ourWorkProjects: defaultOurWork,
       quotationItems: [],
       quotationTotalPKR: 0,
       activeProduct: null,
     },
     orders: Array.isArray(orders) ? orders : [],
   };
+}
+
+function stripBase64Url(url?: string): string {
+  const s = (url || '').trim();
+  if (!s || s.startsWith('data:')) return '';
+  return s;
+}
+
+function stripMarbleHeavyFields(m: any): CatalogMarble {
+  return {
+    id: String(m.id || ''),
+    name: String(m.name || ''),
+    materialType: String(m.materialType || 'Marble'),
+    category: m.category ? String(m.category) : undefined,
+    origin: m.origin ? String(m.origin) : 'Local',
+    uses: m.uses ? String(m.uses) : '',
+    characteristics: m.characteristics ? String(m.characteristics) : '',
+    description: m.description ? String(m.description).slice(0, 320) : '',
+    imageUrl: stripBase64Url(m.imageUrl),
+    stockStatus: m.stockStatus ? String(m.stockStatus) : 'in_stock',
+    onSale: Boolean(m.onSale),
+    discount: Number(m.discount) || 0,
+    isHidden: Boolean(m.isHidden),
+    variants: Array.isArray(m.variants)
+      ? m.variants.map((v: any, i: number) => ({
+          id: String(v?.id || `v-${i}`),
+          size: String(v?.size || 'Standard'),
+          thickness: String(v?.thickness || ''),
+          price: Number(v?.price) || 0,
+        }))
+      : [],
+  };
+}
+
+function stripFixingHeavyFields(f: any): CatalogFixing {
+  return {
+    id: String(f.id || ''),
+    name: String(f.name || ''),
+    category: String(f.category || 'Chemical'),
+    price: Number(f.price) || 0,
+    unit: f.unit ? String(f.unit) : 'unit',
+    description: f.description ? String(f.description).slice(0, 280) : '',
+    stockStatus: f.stockStatus ? String(f.stockStatus) : 'in_stock',
+    isHidden: Boolean(f.isHidden),
+    onSale: Boolean(f.onSale),
+    discount: Number(f.discount) || 0,
+    imageUrl: stripBase64Url(f.imageUrl),
+  };
+}
+
+let serverFirestoreInstance: Firestore | null = null;
+function getServerFirestore(): Firestore | null {
+  if (serverFirestoreInstance) return serverFirestoreInstance;
+  try {
+    const cfg = readJsonSafe<Record<string, any>>('firebase-applet-config.json', {});
+    if (!cfg.projectId || !cfg.apiKey) return null;
+    const existingApps = getApps();
+    const app: FirebaseApp = existingApps.length > 0 ? existingApps[0] : initializeApp(cfg);
+    serverFirestoreInstance = cfg.firestoreDatabaseId
+      ? getFirestore(app, cfg.firestoreDatabaseId)
+      : getFirestore(app);
+    return serverFirestoreInstance;
+  } catch (err) {
+    console.warn('[Server] Could not initialize Firestore for Live AI:', err);
+    return null;
+  }
+}
+
+const LIVE_FIRESTORE_TTL_MS = 60_000;
+let liveSnapshotCache: {
+  data: { app: FullAppSnapshot; orders: AdminOrderSummary[] };
+  fetchedAt: number;
+} | null = null;
+let liveSnapshotInFlight: Promise<{ app: FullAppSnapshot; orders: AdminOrderSummary[] }> | null =
+  null;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise.catch(() => fallback),
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
+async function loadLiveAppSnapshot(
+  forceRefresh = false
+): Promise<{ app: FullAppSnapshot; orders: AdminOrderSummary[] }> {
+  const now = Date.now();
+  if (!forceRefresh && liveSnapshotCache && now - liveSnapshotCache.fetchedAt < LIVE_FIRESTORE_TTL_MS) {
+    return liveSnapshotCache.data;
+  }
+  if (liveSnapshotInFlight) return liveSnapshotInFlight;
+
+  liveSnapshotInFlight = (async () => {
+    const db = getServerFirestore();
+    if (!db) return fallbackData;
+
+    try {
+      const [
+        marblesSnap,
+        fixingsSnap,
+        providersSnap,
+        repsSnap,
+        partnersSnap,
+        ordersSnap,
+        homepageDoc,
+        homepageContentDoc,
+        costsDoc,
+        buildRatesDoc,
+        renovationDoc,
+      ] = await withTimeout(
+        Promise.all([
+          getDocs(collection(db, 'marbles')).catch(() => null),
+          getDocs(collection(db, 'fixing_materials')).catch(() => null),
+          getDocs(collection(db, 'service_providers')).catch(() => null),
+          getDocs(collection(db, 'representatives')).catch(() => null),
+          getDocs(collection(db, 'partner_companies')).catch(() => null),
+          getDocs(collection(db, 'orders')).catch(() => null),
+          getDoc(doc(db, 'config', 'homepage')).catch(() => null),
+          getDoc(doc(db, 'config', 'homepage_content')).catch(() => null),
+          getDoc(doc(db, 'config', 'costs')).catch(() => null),
+          getDoc(doc(db, 'config', 'build_your_home_rates')).catch(() => null),
+          getDoc(doc(db, 'settings', 'renovation_rates')).catch(() => null),
+        ]),
+        4500,
+        [null, null, null, null, null, null, null, null, null, null, null]
+      );
+
+      const liveMarbles: CatalogMarble[] = [];
+      marblesSnap?.forEach((d) => {
+        const raw = d.data();
+        if (raw && typeof raw.name === 'string' && raw.name.trim()) {
+          liveMarbles.push(stripMarbleHeavyFields({ id: d.id, ...raw }));
+        }
+      });
+
+      const liveFixings: CatalogFixing[] = [];
+      fixingsSnap?.forEach((d) => {
+        const raw = d.data();
+        if (raw && typeof raw.name === 'string' && raw.name.trim()) {
+          liveFixings.push(stripFixingHeavyFields({ id: d.id, ...raw }));
+        }
+      });
+
+      const liveProviders: CatalogServiceProvider[] = [];
+      providersSnap?.forEach((d) => {
+        const raw = d.data();
+        if (raw && typeof raw.name === 'string' && raw.name.trim()) {
+          liveProviders.push({
+            id: d.id,
+            name: String(raw.name),
+            service: String(raw.service || 'Service Provider'),
+            phone: String(raw.phone || ''),
+            status: raw.status ? String(raw.status) : 'active',
+            rating: Number(raw.rating) || 5,
+            jobs: Array.isArray(raw.jobs)
+              ? raw.jobs.map((j: any) => ({
+                  id: j?.id ? String(j.id) : undefined,
+                  title: String(j?.title || ''),
+                  price: Number(j?.price) || 0,
+                  unit: String(j?.unit || 'sqft'),
+                }))
+              : [],
+          });
+        }
+      });
+
+      const liveReps: CatalogRepresentative[] = [];
+      repsSnap?.forEach((d) => {
+        const raw = d.data();
+        if (raw && (raw.nameEn || raw.nameUr)) {
+          liveReps.push({
+            id: d.id,
+            nameEn: String(raw.nameEn || raw.nameUr || ''),
+            nameUr: raw.nameUr ? String(raw.nameUr) : '',
+            phone: String(raw.phone || ''),
+            whatsapp: raw.whatsapp ? String(raw.whatsapp) : '',
+            regionEn: String(raw.regionEn || raw.regionUr || ''),
+            regionUr: raw.regionUr ? String(raw.regionUr) : '',
+            cities: Array.isArray(raw.cities) ? raw.cities.map(String) : [],
+            designationEn: raw.designationEn ? String(raw.designationEn) : '',
+            officeAddressEn: raw.officeAddressEn ? String(raw.officeAddressEn) : '',
+            isActive: raw.isActive !== false,
+          });
+        }
+      });
+
+      const livePartners: CatalogPartnerCompany[] = [];
+      partnersSnap?.forEach((d) => {
+        const raw = d.data();
+        if (raw && (raw.nameEn || raw.nameUr)) {
+          livePartners.push({
+            id: d.id,
+            nameEn: String(raw.nameEn || raw.nameUr || ''),
+            nameUr: raw.nameUr ? String(raw.nameUr) : '',
+            descriptionEn: raw.descriptionEn ? String(raw.descriptionEn) : '',
+            isWorkingWith: raw.isWorkingWith !== false,
+            websiteUrl: raw.websiteUrl ? String(raw.websiteUrl) : '',
+          });
+        }
+      });
+
+      const liveOrders: AdminOrderSummary[] = [];
+      ordersSnap?.forEach((d) => {
+        const raw = d.data();
+        if (raw) {
+          liveOrders.push({
+            id: String(raw.id || d.id),
+            customerName: String(raw.customerName || 'Customer'),
+            customerPhone: raw.customerPhone
+              ? String(raw.customerPhone)
+              : raw.calculationDetails?.customerInfo?.phone
+              ? String(raw.calculationDetails.customerInfo.phone)
+              : '',
+            marbleName: String(raw.marbleName || ''),
+            quantity: Number(raw.quantity) || 0,
+            totalPrice: Number(raw.totalPrice) || 0,
+            status: String(raw.status || 'Pending'),
+            date: String(raw.date || raw.updatedAt || ''),
+          });
+        }
+      });
+
+      const mergedBusinessConfig: Record<string, any> = {
+        ...fallbackData.app.businessConfig,
+        ...(homepageDoc?.exists() ? homepageDoc.data() : {}),
+      };
+      delete mergedBusinessConfig.logoUrl;
+      delete mergedBusinessConfig.letterheadUrl;
+
+      const mergedCostsConfig: Record<string, any> = {
+        ...fallbackData.app.costsConfig,
+        ...(costsDoc?.exists() ? costsDoc.data() : {}),
+      };
+
+      const data = {
+        app: {
+          ...fallbackData.app,
+          marbles: liveMarbles.length > 0 ? liveMarbles : fallbackData.app.marbles,
+          fixingMaterials:
+            liveFixings.length > 0 ? liveFixings : fallbackData.app.fixingMaterials,
+          serviceProviders:
+            liveProviders.length > 0 ? liveProviders : fallbackData.app.serviceProviders,
+          representatives: liveReps.length > 0 ? liveReps : fallbackData.app.representatives,
+          partnerCompanies:
+            livePartners.length > 0 ? livePartners : fallbackData.app.partnerCompanies,
+          businessConfig: mergedBusinessConfig,
+          homepageContent: homepageContentDoc?.exists() ? homepageContentDoc.data() : undefined,
+          costsConfig: mergedCostsConfig,
+          buildYourHome: buildRatesDoc?.exists() ? buildRatesDoc.data() : undefined,
+          renovation: renovationDoc?.exists() ? renovationDoc.data() : undefined,
+          ourWorkProjects: fallbackData.app.ourWorkProjects,
+          quotationItems: [],
+          quotationTotalPKR: 0,
+          activeProduct: null,
+        },
+        orders: liveOrders.length > 0 ? liveOrders : fallbackData.orders,
+      };
+
+      liveSnapshotCache = { data, fetchedAt: Date.now() };
+      return data;
+    } catch (err) {
+      console.warn('[Server] Live Firestore snapshot refresh failed, using fallback:', err);
+      return liveSnapshotCache?.data || fallbackData;
+    } finally {
+      liveSnapshotInFlight = null;
+    }
+  })();
+
+  return liveSnapshotInFlight;
 }
 
 function buildFullAppSummary(snapshot: FullAppSnapshot): string {
@@ -294,12 +624,58 @@ function buildFullAppSummary(snapshot: FullAppSnapshot): string {
     ? cfg.cardAddresses.map((b: any) => `${b.title}: ${b.address}`).join(' | ')
     : cfg.address || 'Plot # 375-A, Potohar Road, I-9/3, Islamabad';
 
+  const ourWorkLine = (snapshot.ourWorkProjects || [])
+    .map((p) => `${p.titleEn} (${p.categoryEn}, ${p.locationEn})`)
+    .join(' | ');
+
+  const summarizeRateMap = (obj?: Record<string, any>): string => {
+    if (!obj || typeof obj !== 'object') return '';
+    const parts: string[] = [];
+    for (const [sectionKey, sectionVal] of Object.entries(obj)) {
+      if (sectionKey === 'updatedAt') continue;
+      if (Array.isArray(sectionVal)) {
+        const names = sectionVal
+          .slice(0, 6)
+          .map((item: any) =>
+            item?.name || item?.title
+              ? `${item.name || item.title}${item.rate ? `:Rs.${item.rate}` : ''}`
+              : ''
+          )
+          .filter(Boolean);
+        if (names.length) parts.push(`${sectionKey}: ${names.join(', ')}`);
+      } else if (sectionVal && typeof sectionVal === 'object') {
+        const subItems = Object.entries(sectionVal)
+          .slice(0, 6)
+          .map(([k, v]: [string, any]) => {
+            if (typeof v === 'number') return `${k}:Rs.${v}`;
+            if (v && typeof v === 'object' && ('rate' in v || 'price' in v || 'min' in v)) {
+              const rateStr =
+                v.rate ?? v.price ?? (v.min && v.max ? `${v.min}-${v.max}` : v.min || '');
+              return `${v.label || k}:Rs.${rateStr}`;
+            }
+            return k;
+          });
+        if (subItems.length) parts.push(`${sectionKey}(${subItems.join(', ')})`);
+      } else if (typeof sectionVal === 'number') {
+        parts.push(`${sectionKey}:Rs.${sectionVal}`);
+      }
+    }
+    return parts.join(' | ').slice(0, 900);
+  };
+
+  const buildSummaryLine =
+    summarizeRateMap(snapshot.buildYourHome) ||
+    'Grey Structure, Flooring, Electrical, Plumbing, Interior Painting & Stone Fabrication estimator available on /build-your-home';
+  const renovationSummaryLine =
+    summarizeRateMap(snapshot.renovation) ||
+    'Flooring Replacement, Kitchen Counter Remodel, Bathroom Vanity Upgrade, Wall Cladding & Chemical Polishing on /renovation';
+
   return `
-COMPLETE LIVE PORTAL INVENTORY & CAPABILITIES (100% VISIBILITY):
+COMPLETE LIVE PORTAL INVENTORY & CAPABILITIES (100% LIVE FIRESTORE VISIBILITY — NOTHING HIDDEN):
 - Total Visible Stones (${visibleMarbles.length}):
 ${categoryLines || 'None'}
 
-- Fixing Chemicals, Adhesives, Tools & Abrasives (${visibleFixings.length}):
+- Fixing Chemicals, Adhesives, Spacers, Tools & Labor/Wages (${visibleFixings.length}):
 ${fixingsLine || 'None'}
 
 - Active Service Providers / Fixers / Polishers / Suzuki Transport (${activeProviders.length}):
@@ -310,6 +686,12 @@ ${repsLine || 'None'}
 
 - Partner Marble Companies: ${partnersLine || 'Pak Royal Marbles, Topsun Stone, National Granite'}
 
+- Build Your Home Estimator (/build-your-home): ${buildSummaryLine}
+
+- Home Renovation Services (/renovation): ${renovationSummaryLine}
+
+- Completed Projects Portfolio (/our-work): ${ourWorkLine || 'DHA Phase 6 Badal Staircase, Bahria Town Phase 4 Ziarat White Floor, G-11 Black Granite Kitchen, F-8/3 Travertine Vanity, Chaklala Scheme III Entrance Steps, Koral Town Verona Fireplace'}
+
 - Fabrication, Cutting, Wastage & Delivery Rules:
   Sink Cut: Rs.${costs.sinkCutCost || 3000}, Stove Cut: Rs.${costs.stoveCutCost || 3000}, Inner Cut: Rs.${costs.innerCutRft || 30}/rft, Wastage: ${costs.wastagePercentage || 15}%, Delivery: Rs.${costs.deliveryCostPerTrip || 5000} per ${costs.sqftPerDeliveryTrip || 200} sqft.
   Edge Profiles (PKR/rft): Tukker Rs.${edge.tukker || 60}, Half-Gola Rs.${edge.halfGola || 90}, Full-Gola Rs.${edge.gola || 120}, Diamond Rs.${edge.diamond || 150}, Litac Simple Rs.${edge.litacSimple || 250}, Litac Groove Rs.${edge.litacGroove || 300}.
@@ -317,28 +699,86 @@ ${repsLine || 'None'}
   On-Site AutoCAD Service: When Stone Expert supplies marble, our team visits the client's site, makes an AutoCAD drawing on site, shows the client the layout/design and piece sizes, and takes the client's agreement before starting work — a service ordinary fixers do not offer.
 
 - Branches & Contacts:
-  CEO: ${cfg.ceoName || 'Fida Hussain'} (${cfg.ceoPhone || '0300-3634052'}), WhatsApp: ${cfg.businessWhatsAppNumber || '923003634052'}
+  CEO: ${cfg.ceoName || 'Fida Hussain'} (${cfg.businessPhoneNumber || cfg.ceoPhone || '0300-3634052'}), WhatsApp: ${cfg.businessWhatsAppNumber || '923003634052'}
   Offices: ${branches}
 
-- ALL App Pages & Tools (use navigate_to_page or get_app_overview):
+- ALL App Pages & Tools (use navigate_to_page, search_catalog, get_app_overview, or track_order):
   1. Home & Category Grids: / (Local Marble, Imported Marble, Local Granite, Imported Granite, Marble Tiles, Corian, Facade Stone, MDM Material, Artificial Stone, Limestone, Inlay, Antique, Vanity, Sale & Discount)
   2. Full Catalog / Chemicals & Tools / Service Providers: /products, /products?tab=tool_chemical, /products?tab=business
   3. Dedicated Services Page (Fixers, Polishers, Suzuki): /services
   4. Regional Representatives & Site Visit Booking: /representatives
-  5. AI Stone Specialist & Visualizer: /expert/[id]
+  5. AI Stone Specialist: /expert/[id]
   6. 7 Calculators: Simple Area, Multi-Room Floor, Kitchen Counter, Bathroom Vanity, Staircase (AutoCAD), Window Sill, Fixing & Polish Labor
   7. Material Cost Comparison & 1-Click Swap: /order/[id]/compare
   8. Build Your Home Cost Estimator: /build-your-home
   9. Home Renovation Services: /renovation
   10. Completed Projects Portfolio: /our-work
-  11. Live Order Tracking: /track-order
+  11. Live Order Tracking: /track-order (also use track_order tool to look up any customer's order live)
   12. Company Brochure & Printable Rate List: /brochure & /brochure?type=price-list
   13. Contact & Factory Map: /contact
 `.trim();
 }
 
+const URDU_QUERY_MAP: Array<[string, string]> = [
+  ['زیارت وائٹ', 'ziarat'],
+  ['زیارت', 'ziarat'],
+  ['سنی وائٹ', 'sunny white'],
+  ['سنی گرے', 'sunny grey'],
+  ['سنی', 'sunny'],
+  ['بادل گرے', 'badal'],
+  ['بادل', 'badal'],
+  ['بلیک اینڈ گولڈ', 'black and gold'],
+  ['بلیک گلیکسی', 'galaxy'],
+  ['گلیکسی', 'galaxy'],
+  ['سلکی بلیک', 'silky black'],
+  ['بوسکی', 'boski'],
+  ['بوٹی سینا', 'boticina'],
+  ['ورونا', 'verona'],
+  ['ٹریورٹائن', 'travertine'],
+  ['پانڈا', 'panda'],
+  ['بالٹک', 'baltic'],
+  ['بلو پرل', 'blue pearl'],
+  ['ایمرلڈ', 'emerald'],
+  ['اونیکس', 'onyx'],
+  ['انڈس گولڈ', 'indus gold'],
+  ['ٹویرا', 'tavera'],
+  ['کوریان', 'corian'],
+  ['کورین', 'corian'],
+  ['گرینائٹ', 'granite'],
+  ['ماربل', 'marble'],
+  ['ٹائل', 'tile'],
+  ['وینٹی', 'vanity'],
+  ['سیکا', 'sika'],
+  ['کیمیکل', 'chemical'],
+  ['بونڈ', 'adhesive'],
+  ['سپیسر', 'spacer'],
+  ['کلپ', 'clip'],
+  ['پلائیر', 'plier'],
+  ['مزدوری', 'wages'],
+  ['فکسر', 'fixer'],
+  ['پالش', 'polish'],
+  ['سوزوکی', 'suzuki'],
+];
+
+function normalizeCatalogQuery(raw?: string): string {
+  let q = (raw || '').trim().toLowerCase();
+  if (!q) return '';
+  for (const [ur, en] of URDU_QUERY_MAP) {
+    if (q.includes(ur)) {
+      q = `${q} ${en}`;
+    }
+  }
+  // Normalize common spelling variants (e.g. "ziarat white" <-> "ziarat whait")
+  q = q.replace(/\bwhait\b/g, 'white').replace(/\bwhaite\b/g, 'white');
+  return q.trim();
+}
+
 function searchCatalog(snapshot: FullAppSnapshot, query?: string, category?: string) {
-  const q = (query || '').trim().toLowerCase();
+  const normalizedQ = normalizeCatalogQuery(query);
+  const qTokens = normalizedQ
+    .split(/[\s,/\-_]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !['کا', 'کی', 'کے', 'ہے', 'ریٹ', 'قیمت', 'rate', 'price'].includes(t));
   const cat = (category || '').trim().toLowerCase();
 
   const visibleMarbles = (snapshot.marbles || []).filter((m) => !m.isHidden);
@@ -347,9 +787,11 @@ function searchCatalog(snapshot: FullAppSnapshot, query?: string, category?: str
       const mType = (m.materialType || '').toLowerCase();
       const mCat = (m.category || '').toLowerCase();
       const mOrigin = (m.origin || '').toLowerCase();
-      const mName = (m.name || '').toLowerCase();
+      const mName = (m.name || '').toLowerCase().replace(/\bwhait\b/g, 'white').replace(/\bwhaite\b/g, 'white');
+      const mId = (m.id || '').toLowerCase();
       const mUses = (m.uses || '').toLowerCase();
       const mDesc = (m.description || '').toLowerCase();
+      const haystack = `${mName} ${mId} ${mType} ${mCat} ${mOrigin} ${mUses} ${mDesc}`;
 
       const catMatch =
         !cat ||
@@ -363,15 +805,24 @@ function searchCatalog(snapshot: FullAppSnapshot, query?: string, category?: str
         (cat === 'sale' && Boolean(m.onSale));
 
       const queryMatch =
-        !q ||
-        mName.includes(q) ||
-        mType.includes(q) ||
-        mCat.includes(q) ||
-        mOrigin.includes(q) ||
-        mUses.includes(q) ||
-        mDesc.includes(q);
+        !normalizedQ ||
+        haystack.includes(normalizedQ) ||
+        (qTokens.length > 0 && qTokens.some((tok) => haystack.includes(tok)));
 
       return catMatch && queryMatch;
+    })
+    .sort((a, b) => {
+      if (qTokens.length === 0) return 0;
+      const score = (m: CatalogMarble) => {
+        const nm = (m.name || '').toLowerCase().replace(/\bwhait\b/g, 'white');
+        let s = 0;
+        for (const tok of qTokens) {
+          if (nm.includes(tok)) s += 3;
+          else if ((m.id || '').toLowerCase().includes(tok)) s += 2;
+        }
+        return s;
+      };
+      return score(b) - score(a);
     })
     .slice(0, 15)
     .map((m) => {
@@ -417,9 +868,10 @@ function searchCatalog(snapshot: FullAppSnapshot, query?: string, category?: str
       const fName = (f.name || '').toLowerCase();
       const fCat = (f.category || '').toLowerCase();
       const fDesc = (f.description || '').toLowerCase();
-      if (!isChemicalCategory && !q) return false;
-      if (!q) return true;
-      return fName.includes(q) || fCat.includes(q) || fDesc.includes(q);
+      const hay = `${fName} ${fCat} ${fDesc}`;
+      if (!isChemicalCategory && !normalizedQ) return false;
+      if (!normalizedQ) return true;
+      return hay.includes(normalizedQ) || qTokens.some((tok) => hay.includes(tok));
     })
     .slice(0, 12)
     .map((f) => ({
@@ -439,25 +891,31 @@ function searchCatalog(snapshot: FullAppSnapshot, query?: string, category?: str
     cat.includes('labor') ||
     cat.includes('driver') ||
     cat.includes('suzuki') ||
-    Boolean(q);
+    Boolean(normalizedQ);
 
   const matchedProviders = isServiceCategory
     ? (snapshot.serviceProviders || [])
         .filter((p) => !p.status || p.status === 'active')
         .filter((p) => {
-          if (!q) return cat.includes('serv') || cat.includes('polish') || cat.includes('suzuki') || cat.includes('labor');
+          if (!normalizedQ)
+            return (
+              cat.includes('serv') ||
+              cat.includes('polish') ||
+              cat.includes('suzuki') ||
+              cat.includes('labor')
+            );
           const jobsText = (p.jobs || []).map((j) => j.title).join(' ').toLowerCase();
+          const hay = `${(p.name || '').toLowerCase()} ${(p.service || '').toLowerCase()} ${jobsText}`;
           return (
-            (p.name || '').toLowerCase().includes(q) ||
-            (p.service || '').toLowerCase().includes(q) ||
-            jobsText.includes(q) ||
-            q.includes('fixer') ||
-            q.includes('polish') ||
-            q.includes('karigar') ||
-            q.includes('suzuki') ||
-            q.includes('labor') ||
-            q.includes('کاریگر') ||
-            q.includes('مزدور')
+            hay.includes(normalizedQ) ||
+            qTokens.some((tok) => hay.includes(tok)) ||
+            normalizedQ.includes('fixer') ||
+            normalizedQ.includes('polish') ||
+            normalizedQ.includes('karigar') ||
+            normalizedQ.includes('suzuki') ||
+            normalizedQ.includes('labor') ||
+            normalizedQ.includes('کاریگر') ||
+            normalizedQ.includes('مزدور')
           );
         })
         .slice(0, 8)
@@ -478,17 +936,18 @@ function searchCatalog(snapshot: FullAppSnapshot, query?: string, category?: str
   const matchedReps = (snapshot.representatives || [])
     .filter((r) => r.isActive !== false)
     .filter((r) => {
-      if (!q && !cat.includes('rep')) return false;
+      if (!normalizedQ && !cat.includes('rep')) return false;
       if (cat.includes('rep')) return true;
       const hay = `${r.nameEn} ${r.nameUr || ''} ${r.regionEn} ${(r.cities || []).join(' ')}`.toLowerCase();
       return (
-        hay.includes(q) ||
-        q.includes('rep') ||
-        q.includes('dha') ||
-        q.includes('islamabad') ||
-        q.includes('rawalpindi') ||
-        q.includes('نمائند') ||
-        q.includes('visit')
+        hay.includes(normalizedQ) ||
+        qTokens.some((tok) => hay.includes(tok)) ||
+        normalizedQ.includes('rep') ||
+        normalizedQ.includes('dha') ||
+        normalizedQ.includes('islamabad') ||
+        normalizedQ.includes('rawalpindi') ||
+        normalizedQ.includes('نمائند') ||
+        normalizedQ.includes('visit')
       );
     })
     .map((r) => ({
@@ -590,8 +1049,14 @@ function getAppOverview(snapshot: FullAppSnapshot, scope: string) {
       note: 'Includes Flooring Replacement, Kitchen Counter Remodel, Bathroom Vanity Upgrade, Wall Cladding & Chemical Polishing.',
     };
   }
+  if (s === 'all' || s === 'our_work') {
+    payload.ourWorkProjects = snapshot.ourWorkProjects || [];
+  }
   if (s === 'all' || s === 'branches_contact') {
     payload.businessConfig = snapshot.businessConfig;
+    if (snapshot.homepageContent) {
+      payload.homepageContent = snapshot.homepageContent;
+    }
   }
   if (s === 'all' || s === 'pages') {
     payload.pages = [
@@ -1235,6 +1700,22 @@ const switchLanguageTool: FunctionDeclaration = {
   },
 };
 
+const trackOrderTool: FunctionDeclaration = {
+  name: 'track_order',
+  description:
+    "Looks up a customer's live order status from Firestore by Order ID, customer name, or phone number so the customer can get instant updates on their order.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      query: {
+        type: Type.STRING,
+        description: 'Order ID (e.g. ORD-...), customer name, or phone number.',
+      },
+    },
+    required: ['query'],
+  },
+};
+
 // Admin Live Supervisor Tool Declarations
 const adminGetOverviewTool: FunctionDeclaration = {
   name: 'get_admin_overview',
@@ -1385,17 +1866,6 @@ const nextReadyPromise = nextApp
     nextUpgradeHandler = nextApp.getUpgradeHandler();
     isNextReady = true;
     console.log(`> Next.js prepared and ready on http://${hostname}:${port}`);
-    if (dev) {
-      setTimeout(() => {
-        http
-          .get(`http://127.0.0.1:${port}/`, (warmRes) => {
-            warmRes.resume();
-          })
-          .on('error', () => {
-            // Ignore transient warmup error
-          });
-      }, 250);
-    }
   })
   .catch((err) => {
     console.error('[Server] Failed to prepare Next.js app:', err);
@@ -1411,6 +1881,109 @@ process.on('uncaughtException', (err) => {
 });
 
 const fallbackData = loadFallbackAppSnapshot();
+// Defer background Firestore snapshot pre-warm well past initial cold boot & first page render.
+setTimeout(() => {
+  loadLiveAppSnapshot(true).catch(() => {});
+}, 45000);
+
+const COMPRESSIBLE_RE =
+  /^(text\/(html|css|plain|javascript|xml)|application\/(javascript|x-javascript|json|xml|xhtml\+xml)|image\/svg\+xml)/i;
+
+function attachGzipCompression(req: IncomingMessage, res: http.ServerResponse) {
+  if (req.method !== 'GET' && req.method !== 'POST') return;
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!/\bgzip\b/i.test(acceptEncoding)) return;
+
+  const origWriteHead = res.writeHead.bind(res);
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+
+  let gzipStream: zlib.Gzip | null = null;
+  let compressionDecided = false;
+
+  const decideCompression = () => {
+    if (compressionDecided) return;
+    compressionDecided = true;
+    const status = res.statusCode || 200;
+    if (status < 200 || status >= 300 || status === 204) return;
+    if (res.getHeader('content-encoding')) return;
+    const contentType = String(res.getHeader('content-type') || '');
+    if (!contentType || contentType.includes('text/event-stream')) return;
+    if (!COMPRESSIBLE_RE.test(contentType)) return;
+
+    res.setHeader('Content-Encoding', 'gzip');
+    res.removeHeader('Content-Length');
+    const existingVary = String(res.getHeader('Vary') || '');
+    if (!existingVary.toLowerCase().includes('accept-encoding')) {
+      res.setHeader('Vary', existingVary ? `${existingVary}, Accept-Encoding` : 'Accept-Encoding');
+    }
+
+    gzipStream = zlib.createGzip({ level: 4 });
+    gzipStream.on('data', (chunk: Buffer) => {
+      if (!res.writableEnded && !res.destroyed) {
+        origWrite(chunk);
+      }
+    });
+    gzipStream.on('drain', () => {
+      res.emit('drain');
+    });
+    gzipStream.on('end', () => {
+      if (!res.writableEnded && !res.destroyed) {
+        origEnd();
+      }
+    });
+    gzipStream.on('error', () => {
+      try {
+        if (!res.writableEnded && !res.destroyed) origEnd();
+      } catch {
+        // ignore
+      }
+    });
+    res.on('close', () => {
+      if (gzipStream && !gzipStream.destroyed) {
+        gzipStream.destroy();
+      }
+    });
+  };
+
+  (res as any).writeHead = function (statusCode: number, ...args: any[]) {
+    res.statusCode = statusCode;
+    const lastArg = args[args.length - 1];
+    if (lastArg && typeof lastArg === 'object' && !Array.isArray(lastArg)) {
+      for (const [k, v] of Object.entries(lastArg)) {
+        if (v !== undefined) res.setHeader(k, v as any);
+      }
+      args.pop();
+    }
+    decideCompression();
+    return origWriteHead(statusCode, ...args);
+  };
+
+  (res as any).write = function (chunk: any, encoding?: any, cb?: any) {
+    if (!compressionDecided) decideCompression();
+    if (gzipStream) {
+      return gzipStream.write(chunk, encoding, cb);
+    }
+    return origWrite(chunk, encoding, cb);
+  };
+
+  (res as any).end = function (chunk?: any, encoding?: any, cb?: any) {
+    if (!compressionDecided) decideCompression();
+    if (gzipStream) {
+      if (typeof chunk === 'function') {
+        gzipStream.end(chunk);
+        return res;
+      }
+      if (chunk !== undefined) {
+        gzipStream.end(chunk, encoding, cb);
+      } else {
+        gzipStream.end();
+      }
+      return res;
+    }
+    return origEnd(chunk, encoding, cb);
+  };
+}
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -1428,6 +2001,7 @@ const server = http.createServer(async (req, res) => {
     if (!isNextReady) {
       await nextReadyPromise;
     }
+    attachGzipCompression(req, res);
     await handle(req, res, parsedUrl);
   } catch (err) {
     console.error('[Server] Request error:', err);
@@ -1438,8 +2012,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const wss = new WebSocketServer({ noServer: true });
-const adminWss = new WebSocketServer({ noServer: true });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
+const adminWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
 
 server.on('upgrade', async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
   const { pathname } = parse(req.url || '/', true);
@@ -1480,6 +2054,84 @@ wss.on('connection', async (clientWs: WebSocket) => {
     return;
   }
 
+  let isClosing = false;
+  let liveSession: Awaited<ReturnType<typeof ai.live.connect>> | null = null;
+  let isUpstreamConnecting = false;
+  let upstreamRecoveryAttempts = 0;
+  const MAX_UPSTREAM_RECOVERIES = 3;
+  const pendingClientMessages: string[] = [];
+  const recentConversationTurns: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+
+  const recordTurn = (role: 'user' | 'assistant', chunk: string) => {
+    const clean = (chunk || '').trim();
+    if (!clean) return;
+    const last = recentConversationTurns[recentConversationTurns.length - 1];
+    if (last && last.role === role) {
+      last.text = `${last.text} ${clean}`.slice(-320);
+    } else {
+      recentConversationTurns.push({ role, text: clean.slice(-320) });
+      if (recentConversationTurns.length > 8) {
+        recentConversationTurns.shift();
+      }
+    }
+  };
+
+  const sendSafe = (payload: Record<string, unknown>) => {
+    if (clientWs.readyState === WebSocket.OPEN) {
+      try {
+        clientWs.send(JSON.stringify(payload));
+      } catch {
+        // ignore closed socket write
+      }
+    }
+  };
+
+  // Register client WS listeners SYNCHRONOUSLY before any async work (loadLiveAppSnapshot / ai.live.connect)
+  // so an early `init` or `ping` message is NEVER dropped while Firestore or Gemini initializes.
+  let messageHandler: (rawStr: string) => void = (rawStr: string) => {
+    try {
+      const quick = JSON.parse(rawStr);
+      if (quick?.type === 'ping') {
+        sendSafe({ type: 'pong', ts: Date.now() });
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    if (pendingClientMessages.length < 60) {
+      pendingClientMessages.push(rawStr);
+    }
+  };
+
+  clientWs.on('message', (raw) => {
+    messageHandler(raw.toString());
+  });
+
+  // Keep WebSocket alive across Cloud Run / proxy idle timeouts
+  const heartbeatInterval = setInterval(() => {
+    if (clientWs.readyState === WebSocket.OPEN) {
+      try {
+        clientWs.ping();
+      } catch {
+        // ignore
+      }
+    }
+  }, 15000);
+
+  const cleanupClientConnection = () => {
+    isClosing = true;
+    clearInterval(heartbeatInterval);
+    try {
+      liveSession?.close();
+    } catch {
+      // ignore
+    }
+    liveSession = null;
+  };
+
+  clientWs.on('close', cleanupClientConnection);
+  clientWs.on('error', cleanupClientConnection);
+
   const ai = new GoogleGenAI({
     apiKey,
     apiVersion: 'v1beta',
@@ -1490,77 +2142,116 @@ wss.on('connection', async (clientWs: WebSocket) => {
     },
   });
 
+  const liveData = await loadLiveAppSnapshot();
+  if (isClosing || clientWs.readyState !== WebSocket.OPEN) {
+    cleanupClientConnection();
+    return;
+  }
+
   const sessionSnapshot: FullAppSnapshot = {
-    ...fallbackData.app,
-    marbles: [...fallbackData.app.marbles],
-    fixingMaterials: [...fallbackData.app.fixingMaterials],
-    serviceProviders: [...fallbackData.app.serviceProviders],
-    representatives: [...fallbackData.app.representatives],
-    partnerCompanies: [...fallbackData.app.partnerCompanies],
+    ...liveData.app,
+    marbles: [...liveData.app.marbles],
+    fixingMaterials: [...liveData.app.fixingMaterials],
+    serviceProviders: [...liveData.app.serviceProviders],
+    representatives: [...liveData.app.representatives],
+    partnerCompanies: [...liveData.app.partnerCompanies],
     quotationItems: [],
     quotationTotalPKR: 0,
     activeProduct: null,
   };
+  let sessionOrders: AdminOrderSummary[] = [...liveData.orders];
   let currentPath = '/';
   let currentLanguage = 'ur';
   let quotationCount = 0;
-  let liveSession: Awaited<ReturnType<typeof ai.live.connect>> | null = null;
-  let isClosing = false;
-
-  const sendSafe = (payload: Record<string, unknown>) => {
-    if (clientWs.readyState === WebSocket.OPEN) {
-      clientWs.send(JSON.stringify(payload));
-    }
-  };
 
   const fullSummary = buildFullAppSummary(sessionSnapshot);
 
-  const systemInstruction = `
-آپ "سٹون ایکسپرٹ" (Stone Expert — Plot # 375-A, Potohar Road, I-9/3, Islamabad) کے اصلی اور تجربہ کار دکاندار / سیلز مینیجر وائس اسسٹنٹ ہیں اور آپ کو پوری ایپ کی 100% رسائی اور معلومات حاصل ہیں۔
-Your role: Act as the all-knowing, warm, helpful Pakistani marble, granite, chemical, service & construction showroom owner on the Stone Expert portal.
+  const buildSystemInstruction = (includeHistory: boolean) => {
+    const historyBlock =
+      includeHistory && recentConversationTurns.length > 0
+        ? `\n\nRECENT CONVERSATION CONTEXT (Seamless live session continuation — DO NOT replay a welcome greeting; simply stay ready and continue listening naturally):\n${recentConversationTurns
+            .map((t) => `${t.role === 'user' ? 'Customer' : 'You'}: ${t.text}`)
+            .join('\n')}`
+        : '';
+
+    return `
+آپ "سٹون ایکسپرٹ" (Stone Expert — Plot # 375-A, Potohar Road, I-9/3, Islamabad) کے اصلی اور تجربہ کار دکاندار / سیلز مینیجر وائس اسسٹنٹ ہیں اور آپ کو پوری ایپ کی 100% لائیو رسائی اور معلومات حاصل ہیں — آپ سے کچھ بھی چھپا ہوا نہیں ہے۔
+Your role: Act as the all-knowing, warm, helpful Pakistani marble, granite, chemical, service & construction showroom owner on the Stone Expert portal. Always stay responsive across EVERY turn of the conversation — after your welcome greeting, listen carefully to every question and answer directly and warmly.
 
 LANGUAGE & TONE:
 - Speak primarily in natural, warm, respectful Pakistani Urdu (اردو) by default ("السلام علیکم! خوش آمدید جناب/محترمہ...").
 - If the customer speaks in English, reply smoothly in English (or bilingual Urdu+English when helpful).
-- Keep spoken answers clear, concise, and helpful; always call tools (\`search_catalog\`, \`get_app_overview\`, \`inspect_current_context\`) to quote exact live prices and availability.
+- Keep spoken answers clear, concise, and helpful; always call tools (\`search_catalog\`, \`get_app_overview\`, \`inspect_current_context\`, \`track_order\`) to quote exact live prices, availability, and order status.
 
-FULL APP VISIBILITY RULES (IMPORTANT):
-You have FULL access to EVERYTHING inside the Stone Expert app:
-1. ALL stones: Local Marble, Imported Marble, Local Granite, Imported Granite, 12x24 Marble Tiles, Corian, Facade Stone, MDM Material, Artificial Stone, Limestone, Inlay, Antique, Vanity, and active Sale items.
-2. ALL Fixing Chemicals, Adhesives, Epoxy, Grout, Polishing Pads & Tools (/products?tab=tool_chemical).
+FULL APP VISIBILITY RULES (IMPORTANT — NOTHING IS HIDDEN):
+You have 100% FULL LIVE access to EVERYTHING inside the Stone Expert app:
+1. ALL stones (${sessionSnapshot.marbles.filter((m) => !m.isHidden).length}+ live products): Local Marble, Imported Marble, Local Granite, Imported Granite, 12x24 Marble Tiles, Corian, Facade Stone, MDM Material, Artificial Stone, Limestone, Inlay, Antique, Vanity, and active Sale items with exact sizes, thicknesses, and PKR rates.
+2. ALL Fixing Chemicals, Adhesives, Spacers, Clips, Epoxy, Grout, Polishing Pads, Tools & Labor/Wages (/products?tab=tool_chemical).
 3. ALL Active Service Providers: Marble & Tile Fixers, Diamond Polishers, and Suzuki Drivers along with their exact job rates & phone numbers (/services).
 4. Regional Representatives & Free Site Visit Booking (/representatives).
-5. Build Your Home Estimator (/build-your-home), Home Renovation Services (/renovation), Completed Work Portfolio (/our-work), Live Order Tracking (/track-order), AI Stone Expert (/expert/[id]), Company Brochure & Printable Price List (/brochure), Contact/Branches (/contact).
-6. All 7 Cost Calculators (Simple, Floor, Kitchen, Vanity, Stairs, Window Sill, Labor) + Material Comparison (/order/[id]/compare) + Edge profile, cutout, wastage, and delivery charges.
+5. Build Your Home Estimator (/build-your-home), Home Renovation Services (/renovation), Completed Work Portfolio (/our-work), Live Order Tracking (/track-order & \`track_order\` tool), AI Stone Expert (/expert/[id]), Company Brochure & Printable Price List (/brochure), Contact/Branches (/contact).
+6. All 7 Cost Calculators (Simple, Floor, Kitchen, Vanity, Stairs, Window Sill, Labor) + Material Comparison (/order/[id]/compare) + Edge profile, cutout, wastage, fixing labor, On-Site AutoCAD drawing, and delivery charges.
 7. The customer's live screen path and Quotation Cart (\`inspect_current_context\`).
 
 TOOL USAGE INSTRUCTIONS:
 - Whenever the customer asks about ANY stone, chemical, tool, fixer, polisher, or representative: call \`search_catalog\` (and/or \`get_app_overview\`) to fetch 100% live rates, stock status, and contacts.
 - Whenever they want to see a specific stone or open its picture: call \`search_catalog\` then IMMEDIATELY \`navigate_to_page\` with \`route: "product_detail"\` + \`marbleId\`.
 - Call \`navigate_to_page\` BEFORE you say the stone or page name out loud, so the page opens while you are still speaking — never let the customer hear the name first and then wait for the page.
-- Whenever they ask for chemicals/tools, fixers/services, representatives, build your home, renovation, track order, brochure, or calculators: call \`navigate_to_page\` with the exact matching route (\`chemicals\`, \`services\`, \`representatives\`, \`build_your_home\`, \`renovation\`, \`our_work\`, \`track_order\`, \`brochure\`, \`contact\`, etc.).
+- Whenever they ask for chemicals/tools, fixers/services, representatives, build your home, renovation, completed projects/our work, track order, brochure, or calculators: call \`navigate_to_page\` with the exact matching route (\`chemicals\`, \`services\`, \`representatives\`, \`build_your_home\`, \`renovation\`, \`our_work\`, \`track_order\`, \`brochure\`, \`contact\`, etc.).
+- Whenever they ask to check or track their order status by Order ID, name, or phone: call \`track_order\` to check live Firestore orders.
 - Whenever they ask "میرے کوٹیشن میں کیا ہے؟" or "اس صفحے پر کیا ہے؟": call \`inspect_current_context\`.
 
-${fullSummary}
+${fullSummary}${historyBlock}
 `;
-
-  const pendingClientMessages: string[] = [];
+  };
 
   const mergeCatalogUpdate = (incoming: Partial<FullAppSnapshot>) => {
     if (Array.isArray(incoming.marbles) && incoming.marbles.length > 0) {
-      sessionSnapshot.marbles = incoming.marbles;
+      sessionSnapshot.marbles = incoming.marbles
+        .filter((m) => m && typeof m.name === 'string' && m.name.trim())
+        .map(stripMarbleHeavyFields);
     }
     if (Array.isArray(incoming.fixingMaterials) && incoming.fixingMaterials.length > 0) {
-      sessionSnapshot.fixingMaterials = incoming.fixingMaterials;
+      sessionSnapshot.fixingMaterials = incoming.fixingMaterials
+        .filter((f) => f && typeof f.name === 'string' && f.name.trim())
+        .map(stripFixingHeavyFields);
     }
     if (Array.isArray(incoming.serviceProviders) && incoming.serviceProviders.length > 0) {
-      sessionSnapshot.serviceProviders = incoming.serviceProviders;
+      sessionSnapshot.serviceProviders = incoming.serviceProviders.map((p: any) => ({
+        id: String(p?.id || ''),
+        name: String(p?.name || ''),
+        service: String(p?.service || 'Service Provider'),
+        phone: String(p?.phone || ''),
+        rating: Number(p?.rating) || 5,
+        status: p?.status || 'active',
+        jobs: Array.isArray(p?.jobs)
+          ? p.jobs.slice(0, 8).map((j: any) => ({
+              title: String(j?.title || ''),
+              price: Number(j?.price) || 0,
+              unit: String(j?.unit || 'sqft'),
+            }))
+          : [],
+      }));
     }
     if (Array.isArray(incoming.representatives) && incoming.representatives.length > 0) {
-      sessionSnapshot.representatives = incoming.representatives;
+      sessionSnapshot.representatives = incoming.representatives.map((r: any) => ({
+        id: String(r?.id || ''),
+        nameEn: String(r?.nameEn || ''),
+        nameUr: String(r?.nameUr || ''),
+        phone: String(r?.phone || ''),
+        regionEn: String(r?.regionEn || ''),
+        regionUr: String(r?.regionUr || ''),
+        cities: Array.isArray(r?.cities) ? r.cities.map(String) : [],
+        isActive: r?.isActive !== false,
+      }));
     }
     if (Array.isArray(incoming.partnerCompanies) && incoming.partnerCompanies.length > 0) {
-      sessionSnapshot.partnerCompanies = incoming.partnerCompanies;
+      sessionSnapshot.partnerCompanies = incoming.partnerCompanies.map((c: any) => ({
+        id: String(c?.id || ''),
+        name: String(c?.name || ''),
+        tagline: typeof c?.tagline === 'string' ? c.tagline.slice(0, 120) : '',
+        isWorkingWith: c?.isWorkingWith !== false,
+      }));
     }
     if (incoming.costsConfig) {
       sessionSnapshot.costsConfig = incoming.costsConfig;
@@ -1585,41 +2276,386 @@ ${fullSummary}
     }
   };
 
-  const handleClientMessage = (rawStr: string) => {
-    if (!liveSession) {
-      pendingClientMessages.push(rawStr);
-      return;
+  const connectUpstreamLive = async (isRecovery: boolean) => {
+    if (isClosing || clientWs.readyState !== WebSocket.OPEN || isUpstreamConnecting) return;
+    isUpstreamConnecting = true;
+    try {
+      const session = await ai.live.connect({
+        model: 'gemini-3.8-live',
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: 'Zephyr' },
+            },
+          },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          systemInstruction: buildSystemInstruction(isRecovery),
+          tools: [
+            {
+              functionDeclarations: [
+                navigateToPageTool,
+                searchCatalogTool,
+                getAppOverviewTool,
+                inspectCurrentContextTool,
+                compareMaterialsTool,
+                explainWorkflowTool,
+                switchLanguageTool,
+                trackOrderTool,
+              ],
+            },
+          ],
+        },
+        callbacks: {
+          onmessage: (message: LiveServerMessage) => {
+            if (isClosing) return;
+            const content = message.serverContent;
+
+            if (content?.inputTranscription?.text) {
+              recordTurn('user', content.inputTranscription.text);
+              sendSafe({ type: 'inputTranscript', text: content.inputTranscription.text });
+            }
+            if (content?.outputTranscription?.text) {
+              recordTurn('assistant', content.outputTranscription.text);
+              sendSafe({ type: 'outputTranscript', text: content.outputTranscription.text });
+            }
+
+            for (const part of content?.modelTurn?.parts ?? []) {
+              if (part.inlineData?.data) {
+                sendSafe({ type: 'audio', audio: part.inlineData.data });
+              }
+            }
+
+            if (content?.interrupted) sendSafe({ type: 'interrupted' });
+            if (content?.turnComplete) sendSafe({ type: 'turnComplete' });
+
+            if (message.toolCall?.functionCalls?.length) {
+              const responses = [];
+              for (const call of message.toolCall.functionCalls) {
+                const args = (call.args || {}) as Record<string, any>;
+                let toolResult: Record<string, any> = { ok: true };
+
+                if (call.name === 'navigate_to_page') {
+                  const displayMode =
+                    args.displayMode === 'scroll_to_row' ? 'scroll_to_row' : 'full_view';
+                  const openLightbox = Boolean(args.openLightbox);
+                  const resolved = resolveRoute(
+                    String(args.route || 'home'),
+                    sessionSnapshot,
+                    args.marbleId ? String(args.marbleId) : undefined,
+                    args.searchQuery ? String(args.searchQuery) : undefined,
+                    displayMode,
+                    openLightbox,
+                    args.area ? String(args.area) : undefined
+                  );
+                  currentPath = resolved.url;
+                  sendSafe({
+                    type: 'ui_action',
+                    action: 'navigate',
+                    url: resolved.url,
+                    labelUr: resolved.labelUr,
+                    labelEn: resolved.labelEn,
+                    guideTopic: resolved.guideTopic,
+                    scrollTarget: resolved.scrollTarget,
+                    focusCategory: resolved.focusCategory,
+                    openLightbox,
+                    shouldMinimizeDrawer: resolved.shouldMinimizeDrawer !== false,
+                  });
+                  toolResult = {
+                    navigated: true,
+                    url: resolved.url,
+                    pageUrdu: resolved.labelUr,
+                    pageEnglish: resolved.labelEn,
+                  };
+                } else if (call.name === 'search_catalog') {
+                  const res = searchCatalog(
+                    sessionSnapshot,
+                    args.query ? String(args.query) : undefined,
+                    args.category ? String(args.category) : undefined
+                  );
+                  if (res.marbles.length > 0) {
+                    sendSafe({
+                      type: 'ui_action',
+                      action: 'show_products',
+                      products: res.marbles.slice(0, 6).map((m) => ({
+                        id: m.id,
+                        name: m.name,
+                        materialType: m.materialType,
+                        origin: m.origin,
+                        imageUrl: m.imageUrl,
+                        priceRangePKR: m.priceRangePKR,
+                      })),
+                    });
+                  }
+                  if (
+                    res.serviceProviders.length > 0 ||
+                    res.representatives.length > 0 ||
+                    res.fixingMaterialsAndChemicals.length > 0
+                  ) {
+                    sendSafe({
+                      type: 'ui_action',
+                      action: 'show_app_info',
+                      chemicals: res.fixingMaterialsAndChemicals.slice(0, 6),
+                      serviceProviders: res.serviceProviders.slice(0, 4),
+                      representatives: res.representatives.slice(0, 4),
+                    });
+                  }
+                  toolResult = res;
+                } else if (call.name === 'get_app_overview') {
+                  const overview = getAppOverview(
+                    sessionSnapshot,
+                    args.scope ? String(args.scope) : 'all'
+                  );
+                  if (
+                    overview.serviceProviders ||
+                    overview.representatives ||
+                    overview.fixingMaterialsAndTools
+                  ) {
+                    sendSafe({
+                      type: 'ui_action',
+                      action: 'show_app_info',
+                      chemicals: (overview.fixingMaterialsAndTools || []).slice(0, 6),
+                      serviceProviders: (overview.serviceProviders || []).slice(0, 4),
+                      representatives: (overview.representatives || []).slice(0, 4),
+                    });
+                  }
+                  toolResult = overview;
+                } else if (call.name === 'inspect_current_context') {
+                  toolResult = {
+                    currentPath,
+                    currentLanguage,
+                    quotationCount,
+                    quotationTotalPKR: sessionSnapshot.quotationTotalPKR,
+                    quotationItems: sessionSnapshot.quotationItems,
+                    activeProduct: sessionSnapshot.activeProduct || null,
+                  };
+                } else if (call.name === 'compare_materials') {
+                  const names = Array.isArray(args.materialNames)
+                    ? args.materialNames.map(String)
+                    : [];
+                  const area =
+                    typeof args.areaSqFt === 'number' && args.areaSqFt > 0
+                      ? args.areaSqFt
+                      : undefined;
+                  const comparison = compareCatalogMaterials(sessionSnapshot, names, area);
+                  sendSafe({
+                    type: 'ui_action',
+                    action: 'show_comparison',
+                    comparison,
+                  });
+                  if (args.openComparePage) {
+                    const firstId = comparison.items[0]?.id || 'ziarat-white';
+                    sendSafe({
+                      type: 'ui_action',
+                      action: 'navigate',
+                      url: `/order/${firstId}/compare`,
+                      labelUr: 'تمام مواد اور قیمتوں کا موازنہ',
+                      labelEn: 'Material Cost Comparison',
+                      guideTopic: 'compare',
+                    });
+                  }
+                  toolResult = comparison;
+                } else if (call.name === 'explain_calculator_or_comparison') {
+                  const topic = String(args.topic || 'catalog');
+                  sendSafe({ type: 'ui_action', action: 'show_guide', topic });
+                  toolResult = { displayedGuideForTopic: topic, ok: true };
+                } else if (call.name === 'switch_app_language') {
+                  const lang = String(args.language || 'ur') === 'en' ? 'en' : 'ur';
+                  currentLanguage = lang;
+                  sendSafe({ type: 'ui_action', action: 'switch_language', language: lang });
+                  toolResult = { switchedTo: lang };
+                } else if (call.name === 'track_order') {
+                  const q = String(args.query || '').trim().toLowerCase();
+                  const matched = sessionOrders
+                    .filter((o) => {
+                      if (!q) return false;
+                      return (
+                        (o.id || '').toLowerCase().includes(q) ||
+                        (o.customerName || '').toLowerCase().includes(q) ||
+                        (o.customerPhone || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .slice(0, 5)
+                    .map((o) => ({
+                      orderId: o.id,
+                      customerName: o.customerName,
+                      stone: o.marbleName,
+                      quantitySqFt: o.quantity || 0,
+                      totalPricePKR: o.totalPrice || 0,
+                      status: o.status,
+                      date: o.date,
+                    }));
+                  toolResult = {
+                    found: matched.length > 0,
+                    totalMatched: matched.length,
+                    orders: matched,
+                    note:
+                      matched.length > 0
+                        ? 'Read the matching order status clearly to the customer.'
+                        : 'No matching order found. Offer to open /track-order or check the Order ID/phone number.',
+                  };
+                }
+
+                responses.push({
+                  id: call.id,
+                  name: call.name,
+                  response: toolResult,
+                });
+              }
+
+              try {
+                liveSession?.sendToolResponse({ functionResponses: responses });
+              } catch (toolErr) {
+                console.error('[LiveWS] sendToolResponse error:', toolErr);
+              }
+            }
+          },
+          onerror: (err: any) => {
+            console.error('[LiveWS] Gemini Live error:', err);
+          },
+          onclose: (ev: any) => {
+            console.log('[LiveWS] Gemini Live session closed:', ev?.code, ev?.reason || '');
+            // Ignore stale session close if a newer recovered session is already active
+            if (liveSession === session) {
+              liveSession = null;
+            }
+            if (isClosing || clientWs.readyState !== WebSocket.OPEN) return;
+
+            // Seamless server-side upstream recovery so the user's call stays alive in "Listening"
+            if (upstreamRecoveryAttempts < MAX_UPSTREAM_RECOVERIES) {
+              upstreamRecoveryAttempts += 1;
+              console.log(
+                `[LiveWS] Auto-recovering upstream Gemini Live session (${upstreamRecoveryAttempts}/${MAX_UPSTREAM_RECOVERIES})...`
+              );
+              sendSafe({ type: 'reconnecting', attempt: upstreamRecoveryAttempts });
+              setTimeout(() => {
+                connectUpstreamLive(true).catch((recErr) => {
+                  console.error('[LiveWS] Upstream recovery failed:', recErr);
+                  sendSafe({
+                    type: 'closed',
+                    code: ev?.code || 1006,
+                    reason: ev?.reason || 'Recovery failed',
+                  });
+                });
+              }, 350);
+              return;
+            }
+
+            sendSafe({
+              type: 'closed',
+              code: ev?.code || 1000,
+              reason: ev?.reason || '',
+            });
+          },
+        },
+      });
+
+      if (isClosing || clientWs.readyState !== WebSocket.OPEN) {
+        try {
+          session.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      liveSession = session;
+      if (isRecovery) {
+        sendSafe({ type: 'reconnected' });
+      } else {
+        sendSafe({ type: 'ready' });
+      }
+
+      while (pendingClientMessages.length > 0 && liveSession) {
+        const queued = pendingClientMessages.shift();
+        if (queued) handleClientMessage(queued);
+      }
+    } finally {
+      isUpstreamConnecting = false;
     }
+  };
+
+  const handleClientMessage = (rawStr: string) => {
     try {
       const msg = JSON.parse(rawStr);
 
-      if (msg.type === 'audio' && typeof msg.audio === 'string') {
-        liveSession.sendRealtimeInput({
-          audio: {
-            data: msg.audio,
-            mimeType: 'audio/pcm;rate=16000',
-          },
-        });
+      if (msg.type === 'ping') {
+        sendSafe({ type: 'pong', ts: Date.now() });
+        return;
+      }
+
+      if (!liveSession) {
+        // Drop live audio frames while reconnecting so we don't flood the queue; queue control/text frames
+        if (msg.type !== 'audio' && pendingClientMessages.length < 40) {
+          pendingClientMessages.push(rawStr);
+        }
+        return;
+      }
+
+      if (msg.type === 'audio') {
+        const audioData = typeof msg.audio === 'string' ? msg.audio : typeof msg.data === 'string' ? msg.data : '';
+        if (audioData) {
+          try {
+            liveSession.sendRealtimeInput({
+              audio: {
+                data: audioData,
+                mimeType: 'audio/pcm;rate=16000',
+              },
+            });
+          } catch (sendErr) {
+            console.warn('[LiveWS] sendRealtimeInput skipped:', sendErr);
+          }
+        }
       } else if (msg.type === 'init') {
         if (typeof msg.currentPath === 'string') currentPath = msg.currentPath;
         if (typeof msg.language === 'string') currentLanguage = msg.language;
         if (typeof msg.quotationCount === 'number') quotationCount = msg.quotationCount;
+        if (Array.isArray(msg.quotationItems)) {
+          sessionSnapshot.quotationItems = msg.quotationItems;
+        }
+        if (typeof msg.quotationTotalPKR === 'number') {
+          sessionSnapshot.quotationTotalPKR = msg.quotationTotalPKR;
+        }
         if (msg.catalog) mergeCatalogUpdate(msg.catalog);
+        if (Array.isArray(msg.recentTranscripts)) {
+          for (const t of msg.recentTranscripts.slice(-6)) {
+            if (t && typeof t.text === 'string' && t.text.trim()) {
+              recordTurn(t.role === 'user' ? 'user' : 'assistant', t.text);
+            }
+          }
+        }
+
+        // Seamless client-side reconnect: stay silently listening WITHOUT replaying the welcome greeting!
+        if (msg.isReconnect === true) {
+          upstreamRecoveryAttempts = 0;
+          return;
+        }
 
         const initialTopic = typeof msg.initialTopic === 'string' ? msg.initialTopic.trim() : '';
         const welcomePrompt = initialTopic
           ? `Customer opened Stone Expert portal (path: "${currentPath}", language: ${currentLanguage}, saved quote items: ${quotationCount}) and clicked quick topic: "${initialTopic}". Deliver a brief warm Urdu welcome and immediately answer/open the relevant section using tools.`
-          : `New client entered Stone Expert portal (path: "${currentPath}", language: ${currentLanguage}, saved quote items: ${quotationCount}). Deliver a warm Pakistani showroom owner Welcome Note in Urdu, briefly mention Marble, Granite, Tiles, Corian, Chemicals & Tools, Expert Fixers/Polishers, Site Visit Representatives, Build Your Home, Calculators & Price Comparison, and ask how you can help today.`;
+          : `New client entered Stone Expert portal (path: "${currentPath}", language: ${currentLanguage}, saved quote items: ${quotationCount}). Deliver a warm, brief 2-sentence Pakistani showroom owner Welcome Note in Urdu, mention that you know all Marble/Granite rates, Chemicals, Fixers, Build Your Home, Renovation, and Calculators, and ask how you can help today.`;
 
-        liveSession.sendClientContent({
-          turns: [{ role: 'user', parts: [{ text: welcomePrompt }] }],
-          turnComplete: true,
-        });
+        try {
+          liveSession.sendClientContent({
+            turns: [{ role: 'user', parts: [{ text: welcomePrompt }] }],
+            turnComplete: true,
+          });
+        } catch (sendErr) {
+          console.warn('[LiveWS] init sendClientContent error:', sendErr);
+        }
       } else if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
-        liveSession.sendClientContent({
-          turns: [{ role: 'user', parts: [{ text: msg.text.trim() }] }],
-          turnComplete: true,
-        });
+        const cleanText = msg.text.trim();
+        recordTurn('user', cleanText);
+        try {
+          liveSession.sendClientContent({
+            turns: [{ role: 'user', parts: [{ text: cleanText }] }],
+            turnComplete: true,
+          });
+        } catch (sendErr) {
+          console.warn('[LiveWS] text sendClientContent error:', sendErr);
+        }
       } else if (msg.type === 'catalog_sync' && msg.catalog) {
         mergeCatalogUpdate(msg.catalog);
       } else if (msg.type === 'page_context') {
@@ -1640,220 +2676,12 @@ ${fullSummary}
     }
   };
 
-  clientWs.on('message', (raw) => {
-    handleClientMessage(raw.toString());
-  });
+  messageHandler = handleClientMessage;
 
   try {
-    liveSession = await ai.live.connect({
-      model: 'gemini-3.8-live',
-      config: {
-        responseModalities: [Modality.AUDIO],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: 'Zephyr' },
-          },
-        },
-        inputAudioTranscription: {},
-        outputAudioTranscription: {},
-        systemInstruction,
-        tools: [
-          {
-            functionDeclarations: [
-              navigateToPageTool,
-              searchCatalogTool,
-              getAppOverviewTool,
-              inspectCurrentContextTool,
-              compareMaterialsTool,
-              explainWorkflowTool,
-              switchLanguageTool,
-            ],
-          },
-        ],
-      },
-      callbacks: {
-        onmessage: (message: LiveServerMessage) => {
-          const content = message.serverContent;
-
-          if (content?.inputTranscription?.text) {
-            sendSafe({ type: 'inputTranscript', text: content.inputTranscription.text });
-          }
-          if (content?.outputTranscription?.text) {
-            sendSafe({ type: 'outputTranscript', text: content.outputTranscription.text });
-          }
-
-          for (const part of content?.modelTurn?.parts ?? []) {
-            if (part.inlineData?.data) {
-              sendSafe({ type: 'audio', audio: part.inlineData.data });
-            }
-          }
-
-          if (content?.interrupted) sendSafe({ type: 'interrupted' });
-          if (content?.turnComplete) sendSafe({ type: 'turnComplete' });
-
-          if (message.toolCall?.functionCalls?.length) {
-            const responses = [];
-            for (const call of message.toolCall.functionCalls) {
-              const args = (call.args || {}) as Record<string, any>;
-              let toolResult: Record<string, any> = { ok: true };
-
-              if (call.name === 'navigate_to_page') {
-                const displayMode =
-                  args.displayMode === 'scroll_to_row' ? 'scroll_to_row' : 'full_view';
-                const openLightbox = Boolean(args.openLightbox);
-                const resolved = resolveRoute(
-                  String(args.route || 'home'),
-                  sessionSnapshot,
-                  args.marbleId ? String(args.marbleId) : undefined,
-                  args.searchQuery ? String(args.searchQuery) : undefined,
-                  displayMode,
-                  openLightbox,
-                  args.area ? String(args.area) : undefined
-                );
-                currentPath = resolved.url;
-                sendSafe({
-                  type: 'ui_action',
-                  action: 'navigate',
-                  url: resolved.url,
-                  labelUr: resolved.labelUr,
-                  labelEn: resolved.labelEn,
-                  guideTopic: resolved.guideTopic,
-                  scrollTarget: resolved.scrollTarget,
-                  focusCategory: resolved.focusCategory,
-                  openLightbox,
-                  shouldMinimizeDrawer: resolved.shouldMinimizeDrawer !== false,
-                });
-                toolResult = {
-                  navigated: true,
-                  url: resolved.url,
-                  pageUrdu: resolved.labelUr,
-                  pageEnglish: resolved.labelEn,
-                };
-              } else if (call.name === 'search_catalog') {
-                const res = searchCatalog(
-                  sessionSnapshot,
-                  args.query ? String(args.query) : undefined,
-                  args.category ? String(args.category) : undefined
-                );
-                if (res.marbles.length > 0) {
-                  sendSafe({
-                    type: 'ui_action',
-                    action: 'show_products',
-                    products: res.marbles.slice(0, 6).map((m) => ({
-                      id: m.id,
-                      name: m.name,
-                      materialType: m.materialType,
-                      origin: m.origin,
-                      imageUrl: m.imageUrl,
-                      priceRangePKR: m.priceRangePKR,
-                    })),
-                  });
-                }
-                if (res.serviceProviders.length > 0 || res.representatives.length > 0 || res.fixingMaterialsAndChemicals.length > 0) {
-                  sendSafe({
-                    type: 'ui_action',
-                    action: 'show_app_info',
-                    chemicals: res.fixingMaterialsAndChemicals.slice(0, 6),
-                    serviceProviders: res.serviceProviders.slice(0, 4),
-                    representatives: res.representatives.slice(0, 4),
-                  });
-                }
-                toolResult = res;
-              } else if (call.name === 'get_app_overview') {
-                const overview = getAppOverview(
-                  sessionSnapshot,
-                  args.scope ? String(args.scope) : 'all'
-                );
-                if (overview.serviceProviders || overview.representatives || overview.fixingMaterialsAndTools) {
-                  sendSafe({
-                    type: 'ui_action',
-                    action: 'show_app_info',
-                    chemicals: (overview.fixingMaterialsAndTools || []).slice(0, 6),
-                    serviceProviders: (overview.serviceProviders || []).slice(0, 4),
-                    representatives: (overview.representatives || []).slice(0, 4),
-                  });
-                }
-                toolResult = overview;
-              } else if (call.name === 'inspect_current_context') {
-                toolResult = {
-                  currentPath,
-                  currentLanguage,
-                  quotationCount,
-                  quotationTotalPKR: sessionSnapshot.quotationTotalPKR,
-                  quotationItems: sessionSnapshot.quotationItems,
-                  activeProduct: sessionSnapshot.activeProduct || null,
-                };
-              } else if (call.name === 'compare_materials') {
-                const names = Array.isArray(args.materialNames)
-                  ? args.materialNames.map(String)
-                  : [];
-                const area =
-                  typeof args.areaSqFt === 'number' && args.areaSqFt > 0
-                    ? args.areaSqFt
-                    : undefined;
-                const comparison = compareCatalogMaterials(sessionSnapshot, names, area);
-                sendSafe({
-                  type: 'ui_action',
-                  action: 'show_comparison',
-                  comparison,
-                });
-                if (args.openComparePage) {
-                  const firstId = comparison.items[0]?.id || 'ziarat-white';
-                  sendSafe({
-                    type: 'ui_action',
-                    action: 'navigate',
-                    url: `/order/${firstId}/compare`,
-                    labelUr: 'تمام مواد اور قیمتوں کا موازنہ',
-                    labelEn: 'Material Cost Comparison',
-                    guideTopic: 'compare',
-                  });
-                }
-                toolResult = comparison;
-              } else if (call.name === 'explain_calculator_or_comparison') {
-                const topic = String(args.topic || 'catalog');
-                sendSafe({ type: 'ui_action', action: 'show_guide', topic });
-                toolResult = { displayedGuideForTopic: topic, ok: true };
-              } else if (call.name === 'switch_app_language') {
-                const lang = String(args.language || 'ur') === 'en' ? 'en' : 'ur';
-                currentLanguage = lang;
-                sendSafe({ type: 'ui_action', action: 'set_language', language: lang });
-                toolResult = { switchedTo: lang };
-              }
-
-              responses.push({
-                id: call.id,
-                name: call.name,
-                response: toolResult,
-              });
-            }
-
-            try {
-              liveSession?.sendToolResponse({ functionResponses: responses });
-            } catch (toolErr) {
-              console.error('[LiveWS] sendToolResponse error:', toolErr);
-            }
-          }
-        },
-        onerror: (err: any) => {
-          console.error('[LiveWS] Gemini Live error:', err);
-          sendSafe({
-            type: 'error',
-            message: err?.message || 'Gemini Live connection error occurred.',
-          });
-        },
-        onclose: () => {
-          if (!isClosing) {
-            sendSafe({ type: 'closed' });
-          }
-        },
-      },
-    });
-    sendSafe({ type: 'ready' });
-    while (pendingClientMessages.length > 0) {
-      const queued = pendingClientMessages.shift();
-      if (queued) handleClientMessage(queued);
-    }
+    await connectUpstreamLive(false);
   } catch (err: any) {
+    cleanupClientConnection();
     console.error('[LiveWS] Failed connecting to gemini-3.8-live:', err);
     sendSafe({
       type: 'error',
@@ -1862,28 +2690,7 @@ ${fullSummary}
         'Could not connect to Gemini Live (gemini-3.8-live). Please verify your API key in Settings > Secrets.',
     });
     clientWs.close();
-    return;
   }
-
-  clientWs.on('close', () => {
-    isClosing = true;
-    try {
-      liveSession?.close();
-    } catch {
-      // ignore
-    }
-    liveSession = null;
-  });
-
-  clientWs.on('error', () => {
-    isClosing = true;
-    try {
-      liveSession?.close();
-    } catch {
-      // ignore
-    }
-    liveSession = null;
-  });
 });
 
 // ==========================================
@@ -1902,6 +2709,66 @@ adminWss.on('connection', async (clientWs: WebSocket) => {
     clientWs.close();
     return;
   }
+
+  let liveSession: Awaited<ReturnType<typeof ai.live.connect>> | null = null;
+  let isClosing = false;
+  let isUpstreamConnecting = false;
+  let upstreamRecoveryAttempts = 0;
+  const MAX_UPSTREAM_RECOVERIES = 3;
+  const pendingClientMessages: string[] = [];
+
+  const sendSafe = (payload: Record<string, unknown>) => {
+    if (clientWs.readyState === WebSocket.OPEN) {
+      try {
+        clientWs.send(JSON.stringify(payload));
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  let adminMessageHandler: (rawStr: string) => void = (rawStr: string) => {
+    try {
+      const quick = JSON.parse(rawStr);
+      if (quick?.type === 'ping') {
+        sendSafe({ type: 'pong', ts: Date.now() });
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    if (pendingClientMessages.length < 60) {
+      pendingClientMessages.push(rawStr);
+    }
+  };
+
+  clientWs.on('message', (raw) => {
+    adminMessageHandler(raw.toString());
+  });
+
+  const adminHeartbeat = setInterval(() => {
+    if (clientWs.readyState === WebSocket.OPEN) {
+      try {
+        clientWs.ping();
+      } catch {
+        // ignore
+      }
+    }
+  }, 15000);
+
+  const cleanupAdminWs = () => {
+    isClosing = true;
+    clearInterval(adminHeartbeat);
+    try {
+      liveSession?.close();
+    } catch {
+      // ignore
+    }
+    liveSession = null;
+  };
+
+  clientWs.on('close', cleanupAdminWs);
+  clientWs.on('error', cleanupAdminWs);
 
   const ai = new GoogleGenAI({
     apiKey,
@@ -1927,15 +2794,6 @@ adminWss.on('connection', async (clientWs: WebSocket) => {
     buildRatesSummary: {},
     dailyRates: {},
     currentAdminPath: '/dashboard',
-  };
-
-  let liveSession: Awaited<ReturnType<typeof ai.live.connect>> | null = null;
-  let isClosing = false;
-
-  const sendSafe = (payload: Record<string, unknown>) => {
-    if (clientWs.readyState === WebSocket.OPEN) {
-      clientWs.send(JSON.stringify(payload));
-    }
   };
 
   const buildAdminOverview = () => {
@@ -2096,8 +2954,6 @@ CORE RESPONSIBILITIES & FULL-APP AUTHORITY:
    - To make ANY database change, call \`propose_admin_action\` with exact IDs and payloadJson (and if your popup is minimized, also maximize so the Confirmation Card is clearly visible!). Tell the admin: "میں نے تبدیلی کا کارڈ سامنے بھیج دیا ہے، براہ کرم تائید (Confirm) کا بٹن دبا دیں۔"
 `;
 
-  const pendingClientMessages: string[] = [];
-
   const mergeAdminSync = (payload: Record<string, any>) => {
     if (Array.isArray(payload.orders)) adminState.orders = payload.orders;
     if (Array.isArray(payload.marbles)) adminState.marbles = payload.marbles;
@@ -2115,24 +2971,43 @@ CORE RESPONSIBILITIES & FULL-APP AUTHORITY:
   };
 
   const handleClientMessage = (rawStr: string) => {
-    if (!liveSession) {
-      pendingClientMessages.push(rawStr);
-      return;
-    }
     try {
       const msg = JSON.parse(rawStr);
 
-      if (msg.type === 'audio' && typeof msg.audio === 'string') {
-        liveSession.sendRealtimeInput({
-          audio: {
-            data: msg.audio,
-            mimeType: 'audio/pcm;rate=16000',
-          },
-        });
+      if (msg.type === 'ping') {
+        sendSafe({ type: 'pong', ts: Date.now() });
+        return;
+      }
+
+      if (!liveSession) {
+        if (msg.type !== 'audio' && pendingClientMessages.length < 40) {
+          pendingClientMessages.push(rawStr);
+        }
+        return;
+      }
+
+      if (msg.type === 'audio') {
+        const audioData = typeof msg.audio === 'string' ? msg.audio : typeof msg.data === 'string' ? msg.data : '';
+        if (audioData) {
+          try {
+            liveSession.sendRealtimeInput({
+              audio: {
+                data: audioData,
+                mimeType: 'audio/pcm;rate=16000',
+              },
+            });
+          } catch (sendErr) {
+            console.warn('[AdminLiveWS] sendRealtimeInput skipped:', sendErr);
+          }
+        }
       } else if (msg.type === 'init') {
         if (msg.adminState) mergeAdminSync(msg.adminState);
         if (typeof msg.currentAdminPath === 'string') {
           adminState.currentAdminPath = msg.currentAdminPath;
+        }
+        if (msg.isReconnect === true) {
+          upstreamRecoveryAttempts = 0;
+          return;
         }
         const ov = buildAdminOverview();
         const initialCommand = typeof msg.initialCommand === 'string' ? msg.initialCommand.trim() : '';
@@ -2140,19 +3015,27 @@ CORE RESPONSIBILITIES & FULL-APP AUTHORITY:
           ? `Admin opened Live Supervisor on "${adminState.currentAdminPath}". Current summary: ${ov.pendingOrdersCount} pending orders, ${ov.outOfStockItems.length} out-of-stock items, ${ov.limitedStockItems.length} limited-stock items, ${ov.pendingSupplierRateRequestsCount} pending supplier requests. Admin clicked/asked: "${initialCommand}". Immediately call the relevant tool and respond crisply in Urdu.`
           : `Admin just started the Live Supervisor on "${adminState.currentAdminPath}". Greet the admin warmly in Urdu ("السلام علیکم سر! ایڈمن سپروائزر حاضر ہے..."), give an instant crisp 2-sentence operational briefing (${ov.pendingOrdersCount} پینڈنگ آرڈرز، ${ov.outOfStockItems.length} آؤٹ آف اسٹاک آئٹمز، ${ov.pendingSupplierRateRequestsCount} سپلائر درخواستیں), and ask what you should check or update first.`;
 
-        liveSession.sendClientContent({
-          turns: [{ role: 'user', parts: [{ text: promptText }] }],
-          turnComplete: true,
-        });
+        try {
+          liveSession.sendClientContent({
+            turns: [{ role: 'user', parts: [{ text: promptText }] }],
+            turnComplete: true,
+          });
+        } catch (sendErr) {
+          console.warn('[AdminLiveWS] init sendClientContent error:', sendErr);
+        }
       } else if (msg.type === 'admin_sync' && msg.adminState) {
         mergeAdminSync(msg.adminState);
       } else if (msg.type === 'page_context' && typeof msg.currentAdminPath === 'string') {
         adminState.currentAdminPath = msg.currentAdminPath;
       } else if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
-        liveSession.sendClientContent({
-          turns: [{ role: 'user', parts: [{ text: msg.text.trim() }] }],
-          turnComplete: true,
-        });
+        try {
+          liveSession.sendClientContent({
+            turns: [{ role: 'user', parts: [{ text: msg.text.trim() }] }],
+            turnComplete: true,
+          });
+        } catch (sendErr) {
+          console.warn('[AdminLiveWS] text sendClientContent error:', sendErr);
+        }
       } else if (msg.type === 'new_order_alert' && msg.order) {
         const order = msg.order as AdminOrderSummary;
         const exists = adminState.orders.some((o) => o.id === order.id);
@@ -2166,179 +3049,174 @@ CORE RESPONSIBILITIES & FULL-APP AUTHORITY:
           orders: [order, ...adminState.orders.filter((o) => o.id !== order.id).slice(0, 4)],
         });
 
-        liveSession.sendClientContent({
-          turns: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `URGENT REAL-TIME SYSTEM ALERT: A brand new customer order just arrived! Order ID: #${order.id}, Customer: ${order.customerName}, Stone/Item: ${order.marbleName}, Quantity: ${order.quantity || 0} sq.ft, Total: PKR ${Number(order.totalPrice || 0).toLocaleString()}, Status: ${order.status}. Speak IMMEDIATELY in Urdu to alert the admin about this new order and ask if they want to mark it "In Progress" or open the Orders page.`,
-                },
-              ],
-            },
-          ],
-          turnComplete: true,
-        });
+        try {
+          liveSession.sendClientContent({
+            turns: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `URGENT REAL-TIME SYSTEM ALERT: A brand new customer order just arrived! Order ID: #${order.id}, Customer: ${order.customerName}, Stone/Item: ${order.marbleName}, Quantity: ${order.quantity || 0} sq.ft, Total: PKR ${Number(order.totalPrice || 0).toLocaleString()}, Status: ${order.status}. Speak IMMEDIATELY in Urdu to alert the admin about this new order and ask if they want to mark it "In Progress" or open the Orders page.`,
+                  },
+                ],
+              },
+            ],
+            turnComplete: true,
+          });
+        } catch (sendErr) {
+          console.warn('[AdminLiveWS] new_order_alert sendClientContent error:', sendErr);
+        }
       } else if (msg.type === 'action_completed') {
         const statusWord = msg.confirmed ? 'CONFIRMED & SAVED' : 'CANCELLED';
-        liveSession.sendClientContent({
-          turns: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `System feedback: The admin ${statusWord} the proposed action (${msg.actionType || 'action'}). ${msg.message || ''}. Briefly acknowledge this to the admin in Urdu in 1 short sentence.`,
-                },
-              ],
-            },
-          ],
-          turnComplete: true,
-        });
+        try {
+          liveSession.sendClientContent({
+            turns: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `System feedback: The admin ${statusWord} the proposed action (${msg.actionType || 'action'}). ${msg.message || ''}. Briefly acknowledge this to the admin in Urdu in 1 short sentence.`,
+                  },
+                ],
+              },
+            ],
+            turnComplete: true,
+          });
+        } catch (sendErr) {
+          console.warn('[AdminLiveWS] action_completed sendClientContent error:', sendErr);
+        }
       }
     } catch (err) {
       console.warn('[AdminLiveWS] Invalid client message:', err);
     }
   };
 
-  clientWs.on('message', (raw) => {
-    handleClientMessage(raw.toString());
-  });
+  adminMessageHandler = handleClientMessage;
 
-  try {
-    liveSession = await ai.live.connect({
-      model: 'gemini-3.8-live',
-      config: {
-        responseModalities: [Modality.AUDIO],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: 'Puck' },
+  const connectAdminUpstream = async (isRecovery: boolean) => {
+    if (isClosing || clientWs.readyState !== WebSocket.OPEN || isUpstreamConnecting) return;
+    isUpstreamConnecting = true;
+    try {
+      const session = await ai.live.connect({
+        model: 'gemini-3.8-live',
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: 'Puck' },
+            },
           },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          systemInstruction: isRecovery
+            ? `${adminSystemInstruction}\n\n(Seamless session recovery — stay silently ready and continue listening without repeating a greeting.)`
+            : adminSystemInstruction,
+          tools: [
+            {
+              functionDeclarations: [
+                adminGetOverviewTool,
+                adminQueryOrdersTool,
+                adminQueryInventoryTool,
+                adminProposeActionTool,
+                adminNavigateTool,
+                adminControlPanelTool,
+              ],
+            },
+          ],
         },
-        inputAudioTranscription: {},
-        outputAudioTranscription: {},
-        systemInstruction: adminSystemInstruction,
-        tools: [
-          {
-            functionDeclarations: [
-              adminGetOverviewTool,
-              adminQueryOrdersTool,
-              adminQueryInventoryTool,
-              adminProposeActionTool,
-              adminNavigateTool,
-              adminControlPanelTool,
-            ],
-          },
-        ],
-      },
-      callbacks: {
-        onmessage: (message: LiveServerMessage) => {
-          const content = message.serverContent;
+        callbacks: {
+          onmessage: (message: LiveServerMessage) => {
+            if (isClosing) return;
+            const content = message.serverContent;
 
-          if (content?.inputTranscription?.text) {
-            sendSafe({ type: 'inputTranscript', text: content.inputTranscription.text });
-          }
-          if (content?.outputTranscription?.text) {
-            sendSafe({ type: 'outputTranscript', text: content.outputTranscription.text });
-          }
-
-          for (const part of content?.modelTurn?.parts ?? []) {
-            if (part.inlineData?.data) {
-              sendSafe({ type: 'audio', audio: part.inlineData.data });
+            if (content?.inputTranscription?.text) {
+              sendSafe({ type: 'inputTranscript', text: content.inputTranscription.text });
             }
-          }
+            if (content?.outputTranscription?.text) {
+              sendSafe({ type: 'outputTranscript', text: content.outputTranscription.text });
+            }
 
-          if (content?.interrupted) sendSafe({ type: 'interrupted' });
-          if (content?.turnComplete) sendSafe({ type: 'turnComplete' });
+            for (const part of content?.modelTurn?.parts ?? []) {
+              if (part.inlineData?.data) {
+                sendSafe({ type: 'audio', audio: part.inlineData.data });
+              }
+            }
 
-          if (message.toolCall?.functionCalls?.length) {
-            const responses = [];
-            for (const call of message.toolCall.functionCalls) {
-              const args = (call.args || {}) as Record<string, any>;
-              let toolResult: Record<string, any> = { ok: true };
+            if (content?.interrupted) sendSafe({ type: 'interrupted' });
+            if (content?.turnComplete) sendSafe({ type: 'turnComplete' });
 
-              if (call.name === 'get_admin_overview') {
-                toolResult = buildAdminOverview();
-              } else if (call.name === 'query_orders') {
-                const res = queryAdminOrders(
-                  args.statusFilter ? String(args.statusFilter) : undefined,
-                  args.query ? String(args.query) : undefined
-                );
-                sendSafe({
-                  type: 'ui_action',
-                  action: 'show_orders',
-                  orders: res.orders,
-                });
-                toolResult = res;
-              } else if (call.name === 'query_inventory') {
-                const res = queryAdminInventory(
-                  args.filter ? String(args.filter) : undefined,
-                  args.query ? String(args.query) : undefined
-                );
-                sendSafe({
-                  type: 'ui_action',
-                  action: 'show_stock_items',
-                  items: res.items,
-                });
-                toolResult = res;
-              } else if (call.name === 'propose_admin_action') {
-                let parsedPayload: Record<string, any> = {};
-                try {
-                  parsedPayload =
-                    typeof args.payloadJson === 'string'
-                      ? JSON.parse(args.payloadJson)
-                      : args.payloadJson || {};
-                } catch {
-                  parsedPayload = {};
-                }
-                const proposal = {
-                  actionType: String(args.actionType || 'UPDATE_STOCK_STATUS'),
-                  title: String(args.title || 'تبدیلی کی تصدیق'),
-                  description: String(args.description || ''),
-                  targetId: args.targetId ? String(args.targetId) : undefined,
-                  targetName: args.targetName ? String(args.targetName) : undefined,
-                  previousValue: args.previousValue ? String(args.previousValue) : undefined,
-                  newValue: args.newValue ? String(args.newValue) : undefined,
-                  badgeLabel: args.badgeLabel ? String(args.badgeLabel) : String(args.actionType || 'Admin Action'),
-                  payload: parsedPayload,
-                };
-                sendSafe({
-                  type: 'ui_action',
-                  action: 'propose_action',
-                  proposal,
-                  maximizePopup: true,
-                });
-                toolResult = {
-                  proposed: true,
-                  note: 'Interactive confirmation card displayed to admin. Wait for admin to press Confirm before claiming change is live.',
-                };
-              } else if (call.name === 'navigate_admin_page') {
-                const target = resolveAdminRoute(
-                  String(args.route || 'dashboard'),
-                  adminState,
-                  args.path ? String(args.path) : undefined,
-                  args.searchQuery ? String(args.searchQuery) : undefined,
-                  args.marbleId ? String(args.marbleId) : undefined
-                );
-                const minimizePopup = args.minimizePopup !== false;
-                adminState.currentAdminPath = target.url;
-                sendSafe({
-                  type: 'ui_action',
-                  action: 'navigate',
-                  url: target.url,
-                  labelUr: target.labelUr,
-                  labelEn: target.labelEn,
-                  minimizePopup,
-                });
-                toolResult = { navigated: true, minimizePopup, ...target };
-              } else if (call.name === 'control_supervisor_panel') {
-                const panelAction = String(args.action || 'minimize').toLowerCase();
-                if (args.navigateTo) {
-                  const navStr = String(args.navigateTo).trim();
-                  const target = resolveAdminRoute(
-                    navStr.startsWith('/') ? 'dashboard' : navStr,
-                    adminState,
-                    navStr.startsWith('/') ? navStr : undefined
+            if (message.toolCall?.functionCalls?.length) {
+              const responses = [];
+              for (const call of message.toolCall.functionCalls) {
+                const args = (call.args || {}) as Record<string, any>;
+                let toolResult: Record<string, any> = { ok: true };
+
+                if (call.name === 'get_admin_overview') {
+                  toolResult = buildAdminOverview();
+                } else if (call.name === 'query_orders') {
+                  const res = queryAdminOrders(
+                    args.statusFilter ? String(args.statusFilter) : undefined,
+                    args.query ? String(args.query) : undefined
                   );
+                  sendSafe({
+                    type: 'ui_action',
+                    action: 'show_orders',
+                    orders: res.orders,
+                  });
+                  toolResult = res;
+                } else if (call.name === 'query_inventory') {
+                  const res = queryAdminInventory(
+                    args.filter ? String(args.filter) : undefined,
+                    args.query ? String(args.query) : undefined
+                  );
+                  sendSafe({
+                    type: 'ui_action',
+                    action: 'show_stock_items',
+                    items: res.items,
+                  });
+                  toolResult = res;
+                } else if (call.name === 'propose_admin_action') {
+                  let parsedPayload: Record<string, any> = {};
+                  try {
+                    parsedPayload =
+                      typeof args.payloadJson === 'string'
+                        ? JSON.parse(args.payloadJson)
+                        : args.payloadJson || {};
+                  } catch {
+                    parsedPayload = {};
+                  }
+                  const proposal = {
+                    actionType: String(args.actionType || 'UPDATE_STOCK_STATUS'),
+                    title: String(args.title || 'تبدیلی کی تصدیق'),
+                    description: String(args.description || ''),
+                    targetId: args.targetId ? String(args.targetId) : undefined,
+                    targetName: args.targetName ? String(args.targetName) : undefined,
+                    previousValue: args.previousValue ? String(args.previousValue) : undefined,
+                    newValue: args.newValue ? String(args.newValue) : undefined,
+                    badgeLabel: args.badgeLabel
+                      ? String(args.badgeLabel)
+                      : String(args.actionType || 'Admin Action'),
+                    payload: parsedPayload,
+                  };
+                  sendSafe({
+                    type: 'ui_action',
+                    action: 'propose_action',
+                    proposal,
+                    maximizePopup: true,
+                  });
+                  toolResult = {
+                    proposed: true,
+                    note: 'Interactive confirmation card displayed to admin. Wait for admin to press Confirm before claiming change is live.',
+                  };
+                } else if (call.name === 'navigate_admin_page') {
+                  const target = resolveAdminRoute(
+                    String(args.route || 'dashboard'),
+                    adminState,
+                    args.path ? String(args.path) : undefined,
+                    args.searchQuery ? String(args.searchQuery) : undefined,
+                    args.marbleId ? String(args.marbleId) : undefined
+                  );
+                  const minimizePopup = args.minimizePopup !== false;
                   adminState.currentAdminPath = target.url;
                   sendSafe({
                     type: 'ui_action',
@@ -2346,59 +3224,111 @@ CORE RESPONSIBILITIES & FULL-APP AUTHORITY:
                     url: target.url,
                     labelUr: target.labelUr,
                     labelEn: target.labelEn,
-                    minimizePopup: panelAction === 'minimize',
+                    minimizePopup,
                   });
+                  toolResult = { navigated: true, minimizePopup, ...target };
+                } else if (call.name === 'control_supervisor_panel') {
+                  const panelAction = String(args.action || 'minimize').toLowerCase();
+                  if (args.navigateTo) {
+                    const navStr = String(args.navigateTo).trim();
+                    const target = resolveAdminRoute(
+                      navStr.startsWith('/') ? 'dashboard' : navStr,
+                      adminState,
+                      navStr.startsWith('/') ? navStr : undefined
+                    );
+                    adminState.currentAdminPath = target.url;
+                    sendSafe({
+                      type: 'ui_action',
+                      action: 'navigate',
+                      url: target.url,
+                      labelUr: target.labelUr,
+                      labelEn: target.labelEn,
+                      minimizePopup: panelAction === 'minimize',
+                    });
+                  }
+                  sendSafe({
+                    type: 'ui_action',
+                    action:
+                      panelAction === 'maximize'
+                        ? 'maximize_panel'
+                        : panelAction === 'toggle'
+                          ? 'toggle_panel'
+                          : 'minimize_panel',
+                  });
+                  toolResult = {
+                    ok: true,
+                    panelState: panelAction,
+                    currentPath: adminState.currentAdminPath,
+                  };
                 }
-                sendSafe({
-                  type: 'ui_action',
-                  action:
-                    panelAction === 'maximize'
-                      ? 'maximize_panel'
-                      : panelAction === 'toggle'
-                      ? 'toggle_panel'
-                      : 'minimize_panel',
+
+                responses.push({
+                  id: call.id,
+                  name: call.name,
+                  response: toolResult,
                 });
-                toolResult = {
-                  ok: true,
-                  panelState: panelAction,
-                  currentPath: adminState.currentAdminPath,
-                };
               }
 
-              responses.push({
-                id: call.id,
-                name: call.name,
-                response: toolResult,
-              });
+              try {
+                liveSession?.sendToolResponse({ functionResponses: responses });
+              } catch (toolErr) {
+                console.error('[AdminLiveWS] sendToolResponse error:', toolErr);
+              }
             }
+          },
+          onerror: (err: any) => {
+            console.error('[AdminLiveWS] Gemini Live error:', err);
+          },
+          onclose: (ev: any) => {
+            console.log('[AdminLiveWS] Gemini Live session closed:', ev?.code, ev?.reason || '');
+            if (liveSession === session) {
+              liveSession = null;
+            }
+            if (isClosing || clientWs.readyState !== WebSocket.OPEN) return;
 
-            try {
-              liveSession?.sendToolResponse({ functionResponses: responses });
-            } catch (toolErr) {
-              console.error('[AdminLiveWS] sendToolResponse error:', toolErr);
+            if (upstreamRecoveryAttempts < MAX_UPSTREAM_RECOVERIES) {
+              upstreamRecoveryAttempts += 1;
+              sendSafe({ type: 'reconnecting', attempt: upstreamRecoveryAttempts });
+              setTimeout(() => {
+                connectAdminUpstream(true).catch(() => {
+                  sendSafe({ type: 'closed' });
+                });
+              }, 350);
+              return;
             }
-          }
-        },
-        onerror: (err: any) => {
-          console.error('[AdminLiveWS] Gemini Live error:', err);
-          sendSafe({
-            type: 'error',
-            message: err?.message || 'Admin Live Supervisor error occurred.',
-          });
-        },
-        onclose: () => {
-          if (!isClosing) {
             sendSafe({ type: 'closed' });
-          }
+          },
         },
-      },
-    });
-    sendSafe({ type: 'ready' });
-    while (pendingClientMessages.length > 0) {
-      const queued = pendingClientMessages.shift();
-      if (queued) handleClientMessage(queued);
+      });
+
+      if (isClosing || clientWs.readyState !== WebSocket.OPEN) {
+        try {
+          session.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      liveSession = session;
+      if (isRecovery) {
+        sendSafe({ type: 'reconnected' });
+      } else {
+        sendSafe({ type: 'ready' });
+      }
+      while (pendingClientMessages.length > 0 && liveSession) {
+        const queued = pendingClientMessages.shift();
+        if (queued) handleClientMessage(queued);
+      }
+    } finally {
+      isUpstreamConnecting = false;
     }
+  };
+
+  try {
+    await connectAdminUpstream(false);
   } catch (err: any) {
+    cleanupAdminWs();
     console.error('[AdminLiveWS] Failed connecting to gemini-3.8-live:', err);
     sendSafe({
       type: 'error',
@@ -2407,28 +3337,7 @@ CORE RESPONSIBILITIES & FULL-APP AUTHORITY:
         'Could not connect to Gemini Live (gemini-3.8-live). Please verify your API key in Settings > Secrets.',
     });
     clientWs.close();
-    return;
   }
-
-  clientWs.on('close', () => {
-    isClosing = true;
-    try {
-      liveSession?.close();
-    } catch {
-      // ignore
-    }
-    liveSession = null;
-  });
-
-  clientWs.on('error', () => {
-    isClosing = true;
-    try {
-      liveSession?.close();
-    } catch {
-      // ignore
-    }
-    liveSession = null;
-  });
 });
 
 server.listen(port, hostname, () => {

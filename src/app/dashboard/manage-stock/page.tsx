@@ -58,6 +58,7 @@ import {
   rejectSupplierApplication,
   recordProductPriceHistory
 } from '@/lib/admin-actions';
+import { isToolOrChemicalCategory } from '@/lib/data';
 import { SupplierRateSheetMatrix } from '@/components/supplier-rate-sheet-matrix';
 import { PriceHistoryModal, type PriceHistoryTargetProduct } from '@/components/price-history-modal';
 import type { Marble, FixingMaterial } from '@/lib/types';
@@ -1169,8 +1170,9 @@ export default function ManageStockPage() {
   }[] => {
     const list: any[] = [];
 
-    // Marbles
+    // Marbles (strictly exclude Tools & Marble Chemicals)
     marbles.forEach(m => {
+      if (isToolOrChemicalCategory(m.materialType) || isToolOrChemicalCategory(m.category)) return;
       const fallbackUrl = `https://placehold.co/300?text=${encodeURIComponent(m.name)}`;
       const imageUrl = (m.imageUrl && m.imageUrl.trim() !== '') ? m.imageUrl : fallbackUrl;
       const availability = (m as any).stockStatus || ((m as any).inStock !== false ? 'in_stock' : 'out_of_stock');

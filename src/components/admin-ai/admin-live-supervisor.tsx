@@ -259,12 +259,16 @@ export function AdminLiveSupervisor({
   const wsRef = useRef<WebSocket | null>(null);
   const inputAudioCtxRef = useRef<AudioContext | null>(null);
   const outputAudioCtxRef = useRef<AudioContext | null>(null);
+  const mediaSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const silentGainRef = useRef<GainNode | null>(null);
+  const keepaliveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const nextStartTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const isMutedRef = useRef<boolean>(false);
   const isConnectedRef = useRef<boolean>(false);
+  const userEndedRef = useRef<boolean>(false);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const pathnameRef = useRef(pathname);
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
@@ -513,8 +517,23 @@ export function AdminLiveSupervisor({
   }, []);
 
   const cleanupSession = useCallback(() => {
+    userEndedRef.current = true;
     isConnectedRef.current = false;
     stopAudioPlayback();
+
+    if (keepaliveTimerRef.current) {
+      clearInterval(keepaliveTimerRef.current);
+      keepaliveTimerRef.current = null;
+    }
+
+    if (mediaSourceRef.current) {
+      try {
+        mediaSourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      mediaSourceRef.current = null;
+    }
 
     if (processorRef.current) {
       try {
@@ -523,6 +542,15 @@ export function AdminLiveSupervisor({
         // ignore
       }
       processorRef.current = null;
+    }
+
+    if (silentGainRef.current) {
+      try {
+        silentGainRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      silentGainRef.current = null;
     }
 
     if (mediaStreamRef.current) {
@@ -542,6 +570,7 @@ export function AdminLiveSupervisor({
 
     if (wsRef.current) {
       try {
+        wsRef.current.onclose = null;
         wsRef.current.close();
       } catch {
         // ignore
@@ -628,27 +657,36 @@ export function AdminLiveSupervisor({
         return;
       }
 
+      userEndedRef.current = false;
       setErrorMessage(null);
       setStatus('connecting');
       setUnreadAlerts(0);
 
       try {
-        const OutputAudioCtx =
+        const AudioCtxCtor =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!OutputAudioCtx) {
+        if (!AudioCtxCtor) {
           throw new Error('Audio playback is not supported in this browser.');
         }
         let outCtx: AudioContext;
         try {
-          outCtx = new OutputAudioCtx({ sampleRate: 24000 });
+          outCtx = new AudioCtxCtor({ sampleRate: 24000 });
         } catch {
-          outCtx = new OutputAudioCtx();
+          outCtx = new AudioCtxCtor();
         }
-        if (outCtx.state === 'suspended') {
-          await outCtx.resume().catch(() => {});
+        let inCtx: AudioContext;
+        try {
+          inCtx = new AudioCtxCtor({ sampleRate: 16000 });
+        } catch {
+          inCtx = new AudioCtxCtor();
         }
+        await Promise.all([
+          outCtx.state === 'suspended' ? outCtx.resume().catch(() => {}) : Promise.resolve(),
+          inCtx.state === 'suspended' ? inCtx.resume().catch(() => {}) : Promise.resolve(),
+        ]);
         outputAudioCtxRef.current = outCtx;
+        inputAudioCtxRef.current = inCtx;
         nextStartTimeRef.current = 0;
 
         let micStream: MediaStream | null = null;
@@ -675,6 +713,12 @@ export function AdminLiveSupervisor({
         ws.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data);
+            if (msg.type === 'pong' || msg.type === 'reconnecting' || msg.type === 'reconnected') {
+              if (msg.type === 'reconnected' && inputAudioCtxRef.current?.state === 'suspended') {
+                inputAudioCtxRef.current.resume().catch(() => {});
+              }
+              return;
+            }
 
             if (msg.type === 'ready') {
               isConnectedRef.current = true;
@@ -691,34 +735,52 @@ export function AdminLiveSupervisor({
 
               syncFullAdminContext();
 
+              if (keepaliveTimerRef.current) clearInterval(keepaliveTimerRef.current);
+              keepaliveTimerRef.current = setInterval(() => {
+                if (ws.readyState === WebSocket.OPEN) {
+                  try {
+                    ws.send(JSON.stringify({ type: 'ping' }));
+                  } catch {
+                    // ignore
+                  }
+                }
+              }, 15000);
+
               if (micStream) {
                 try {
-                  const InputAudioCtx =
-                    window.AudioContext ||
-                    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-                  let inCtx: AudioContext;
-                  try {
-                    inCtx = new InputAudioCtx({ sampleRate: 16000 });
-                  } catch {
-                    inCtx = new InputAudioCtx();
+                  const activeInCtx = inputAudioCtxRef.current || inCtx;
+                  if (activeInCtx.state === 'suspended') {
+                    activeInCtx.resume().catch(() => {});
                   }
-                  inputAudioCtxRef.current = inCtx;
 
-                  const source = inCtx.createMediaStreamSource(micStream);
-                  const processor = inCtx.createScriptProcessor(4096, 1, 1);
+                  const source = activeInCtx.createMediaStreamSource(micStream);
+                  const processor = activeInCtx.createScriptProcessor(4096, 1, 1);
+                  const silentGain = activeInCtx.createGain();
+                  silentGain.gain.value = 0;
+
+                  mediaSourceRef.current = source;
                   processorRef.current = processor;
+                  silentGainRef.current = silentGain;
 
                   source.connect(processor);
-                  processor.connect(inCtx.destination);
+                  processor.connect(silentGain);
+                  silentGain.connect(activeInCtx.destination);
 
                   processor.onaudioprocess = (e) => {
                     if (!isConnectedRef.current || isMutedRef.current) return;
                     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+                    if (activeInCtx.state === 'suspended') {
+                      activeInCtx.resume().catch(() => {});
+                    }
 
                     const rawChannel = e.inputBuffer.getChannelData(0);
-                    const downsampled = downsampleFloat32To16k(rawChannel, inCtx.sampleRate);
+                    const downsampled = downsampleFloat32To16k(rawChannel, activeInCtx.sampleRate);
                     const base64 = float32ToPcm16Base64(downsampled);
-                    wsRef.current.send(JSON.stringify({ type: 'audio', audio: base64 }));
+                    try {
+                      wsRef.current.send(JSON.stringify({ type: 'audio', audio: base64 }));
+                    } catch {
+                      // ignore
+                    }
                   };
                 } catch {
                   setMicAvailable(false);
@@ -726,6 +788,10 @@ export function AdminLiveSupervisor({
               }
             } else if (msg.type === 'audio' && msg.audio) {
               playPcm24kChunk(msg.audio);
+            } else if (msg.type === 'turnComplete') {
+              if (inputAudioCtxRef.current?.state === 'suspended') {
+                inputAudioCtxRef.current.resume().catch(() => {});
+              }
             } else if (msg.type === 'interrupted') {
               stopAudioPlayback();
             } else if (msg.type === 'inputTranscript' && msg.text) {

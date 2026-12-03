@@ -86,6 +86,7 @@ function ProductsContent() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStoneType, setSelectedStoneType] = useState('All');
   const [selectedToolChemicalType, setSelectedToolChemicalType] = useState('All');
+  const [visibleCount, setVisibleCount] = useState(24);
 
   useEffect(() => {
     const tabParam = searchParams.get('tab');
@@ -93,6 +94,10 @@ function ProductsContent() {
       setActiveCategory(tabParam);
     }
   }, [searchParams]);
+
+  useEffect(() => {
+    setVisibleCount(24);
+  }, [activeCategory, searchQuery, selectedStoneType, selectedToolChemicalType]);
 
   // Popup Detail States
   const [selectedMarble, setSelectedMarble] = useState<Marble | null>(null);
@@ -122,16 +127,19 @@ function ProductsContent() {
     async function loadAllData(showLoading = false) {
       if (showLoading) setIsLoading(true);
       try {
-        const [marblesData, fixingData, providersData] = await Promise.all([
-          getMarbles(),
-          getFixingMaterials(),
-          getServiceProviders()
+        const [marblesData, fixingData] = await Promise.all([
+          getMarbles().catch(() => []),
+          getFixingMaterials().catch(() => []),
         ]);
         if (marblesData?.length) setMarbles(marblesData);
         if (fixingData?.length) setFixingMaterials(fixingData);
-        if (providersData?.length) {
-          setServiceProviders(providersData.filter(p => p.status === 'active'));
-        }
+        getServiceProviders()
+          .then((providersData) => {
+            if (providersData?.length) {
+              setServiceProviders(providersData.filter(p => p.status === 'active'));
+            }
+          })
+          .catch(() => {});
       } catch (e) {
         console.error("Failed to load catalog data", e);
       } finally {
@@ -409,28 +417,62 @@ function ProductsContent() {
               <>
                 {/* 1. Stone Catalog */}
                 {activeCategory === 'stone' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
-                    {filteredStones.map((marble) => (
-                      <MarbleCard 
-                        key={marble.id} 
-                        marble={marble} 
-                        onImageClick={handleMarbleClick}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8 [content-visibility:auto] [contain-intrinsic-size:1200px]">
+                      {filteredStones.slice(0, visibleCount).map((marble) => (
+                        <MarbleCard 
+                          key={marble.id} 
+                          marble={marble} 
+                          onImageClick={handleMarbleClick}
+                        />
+                      ))}
+                    </div>
+                    {filteredStones.length > visibleCount && (
+                      <div className="mt-10 flex justify-center">
+                        <Button
+                          type="button"
+                          size="lg"
+                          variant="outline"
+                          onClick={() => setVisibleCount((prev) => prev + 24)}
+                          className="rounded-full px-8 font-bold border-primary/40 hover:bg-primary hover:text-primary-foreground transition-all shadow-sm"
+                        >
+                          {language === 'ur'
+                            ? `مزید پتھر دیکھیں (${filteredStones.length - visibleCount} باقی)`
+                            : `Load More Stones (${filteredStones.length - visibleCount} remaining)`}
+                        </Button>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {/* 3. Tools & Chemicals Catalog */}
                 {activeCategory === 'tool_chemical' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
-                    {filteredToolsAndChemicals.map((material) => (
-                      <FixingMaterialCard 
-                        key={material.id} 
-                        material={material} 
-                        onImageClick={handleFixingMaterialClick}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8 [content-visibility:auto] [contain-intrinsic-size:800px]">
+                      {filteredToolsAndChemicals.slice(0, visibleCount).map((material) => (
+                        <FixingMaterialCard 
+                          key={material.id} 
+                          material={material} 
+                          onImageClick={handleFixingMaterialClick}
+                        />
+                      ))}
+                    </div>
+                    {filteredToolsAndChemicals.length > visibleCount && (
+                      <div className="mt-10 flex justify-center">
+                        <Button
+                          type="button"
+                          size="lg"
+                          variant="outline"
+                          onClick={() => setVisibleCount((prev) => prev + 24)}
+                          className="rounded-full px-8 font-bold border-primary/40 hover:bg-primary hover:text-primary-foreground transition-all shadow-sm"
+                        >
+                          {language === 'ur'
+                            ? `مزید مٹیریل دیکھیں (${filteredToolsAndChemicals.length - visibleCount} باقی)`
+                            : `Load More Supplies (${filteredToolsAndChemicals.length - visibleCount} remaining)`}
+                        </Button>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {/* 4. Service Providers / Businesses Catalog */}

@@ -133,30 +133,33 @@ export default function RootLayout({
 
                 var origStringify = JSON.stringify;
                 JSON.stringify = function(value, replacer, space) {
-                  var cache = new WeakSet();
-                  var safeReplacer = function(k, v) {
-                    if (typeof v === 'object' && v !== null) {
-                      if (typeof Node !== 'undefined' && v instanceof Node) {
-                        return '[HTML ' + (v.nodeName || 'Element') + ']';
-                      }
-                      if (typeof Window !== 'undefined' && v instanceof Window) {
-                        return '[Window]';
-                      }
-                      if (cache.has(v)) {
-                        return '[Circular]';
-                      }
-                      cache.add(v);
-                    }
-                    if (typeof replacer === 'function') {
-                      return replacer(k, v);
-                    }
-                    return v;
-                  };
-
                   try {
-                    return origStringify(value, safeReplacer, space);
+                    return origStringify(value, replacer, space);
                   } catch (e) {
-                    return '"[Unserializable]"';
+                    var cache = new WeakSet();
+                    var safeReplacer = function(k, v) {
+                      if (typeof v === 'object' && v !== null) {
+                        if (typeof Node !== 'undefined' && v instanceof Node) {
+                          return '[HTML ' + (v.nodeName || 'Element') + ']';
+                        }
+                        if (typeof Window !== 'undefined' && v instanceof Window) {
+                          return '[Window]';
+                        }
+                        if (cache.has(v)) {
+                          return '[Circular]';
+                        }
+                        cache.add(v);
+                      }
+                      if (typeof replacer === 'function') {
+                        return replacer(k, v);
+                      }
+                      return v;
+                    };
+                    try {
+                      return origStringify(value, safeReplacer, space);
+                    } catch (err2) {
+                      return '"[Unserializable]"';
+                    }
                   }
                 };
               })();
@@ -169,6 +172,8 @@ export default function RootLayout({
           href="https://fonts.gstatic.com"
           crossOrigin="anonymous"
         />
+        <link rel="preconnect" href="https://firestore.googleapis.com" crossOrigin="anonymous" />
+        <link rel="preconnect" href="https://firebasestorage.googleapis.com" crossOrigin="anonymous" />
         <link
           href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=PT+Sans:wght@400;700&family=Cinzel:wght@400;600;700&display=swap"
           rel="stylesheet"

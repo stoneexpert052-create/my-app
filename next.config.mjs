@@ -2,6 +2,8 @@
 const nextConfig = {
   /* config options here */
   output: 'standalone',
+  compress: true,
+  poweredByHeader: false,
   typescript: {
     ignoreBuildErrors: true,
   },
@@ -9,6 +11,7 @@ const nextConfig = {
     ignoreDuringBuilds: true,
   },
   images: {
+    unoptimized: true,
     remotePatterns: [
       {
         protocol: 'https',
@@ -20,14 +23,28 @@ const nextConfig = {
       },
     ],
   },
+  async headers() {
+    return [
+      {
+        source: '/images/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        ],
+      },
+      {
+        source: '/assets/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        ],
+      },
+    ];
+  },
   onDemandEntries: {
-    maxInactiveAge: 15 * 60 * 1000,
-    pagesBufferLength: 24,
+    maxInactiveAge: 60 * 1000,
+    pagesBufferLength: 4,
   },
   // Set a longer timeout for server actions to accommodate Genkit flow execution
   experimental: {
-    cpus: 1,
-    workerThreads: false,
     optimizePackageImports: [
       'lucide-react',
       'framer-motion',

@@ -31,28 +31,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useLanguage } from '@/context/language-context';
 import { useCalculation } from '@/context/calculation-context';
-import {
-  getMarbles,
-  getFixingMaterials,
-  getServiceProviders,
-  getRepresentatives,
-  getPartnerCompanies,
-  getBuildYourHomeRatesConfig,
-  getRenovationRatesConfig,
-  defaultRepresentatives,
-  defaultPartnerCompanies,
-} from '@/lib/admin-actions';
-import {
-  getClientInstantMarbles,
-  getClientInstantFixingMaterials,
-  getClientInstantServiceProviders,
-  getBundledBusinessConfig,
-  getBundledCostsConfig,
-} from '@/lib/instant-catalog';
 import { getPortalGuide, type PortalGuidePayload } from '@/lib/live-guide-data';
 import { cn } from '@/lib/utils';
 
-type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error';
+type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
 
 interface TranscriptEntry {
   id: string;
@@ -165,6 +147,101 @@ function base64ToPcm24kFloat32(base64: string): Float32Array {
   return float32;
 }
 
+const MIC_WORKLET_CODE = `
+class PcmMicCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._buffer = new Float32Array(2048);
+    this._offset = 0;
+  }
+  process(inputs) {
+    const input = inputs && inputs[0] && inputs[0][0];
+    if (input && input.length > 0) {
+      let i = 0;
+      while (i < input.length) {
+        const take = Math.min(input.length - i, this._buffer.length - this._offset);
+        this._buffer.set(input.subarray(i, i + take), this._offset);
+        this._offset += take;
+        i += take;
+        if (this._offset >= this._buffer.length) {
+          const out = new Float32Array(this._buffer);
+          this.port.postMessage(out, [out.buffer]);
+          this._offset = 0;
+        }
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('pcm-mic-capture', PcmMicCaptureProcessor);
+`;
+
+async function requestMicrophoneStream(
+  timeoutMs = 8000
+): Promise<{ stream: MediaStream | null; errorReason: string | null }> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    return { stream: null, errorReason: 'unsupported' };
+  }
+
+  let timedOut = false;
+  let timeoutId: number | null = null;
+
+  const acquire = async (): Promise<{ stream: MediaStream | null; errorReason: string | null }> => {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (timedOut) {
+        s.getTracks().forEach((t) => t.stop());
+        return { stream: null, errorReason: 'timeout' };
+      }
+      return { stream: s, errorReason: null };
+    } catch (primaryErr: any) {
+      const name = String(primaryErr?.name || '');
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+        return { stream: null, errorReason: 'denied' };
+      }
+      // Fallback to unconstrained audio for devices/headsets that reject echoCancellation constraints
+      try {
+        const fallback = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (timedOut) {
+          fallback.getTracks().forEach((t) => t.stop());
+          return { stream: null, errorReason: 'timeout' };
+        }
+        return { stream: fallback, errorReason: null };
+      } catch (fallbackErr: any) {
+        const fbName = String(fallbackErr?.name || '');
+        if (fbName === 'NotAllowedError' || fbName === 'PermissionDeniedError' || fbName === 'SecurityError') {
+          return { stream: null, errorReason: 'denied' };
+        }
+        if (fbName === 'NotFoundError' || fbName === 'DevicesNotFoundError') {
+          return { stream: null, errorReason: 'not_found' };
+        }
+        return { stream: null, errorReason: 'failed' };
+      }
+    }
+  };
+
+  const result = await Promise.race([
+    acquire(),
+    new Promise<{ stream: MediaStream | null; errorReason: string | null }>((resolve) => {
+      timeoutId = window.setTimeout(() => {
+        timedOut = true;
+        resolve({ stream: null, errorReason: 'timeout' });
+      }, timeoutMs);
+    }),
+  ]);
+
+  if (timeoutId !== null) {
+    window.clearTimeout(timeoutId);
+  }
+  return result;
+}
+
 const HIDDEN_PREFIXES = ['/dashboard', '/admin', '/representative', '/supplier'];
 
 // Scroll a navigation target into view and highlight it briefly (same amber
@@ -231,7 +308,11 @@ export function GeminiLiveConcierge() {
   const [isWelcomeDismissed, setIsWelcomeDismissed] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [micAvailable, setMicAvailable] = useState(true);
+  const [micError, setMicError] = useState<string | null>(null);
+  const [micLevel, setMicLevel] = useState(0);
+  const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
   const [isModelSpeaking, setIsModelSpeaking] = useState(false);
+  const [isUserSpeaking, setIsUserSpeaking] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [textInput, setTextInput] = useState('');
   const [transcripts, setTranscripts] = useState<TranscriptEntry[]>([]);
@@ -245,12 +326,24 @@ export function GeminiLiveConcierge() {
   const welcomeSentRef = useRef<boolean>(false);
   const inputAudioCtxRef = useRef<AudioContext | null>(null);
   const outputAudioCtxRef = useRef<AudioContext | null>(null);
+  const mediaSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const workletNodeRef = useRef<AudioWorkletNode | null>(null);
+  const workletBlobUrlRef = useRef<string | null>(null);
+  const silentGainRef = useRef<GainNode | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const pendingAudioChunksRef = useRef<string[]>([]);
+  const autoStartedRef = useRef<boolean>(false);
+  const keepaliveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttemptsRef = useRef<number>(0);
+  const userEndedRef = useRef<boolean>(false);
+  const lastVoiceUiUpdateRef = useRef<number>(0);
   const nextStartTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const isMutedRef = useRef<boolean>(false);
   const isConnectedRef = useRef<boolean>(false);
+  const transcriptsRef = useRef<TranscriptEntry[]>([]);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   // Guards for the connect watchdog (see startLiveSession): each attempt gets
   // a generation id, and a 20s timer fails only the attempt it was started
@@ -264,6 +357,10 @@ export function GeminiLiveConcierge() {
   const languageRef = useRef(language);
   const reqCountRef = useRef(requirements.length);
   const requirementsRef = useRef(requirements);
+
+  useEffect(() => {
+    transcriptsRef.current = transcripts;
+  }, [transcripts]);
 
   useEffect(() => {
     pathnameRef.current = pathname;
@@ -327,53 +424,137 @@ export function GeminiLiveConcierge() {
     setIsModelSpeaking(false);
   }, []);
 
-  const cleanupSession = useCallback(() => {
-    isConnectedRef.current = false;
-    stopAudioPlayback();
-
-    if (processorRef.current) {
-      try {
-        processorRef.current.disconnect();
-      } catch {
-        // ignore
+  const cleanupSession = useCallback(
+    (opts?: { unexpected?: boolean; explicitUserEnd?: boolean }) => {
+      const wasUnexpected = opts?.unexpected === true;
+      if (!wasUnexpected) {
+        userEndedRef.current = true;
+        if (opts?.explicitUserEnd && typeof window !== 'undefined') {
+          try {
+            sessionStorage.setItem('stone_expert_user_ended', 'true');
+          } catch {}
+        }
       }
-      processorRef.current = null;
-    }
+      isConnectedRef.current = false;
+      pendingAudioChunksRef.current = [];
+      setNeedsAudioUnlock(false);
+      stopAudioPlayback();
 
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-      mediaStreamRef.current = null;
-    }
-
-    if (inputAudioCtxRef.current) {
-      inputAudioCtxRef.current.close().catch(() => {});
-      inputAudioCtxRef.current = null;
-    }
-
-    if (outputAudioCtxRef.current) {
-      outputAudioCtxRef.current.close().catch(() => {});
-      outputAudioCtxRef.current = null;
-    }
-
-    if (connectTimeoutRef.current) {
-      clearTimeout(connectTimeoutRef.current);
-      connectTimeoutRef.current = null;
-    }
-
-    if (wsRef.current) {
-      try {
-        wsRef.current.close();
-      } catch {
-        // ignore
+      if (keepaliveTimerRef.current) {
+        clearInterval(keepaliveTimerRef.current);
+        keepaliveTimerRef.current = null;
       }
-      wsRef.current = null;
-    }
-    welcomeSentRef.current = false;
 
-    setStatus('idle');
-    setConnectPhase(null);
-    setIsModelSpeaking(false);
-  }, [stopAudioPlayback]);
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      reconnectAttemptsRef.current = 0;
+
+      if (mediaSourceRef.current) {
+        try {
+          mediaSourceRef.current.disconnect();
+        } catch {
+          // ignore
+        }
+        mediaSourceRef.current = null;
+      }
+
+      if (workletNodeRef.current) {
+        try {
+          workletNodeRef.current.port.onmessage = null;
+          workletNodeRef.current.disconnect();
+        } catch {
+          // ignore
+        }
+        workletNodeRef.current = null;
+      }
+
+      if (workletBlobUrlRef.current) {
+        try {
+          URL.revokeObjectURL(workletBlobUrlRef.current);
+        } catch {
+          // ignore
+        }
+        workletBlobUrlRef.current = null;
+      }
+
+      if (processorRef.current) {
+        try {
+          processorRef.current.onaudioprocess = null;
+          processorRef.current.disconnect();
+        } catch {
+          // ignore
+        }
+        processorRef.current = null;
+      }
+
+      if (silentGainRef.current) {
+        try {
+          silentGainRef.current.disconnect();
+        } catch {
+          // ignore
+        }
+        silentGainRef.current = null;
+      }
+
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((track) => {
+          track.onended = null;
+          track.stop();
+        });
+        mediaStreamRef.current = null;
+      }
+
+      if (inputAudioCtxRef.current) {
+        inputAudioCtxRef.current.close().catch(() => {});
+        inputAudioCtxRef.current = null;
+      }
+
+      if (outputAudioCtxRef.current) {
+        outputAudioCtxRef.current.close().catch(() => {});
+        outputAudioCtxRef.current = null;
+      }
+
+      if (connectTimeoutRef.current) {
+        clearTimeout(connectTimeoutRef.current);
+        connectTimeoutRef.current = null;
+      }
+
+      if (wsRef.current) {
+        const oldWs = wsRef.current;
+        wsRef.current = null;
+        oldWs.onopen = null;
+        oldWs.onmessage = null;
+        oldWs.onerror = null;
+        oldWs.onclose = null;
+        try {
+          oldWs.close();
+        } catch {
+          // ignore
+        }
+      }
+      welcomeSentRef.current = false;
+
+      setConnectPhase(null);
+      setIsModelSpeaking(false);
+      setIsUserSpeaking(false);
+      setMicLevel(0);
+      setMicError(null);
+
+      if (wasUnexpected) {
+        setErrorMessage(
+          languageRef.current === 'ur'
+            ? 'لائیو وائس کنکشن منقطع ہو گیا تھا۔ دوبارہ بات کرنے کے لیے نیچے بٹن دبائیں۔'
+            : 'Live Voice disconnected. Tap below to reconnect.'
+        );
+        setStatus('error');
+      } else {
+        setStatus('idle');
+      }
+    },
+    [stopAudioPlayback]
+  );
 
   useEffect(() => {
     return () => {
@@ -405,14 +586,7 @@ export function GeminiLiveConcierge() {
     });
   }, []);
 
-  const playPcm24kChunk = useCallback((base64Audio: string) => {
-    const outCtx = outputAudioCtxRef.current;
-    if (!outCtx) return;
-
-    if (outCtx.state === 'suspended') {
-      outCtx.resume().catch(() => {});
-    }
-
+  const schedulePcm24kChunkNow = useCallback((outCtx: AudioContext, base64Audio: string) => {
     const float32 = base64ToPcm24kFloat32(base64Audio);
     if (float32.length === 0) return;
 
@@ -439,6 +613,49 @@ export function GeminiLiveConcierge() {
 
     source.start(startAt);
   }, []);
+
+  const flushPendingAudioChunks = useCallback(() => {
+    const outCtx = outputAudioCtxRef.current;
+    if (!outCtx || outCtx.state !== 'running') return;
+    if (pendingAudioChunksRef.current.length === 0) return;
+    const queued = pendingAudioChunksRef.current.splice(0, pendingAudioChunksRef.current.length);
+    nextStartTimeRef.current = 0;
+    for (const chunk of queued) {
+      schedulePcm24kChunkNow(outCtx, chunk);
+    }
+  }, [schedulePcm24kChunkNow]);
+
+  const playPcm24kChunk = useCallback(
+    (base64Audio: string) => {
+      const outCtx = outputAudioCtxRef.current;
+      if (!outCtx) return;
+
+      if (outCtx.state === 'suspended') {
+        // Browser autoplay policy suspended output before first user gesture.
+        // Buffer chunks cleanly so first tap plays the live greeting immediately.
+        if (pendingAudioChunksRef.current.length < 160) {
+          pendingAudioChunksRef.current.push(base64Audio);
+        }
+        setNeedsAudioUnlock(true);
+        outCtx
+          .resume()
+          .then(() => {
+            if (outCtx.state === 'running') {
+              setNeedsAudioUnlock(false);
+              flushPendingAudioChunks();
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+
+      if (pendingAudioChunksRef.current.length > 0) {
+        flushPendingAudioChunks();
+      }
+      schedulePcm24kChunkNow(outCtx, base64Audio);
+    },
+    [flushPendingAudioChunks, schedulePcm24kChunkNow]
+  );
 
   const handleServerUiAction = useCallback(
     (msg: Record<string, any>) => {
@@ -498,7 +715,7 @@ export function GeminiLiveConcierge() {
         setActiveComparison(msg.comparison);
       } else if (msg.action === 'show_guide' && msg.topic) {
         setActiveGuide(getPortalGuide(String(msg.topic)));
-      } else if (msg.action === 'switch_language') {
+      } else if (msg.action === 'switch_language' || msg.action === 'set_language') {
         setLanguage(msg.language === 'en' ? 'en' : 'ur');
       }
     },
@@ -506,44 +723,265 @@ export function GeminiLiveConcierge() {
   );
 
   // Stream the microphone to the server-side /api/live-ws proxy at 16kHz PCM.
+  // Uses the device's native hardware AudioContext sample rate and downsamples cleanly to 16kHz,
+  // preferring AudioWorkletNode with a ScriptProcessorNode fallback so Chromium/Safari/mobile mics never go silent.
   const startMicStreaming = useCallback((micStream: MediaStream) => {
     const InputAudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const inCtx = new InputAudioCtx({ sampleRate: 16000 });
-    inputAudioCtxRef.current = inCtx;
+    let inCtx = inputAudioCtxRef.current;
+    if (!inCtx || inCtx.state === 'closed') {
+      inCtx = new InputAudioCtx();
+      inputAudioCtxRef.current = inCtx;
+    }
+
+    if (inCtx.state === 'suspended') {
+      inCtx.resume().catch(() => {});
+    }
+
+    if (mediaSourceRef.current) {
+      try {
+        mediaSourceRef.current.disconnect();
+      } catch {}
+      mediaSourceRef.current = null;
+    }
+    if (workletNodeRef.current) {
+      try {
+        workletNodeRef.current.port.onmessage = null;
+        workletNodeRef.current.disconnect();
+      } catch {}
+      workletNodeRef.current = null;
+    }
+    if (workletBlobUrlRef.current) {
+      try {
+        URL.revokeObjectURL(workletBlobUrlRef.current);
+      } catch {}
+      workletBlobUrlRef.current = null;
+    }
+    if (processorRef.current) {
+      try {
+        processorRef.current.onaudioprocess = null;
+        processorRef.current.disconnect();
+      } catch {}
+      processorRef.current = null;
+    }
+    if (silentGainRef.current) {
+      try {
+        silentGainRef.current.disconnect();
+      } catch {}
+      silentGainRef.current = null;
+    }
 
     const source = inCtx.createMediaStreamSource(micStream);
-    const processor = inCtx.createScriptProcessor(4096, 1, 1);
-    processorRef.current = processor;
+    const silentGain = inCtx.createGain();
+    // Non-zero microscopic gain prevents Chromium from pruning the capture graph
+    silentGain.gain.value = 0.00001;
 
-    source.connect(processor);
-    processor.connect(inCtx.destination);
+    mediaSourceRef.current = source;
+    silentGainRef.current = silentGain;
 
-    processor.onaudioprocess = (e) => {
-      if (!isConnectedRef.current || isMutedRef.current) return;
+    const handlePcmFrame = (rawChannel: Float32Array) => {
+      if (!isConnectedRef.current || isMutedRef.current) {
+        if (Date.now() - lastVoiceUiUpdateRef.current > 200) {
+          lastVoiceUiUpdateRef.current = Date.now();
+          setIsUserSpeaking(false);
+          setMicLevel(0);
+        }
+        return;
+      }
+      if (inCtx && inCtx.state === 'suspended') {
+        inCtx.resume().catch(() => {});
+      }
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
-      const rawChannel = e.inputBuffer.getChannelData(0);
+      const now = Date.now();
+      if (now - lastVoiceUiUpdateRef.current > 120) {
+        lastVoiceUiUpdateRef.current = now;
+        let sumSq = 0;
+        let samples = 0;
+        for (let i = 0; i < rawChannel.length; i += 4) {
+          sumSq += rawChannel[i] * rawChannel[i];
+          samples += 1;
+        }
+        const rms = Math.sqrt(sumSq / Math.max(1, samples));
+        const level = Math.min(100, Math.round(rms * 550));
+        setMicLevel(level);
+        setIsUserSpeaking(rms > 0.012);
+      }
+
       const downsampled = downsampleFloat32To16k(rawChannel, inCtx.sampleRate);
       const base64 = float32ToPcm16Base64(downsampled);
       try {
         ws.send(JSON.stringify({ type: 'audio', audio: base64 }));
       } catch {
-        // socket closed; cleanup handles the rest
+        // socket reconnecting; handler takes care of it
       }
     };
+
+    const attachScriptProcessorFallback = () => {
+      if (!inCtx || inCtx.state === 'closed' || mediaSourceRef.current !== source) return;
+      const processor = inCtx.createScriptProcessor(4096, 1, 1);
+      processorRef.current = processor;
+      source.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(inCtx.destination);
+      processor.onaudioprocess = (e) => {
+        handlePcmFrame(e.inputBuffer.getChannelData(0));
+      };
+    };
+
+    if (typeof AudioWorkletNode !== 'undefined' && inCtx.audioWorklet) {
+      try {
+        const blob = new Blob([MIC_WORKLET_CODE], { type: 'application/javascript' });
+        const blobUrl = URL.createObjectURL(blob);
+        workletBlobUrlRef.current = blobUrl;
+        inCtx.audioWorklet
+          .addModule(blobUrl)
+          .then(() => {
+            if (!inCtx || inCtx.state === 'closed' || mediaSourceRef.current !== source) {
+              return;
+            }
+            try {
+              const workletNode = new AudioWorkletNode(inCtx, 'pcm-mic-capture', {
+                numberOfInputs: 1,
+                numberOfOutputs: 1,
+                channelCount: 1,
+              });
+              workletNodeRef.current = workletNode;
+              workletNode.port.onmessage = (ev: MessageEvent) => {
+                const frame = ev.data;
+                if (frame instanceof Float32Array) {
+                  handlePcmFrame(frame);
+                }
+              };
+              source.connect(workletNode);
+              workletNode.connect(silentGain);
+              silentGain.connect(inCtx.destination);
+            } catch {
+              attachScriptProcessorFallback();
+            }
+          })
+          .catch(() => {
+            attachScriptProcessorFallback();
+          });
+      } catch {
+        attachScriptProcessorFallback();
+      }
+    } else {
+      attachScriptProcessorFallback();
+    }
+
+    // If the OS/browser interrupts the microphone track (e.g. Bluetooth switch or mobile focus),
+    // automatically re-acquire the mic so Listening never silently dies.
+    const micTrack = micStream.getAudioTracks()[0];
+    if (micTrack) {
+      micTrack.onended = () => {
+        if (userEndedRef.current || !isConnectedRef.current) return;
+        requestMicrophoneStream(8000).then(({ stream: freshStream }) => {
+          if (!freshStream) {
+            setMicAvailable(false);
+            return;
+          }
+          if (userEndedRef.current) {
+            freshStream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          mediaStreamRef.current = freshStream;
+          setMicAvailable(true);
+          setMicError(null);
+          startMicStreaming(freshStream);
+        });
+      };
+    }
   }, []);
 
-  const startLiveSession = useCallback(
-    async (initialTopic?: string, opts?: { background?: boolean }) => {
-      const background = opts?.background === true;
-
-      if (status === 'connecting' || status === 'connected') {
-        if (outputAudioCtxRef.current?.state === 'suspended') {
-          outputAudioCtxRef.current.resume().catch(() => {});
+  const enableMicrophone = useCallback(async () => {
+    try {
+      if (outputAudioCtxRef.current?.state === 'suspended') {
+        await outputAudioCtxRef.current.resume().catch(() => {});
+        if (outputAudioCtxRef.current.state === 'running') {
+          setNeedsAudioUnlock(false);
+          flushPendingAudioChunks();
         }
+      }
+      if (inputAudioCtxRef.current?.state === 'suspended') {
+        await inputAudioCtxRef.current.resume().catch(() => {});
+      }
+
+      const existingTrack = mediaStreamRef.current?.getAudioTracks()[0];
+      if (existingTrack && existingTrack.readyState === 'live') {
+        setMicAvailable(true);
+        setMicError(null);
+        setIsMuted(false);
+        isMutedRef.current = false;
+        if (!workletNodeRef.current && !processorRef.current && mediaStreamRef.current) {
+          startMicStreaming(mediaStreamRef.current);
+        }
+        return true;
+      }
+
+      const { stream, errorReason } = await requestMicrophoneStream(8000);
+      if (!stream) {
+        setMicAvailable(false);
+        setIsMuted(true);
+        isMutedRef.current = true;
+        setMicError(
+          errorReason === 'denied'
+            ? languageRef.current === 'ur'
+              ? 'براؤزر میں مائیکروفون کی اجازت بند ہے۔ ایڈریس بار کے لاک آئیکن سے مائیک آن کریں۔'
+              : 'Microphone permission is blocked in your browser. Allow mic access in the address bar.'
+            : languageRef.current === 'ur'
+              ? 'مائیکروفون نہیں مل سکا۔ براہ کرم مائیک چیک کر کے دوبارہ کوشش کریں۔'
+              : 'Microphone could not be started. Please check your mic and try again.'
+        );
+        return false;
+      }
+
+      if (userEndedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+
+      mediaStreamRef.current = stream;
+      setMicAvailable(true);
+      setMicError(null);
+      setIsMuted(false);
+      isMutedRef.current = false;
+      startMicStreaming(stream);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [flushPendingAudioChunks, startMicStreaming]);
+
+  const unlockAudioAndMic = useCallback(async () => {
+    const outCtx = outputAudioCtxRef.current;
+    if (outCtx && outCtx.state === 'suspended') {
+      try {
+        await outCtx.resume();
+      } catch {}
+    }
+    if (outCtx && outCtx.state === 'running') {
+      setNeedsAudioUnlock(false);
+      flushPendingAudioChunks();
+    }
+    if (inputAudioCtxRef.current && inputAudioCtxRef.current.state === 'suspended') {
+      inputAudioCtxRef.current.resume().catch(() => {});
+    }
+    const existingTrack = mediaStreamRef.current?.getAudioTracks()[0];
+    if (!existingTrack || existingTrack.readyState !== 'live') {
+      await enableMicrophone();
+    }
+  }, [enableMicrophone, flushPendingAudioChunks]);
+
+  const startLiveSession = useCallback(
+    async (initialTopic?: string, opts?: { background?: boolean; autoStart?: boolean }) => {
+      const background = opts?.background === true;
+      const autoStart = opts?.autoStart === true;
+
+      if (status === 'connecting' || status === 'connected' || status === 'reconnecting') {
+        await unlockAudioAndMic();
         setIsDrawerOpen(true);
         if (status === 'connected' && wsRef.current?.readyState === WebSocket.OPEN && initialTopic) {
           try {
@@ -555,7 +993,15 @@ export function GeminiLiveConcierge() {
         return;
       }
 
+      userEndedRef.current = false;
+      if (!autoStart && typeof window !== 'undefined') {
+        try {
+          sessionStorage.removeItem('stone_expert_user_ended');
+        } catch {}
+      }
+      reconnectAttemptsRef.current = 0;
       setErrorMessage(null);
+      setMicError(null);
       setStatus('connecting');
 
       const gen = ++connectGenRef.current;
@@ -589,206 +1035,283 @@ export function GeminiLiveConcierge() {
       }
 
       try {
-        const OutputAudioCtx =
+        const AudioCtxCtor =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const outCtx = new OutputAudioCtx({ sampleRate: 24000 });
-        if (outCtx.state === 'suspended') {
-          await outCtx.resume().catch(() => {});
+
+        // Output at 24kHz (Gemini native PCM output); input at device native hardware rate
+        // (avoids silent zeroed buffers on Chromium/Safari/Bluetooth mics) and downsampled to 16kHz.
+        let outCtx: AudioContext;
+        try {
+          outCtx = new AudioCtxCtor({ sampleRate: 24000 });
+        } catch {
+          outCtx = new AudioCtxCtor();
         }
+        const inCtx = new AudioCtxCtor();
+
+        await Promise.all([
+          outCtx.state === 'suspended' ? outCtx.resume().catch(() => {}) : Promise.resolve(),
+          inCtx.state === 'suspended' ? inCtx.resume().catch(() => {}) : Promise.resolve(),
+        ]);
+
+        if (outCtx.state === 'suspended') {
+          setNeedsAudioUnlock(true);
+        } else {
+          setNeedsAudioUnlock(false);
+        }
+
         outputAudioCtxRef.current = outCtx;
+        inputAudioCtxRef.current = inCtx;
         nextStartTimeRef.current = 0;
 
         setConnectPhase('mic');
         let micStream: MediaStream | null = null;
-        try {
-          const micPromise = navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-          });
-          micPromise
-            .then((late) => {
-              if (late !== micStream) late.getTracks().forEach((track) => track.stop());
-            })
-            .catch(() => {});
-          micStream = await Promise.race([
-            micPromise,
-            new Promise<MediaStream | null>((resolve) =>
-              window.setTimeout(() => resolve(null), 8000)
-            ),
-          ]);
+        let shouldAttemptMic = true;
+
+        // On automatic entry before user gesture, check permission state first so we don't stall on a silent prompt
+        if (autoStart && typeof navigator !== 'undefined' && navigator.permissions?.query) {
+          try {
+            const perm = await (navigator.permissions as any).query({ name: 'microphone' });
+            if (perm.state === 'denied') {
+              shouldAttemptMic = false;
+            }
+          } catch {
+            // Safari / Firefox may not support microphone permission query; proceed normally
+          }
+        }
+
+        if (shouldAttemptMic) {
+          const { stream, errorReason } = await requestMicrophoneStream(autoStart ? 3500 : 8000);
+          micStream = stream;
           if (!micStream) {
             setMicAvailable(false);
             setIsMuted(true);
             isMutedRef.current = true;
+            if (errorReason === 'denied') {
+              setMicError(
+                languageRef.current === 'ur'
+                  ? 'مائیکروفون کی اجازت بند ہے۔ ایڈریس بار سے مائیک آن کریں۔'
+                  : 'Microphone permission is blocked. Please allow mic access.'
+              );
+            }
+            if (autoStart) {
+              setNeedsAudioUnlock(true);
+            }
           } else {
             mediaStreamRef.current = micStream;
             setMicAvailable(true);
+            setMicError(null);
+            setIsMuted(false);
+            isMutedRef.current = false;
           }
-        } catch {
+        } else {
           setMicAvailable(false);
           setIsMuted(true);
           isMutedRef.current = true;
         }
 
-        if (gen !== connectGenRef.current || connectTimedOutRef.current) {
+        if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
           if (micStream) micStream.getTracks().forEach((t) => t.stop());
           return;
         }
 
         setConnectPhase('connect');
-        const instantMarbles = getClientInstantMarbles();
-        const instantFixings = getClientInstantFixingMaterials();
-        const instantProviders = getClientInstantServiceProviders();
-        const instantBusinessConfig = getBundledBusinessConfig();
-        const instantCostsConfig = getBundledCostsConfig();
 
-        const qItems = requirementsRef.current.map((r) => ({
-          name: r.name,
-          type: r.type,
-          total: Number(r.total) || 0,
-        }));
-        const qTotal = qItems.reduce((sum, item) => sum + item.total, 0);
-
-        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(`${wsProto}//${window.location.host}/api/live-ws`);
-        wsRef.current = ws;
-
-        ws.onopen = () => {
-          if (gen !== connectGenRef.current || connectTimedOutRef.current) {
-            ws.close();
+        const openSocket = (isReconnect: boolean) => {
+          if (userEndedRef.current || gen !== connectGenRef.current || connectTimedOutRef.current) {
             return;
           }
-          welcomeSentRef.current = true;
-          ws.send(
-            JSON.stringify({
-              type: 'init',
-              currentPath: pathnameRef.current,
-              language: languageRef.current,
-              quotationCount: reqCountRef.current,
-              initialTopic: initialTopic || '',
-              catalog: {
-                marbles: instantMarbles,
-                fixingMaterials: instantFixings,
-                serviceProviders: instantProviders,
-                representatives: defaultRepresentatives,
-                partnerCompanies: defaultPartnerCompanies,
-                costsConfig: instantCostsConfig,
-                businessConfig: instantBusinessConfig,
-                quotationItems: qItems,
-                quotationTotalPKR: qTotal,
-              },
-            })
-          );
-        };
+          if (wsRef.current) {
+            const stale = wsRef.current;
+            stale.onopen = null;
+            stale.onmessage = null;
+            stale.onerror = null;
+            stale.onclose = null;
+            try {
+              stale.close();
+            } catch {
+              // ignore
+            }
+            wsRef.current = null;
+          }
 
-        ws.onmessage = (event) => {
-          try {
-            const msg = JSON.parse(String(event.data));
-            if (msg.type === 'ready') {
-              if (connectTimeoutRef.current) {
-                clearTimeout(connectTimeoutRef.current);
-                connectTimeoutRef.current = null;
+          const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const ws = new WebSocket(`${wsProto}//${window.location.host}/api/live-ws`);
+          wsRef.current = ws;
+
+          const attemptSeamlessReconnect = () => {
+            if (userEndedRef.current || gen !== connectGenRef.current) return;
+            if (reconnectAttemptsRef.current < 3) {
+              reconnectAttemptsRef.current += 1;
+              isConnectedRef.current = false;
+              setStatus('reconnecting');
+              if (keepaliveTimerRef.current) {
+                clearInterval(keepaliveTimerRef.current);
+                keepaliveTimerRef.current = null;
               }
-              isConnectedRef.current = true;
-              setStatus('connected');
-              setConnectPhase(null);
-              if (micStream) {
-                startMicStreaming(micStream);
+              if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+              reconnectTimerRef.current = setTimeout(() => {
+                openSocket(true);
+              }, 700 * reconnectAttemptsRef.current);
+            } else {
+              cleanupSession({ unexpected: true });
+            }
+          };
+
+          ws.onopen = () => {
+            if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
+              ws.close();
+              return;
+            }
+          };
+
+          ws.onmessage = (event) => {
+            if (wsRef.current !== ws) return;
+            try {
+              const msg = JSON.parse(String(event.data));
+              if (msg.type === 'pong') return;
+
+              if (msg.type === 'reconnecting') {
+                setStatus('reconnecting');
+                return;
               }
 
-              Promise.all([
-                getMarbles().catch(() => null),
-                getFixingMaterials().catch(() => null),
-                getServiceProviders().catch(() => null),
-                getRepresentatives().catch(() => null),
-                getPartnerCompanies().catch(() => null),
-                getBuildYourHomeRatesConfig().catch(() => null),
-                getRenovationRatesConfig().catch(() => null),
-              ]).then(
-                ([
-                  freshMarbles,
-                  freshFixings,
-                  freshProviders,
-                  freshReps,
-                  freshPartners,
-                  freshBuild,
-                  freshRenovation,
-                ]) => {
-                  if (ws.readyState !== WebSocket.OPEN) return;
-                  ws.send(
-                    JSON.stringify({
-                      type: 'catalog_sync',
-                      catalog: {
-                        ...(Array.isArray(freshMarbles) && freshMarbles.length > 0 ? { marbles: freshMarbles } : {}),
-                        ...(Array.isArray(freshFixings) && freshFixings.length > 0 ? { fixingMaterials: freshFixings } : {}),
-                        ...(Array.isArray(freshProviders) && freshProviders.length > 0 ? { serviceProviders: freshProviders } : {}),
-                        ...(Array.isArray(freshReps) && freshReps.length > 0 ? { representatives: freshReps } : {}),
-                        ...(Array.isArray(freshPartners) && freshPartners.length > 0 ? { partnerCompanies: freshPartners } : {}),
-                        ...(freshBuild ? { buildYourHome: freshBuild } : {}),
-                        ...(freshRenovation ? { renovation: freshRenovation } : {}),
-                      },
-                    })
-                  );
+              if (msg.type === 'reconnected') {
+                isConnectedRef.current = true;
+                reconnectAttemptsRef.current = 0;
+                setStatus('connected');
+                if (inputAudioCtxRef.current?.state === 'suspended') {
+                  inputAudioCtxRef.current.resume().catch(() => {});
                 }
-              );
-            } else if (msg.type === 'audio' && typeof msg.audio === 'string') {
-              playPcm24kChunk(msg.audio);
-            } else if (msg.type === 'inputTranscript' && typeof msg.text === 'string') {
-              appendTranscript('user', msg.text);
-            } else if (msg.type === 'outputTranscript' && typeof msg.text === 'string') {
-              appendTranscript('assistant', msg.text);
-            } else if (msg.type === 'interrupted') {
-              stopAudioPlayback();
-            } else if (msg.type === 'ui_action') {
-              handleServerUiAction(msg);
-            } else if (msg.type === 'error') {
+                return;
+              }
+
+              if (msg.type === 'ready') {
+                if (connectTimeoutRef.current) {
+                  clearTimeout(connectTimeoutRef.current);
+                  connectTimeoutRef.current = null;
+                }
+                isConnectedRef.current = true;
+                reconnectAttemptsRef.current = 0;
+                setStatus('connected');
+                setConnectPhase(null);
+
+                const qItems = requirementsRef.current.map((r) => ({
+                  name: r.name,
+                  type: r.type,
+                  total: Number(r.total) || 0,
+                }));
+                const qTotal = qItems.reduce((sum, item) => sum + item.total, 0);
+
+                welcomeSentRef.current = true;
+                ws.send(
+                  JSON.stringify({
+                    type: 'init',
+                    isReconnect,
+                    currentPath: pathnameRef.current,
+                    language: languageRef.current,
+                    quotationCount: reqCountRef.current,
+                    quotationItems: qItems,
+                    quotationTotalPKR: qTotal,
+                    initialTopic: isReconnect ? '' : initialTopic || '',
+                    recentTranscripts: isReconnect
+                      ? transcriptsRef.current
+                          .filter((t) => t.role === 'user' || t.role === 'assistant')
+                          .slice(-6)
+                          .map((t) => ({ role: t.role, text: t.text }))
+                      : [],
+                  })
+                );
+
+                const activeMic = mediaStreamRef.current || micStream;
+                if (
+                  activeMic &&
+                  activeMic.getAudioTracks().some((t) => t.readyState === 'live') &&
+                  (!workletNodeRef.current && !processorRef.current)
+                ) {
+                  startMicStreaming(activeMic);
+                } else if (inputAudioCtxRef.current?.state === 'suspended') {
+                  inputAudioCtxRef.current.resume().catch(() => {});
+                }
+
+                // Keep WebSocket alive across Cloud Run / proxy idle limits
+                if (keepaliveTimerRef.current) clearInterval(keepaliveTimerRef.current);
+                keepaliveTimerRef.current = setInterval(() => {
+                  if (ws.readyState === WebSocket.OPEN) {
+                    try {
+                      ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }, 15000);
+              } else if (msg.type === 'audio' && typeof msg.audio === 'string') {
+                playPcm24kChunk(msg.audio);
+              } else if (msg.type === 'turnComplete') {
+                if (inputAudioCtxRef.current?.state === 'suspended') {
+                  inputAudioCtxRef.current.resume().catch(() => {});
+                }
+              } else if (msg.type === 'inputTranscript' && typeof msg.text === 'string') {
+                appendTranscript('user', msg.text);
+              } else if (msg.type === 'outputTranscript' && typeof msg.text === 'string') {
+                appendTranscript('assistant', msg.text);
+              } else if (msg.type === 'interrupted') {
+                stopAudioPlayback();
+              } else if (msg.type === 'ui_action') {
+                handleServerUiAction(msg);
+              } else if (msg.type === 'error') {
+                if (connectTimeoutRef.current) {
+                  clearTimeout(connectTimeoutRef.current);
+                  connectTimeoutRef.current = null;
+                }
+                setConnectPhase(null);
+                setErrorMessage(
+                  msg.message ||
+                    (languageRef.current === 'ur'
+                      ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
+                      : 'Could not connect to Live Voice server. Please try again.')
+                );
+                setStatus('error');
+              } else if (msg.type === 'closed') {
+                if (!userEndedRef.current) {
+                  attemptSeamlessReconnect();
+                } else {
+                  cleanupSession();
+                }
+              }
+            } catch {
+              // ignore malformed frame
+            }
+          };
+
+          ws.onerror = () => {
+            if (wsRef.current !== ws) return;
+            if (!isConnectedRef.current && !isReconnect) {
               if (connectTimeoutRef.current) {
                 clearTimeout(connectTimeoutRef.current);
                 connectTimeoutRef.current = null;
               }
               setConnectPhase(null);
               setErrorMessage(
-                msg.message ||
-                  (languageRef.current === 'ur'
-                    ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
-                    : 'Could not connect to Live Voice server. Please try again.')
+                languageRef.current === 'ur'
+                  ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
+                  : 'Could not connect to Live Voice server. Please try again.'
               );
               setStatus('error');
-            } else if (msg.type === 'closed') {
-              if (isConnectedRef.current) {
-                cleanupSession();
-              }
             }
-          } catch {
-            // ignore malformed frame
-          }
+          };
+
+          ws.onclose = () => {
+            if (wsRef.current !== ws) return;
+            if (!userEndedRef.current && (isConnectedRef.current || isReconnect)) {
+              attemptSeamlessReconnect();
+            } else if (userEndedRef.current) {
+              cleanupSession();
+            }
+          };
         };
 
-        ws.onerror = () => {
-          if (!isConnectedRef.current) {
-            if (connectTimeoutRef.current) {
-              clearTimeout(connectTimeoutRef.current);
-              connectTimeoutRef.current = null;
-            }
-            setConnectPhase(null);
-            setErrorMessage(
-              languageRef.current === 'ur'
-                ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
-                : 'Could not connect to Live Voice server. Please try again.'
-            );
-            setStatus('error');
-          }
-        };
-
-        ws.onclose = () => {
-          if (isConnectedRef.current) {
-            cleanupSession();
-          }
-        };
+        openSocket(false);
       } catch {
         setConnectPhase(null);
         if (connectTimeoutRef.current) {
@@ -811,14 +1334,62 @@ export function GeminiLiveConcierge() {
       startMicStreaming,
       status,
       stopAudioPlayback,
+      unlockAudioAndMic,
     ]
   );
+
+  // Auto-start Stone Expert Live Voice automatically when a client enters the app
+  // (unless they explicitly ended the call during this session).
+  useEffect(() => {
+    if (isInternalPortal || autoStartedRef.current) return;
+    if (typeof window === 'undefined') return;
+    try {
+      if (sessionStorage.getItem('stone_expert_user_ended') === 'true') {
+        autoStartedRef.current = true;
+        return;
+      }
+    } catch {}
+
+    const timer = window.setTimeout(() => {
+      if (autoStartedRef.current || userEndedRef.current) return;
+      autoStartedRef.current = true;
+      startLiveSession(undefined, { autoStart: true });
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [isInternalPortal, startLiveSession]);
+
+  // If browser autoplay policy suspended audio/mic during auto-start, unlock seamlessly
+  // on the very first user tap, click, or keypress anywhere on the page.
+  useEffect(() => {
+    if (!needsAudioUnlock && micAvailable) return;
+    if (status !== 'connected' && status !== 'connecting') return;
+    if (typeof window === 'undefined') return;
+
+    const handleFirstGesture = () => {
+      unlockAudioAndMic().catch(() => {});
+    };
+
+    window.addEventListener('pointerdown', handleFirstGesture, { once: true, passive: true });
+    window.addEventListener('keydown', handleFirstGesture, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+    };
+  }, [needsAudioUnlock, micAvailable, status, unlockAudioAndMic]);
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = textInput.trim();
     if (!trimmed) return;
     setTextInput('');
+
+    if (outputAudioCtxRef.current?.state === 'suspended') {
+      outputAudioCtxRef.current.resume().catch(() => {});
+    }
+    if (inputAudioCtxRef.current?.state === 'suspended') {
+      inputAudioCtxRef.current.resume().catch(() => {});
+    }
 
     if (status !== 'connected' || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       startLiveSession(trimmed);
@@ -834,9 +1405,16 @@ export function GeminiLiveConcierge() {
   };
 
   const toggleMute = () => {
+    if (!micAvailable) {
+      enableMicrophone().catch(() => {});
+      return;
+    }
     const next = !isMuted;
     setIsMuted(next);
     isMutedRef.current = next;
+    if (!next && inputAudioCtxRef.current?.state === 'suspended') {
+      inputAudioCtxRef.current.resume().catch(() => {});
+    }
   };
 
   const dismissWelcomeCard = () => {
@@ -989,11 +1567,6 @@ export function GeminiLiveConcierge() {
                 startLiveSession();
               } else {
                 setIsDrawerOpen(true);
-                // Opening a live-but-silent background session is a user
-                // gesture: greet now so the customer hears the Welcome Note.
-                if (status === 'connected' && !welcomeSentRef.current) {
-                  sendWelcomePrompt();
-                }
               }
             }}
             className={cn(
@@ -1005,7 +1578,7 @@ export function GeminiLiveConcierge() {
                   : 'bg-slate-950 hover:bg-slate-900 text-amber-300 border-amber-500/60 hover:scale-105'
             )}
           >
-            {status === 'connecting' ? (
+            {status === 'connecting' || status === 'reconnecting' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : status === 'connected' ? (
               <Volume2 className="h-4 w-4" />
@@ -1019,17 +1592,21 @@ export function GeminiLiveConcierge() {
                 ? isUr
                   ? 'دوبارہ کوشش کریں'
                   : 'Tap to retry'
-                : status === 'connected'
-                  ? isModelSpeaking
-                    ? isUr
-                      ? 'گائیڈ بول رہا ہے...'
-                      : 'Guide Speaking...'
+                : status === 'reconnecting'
+                  ? isUr
+                    ? 'دوبارہ جڑ رہا ہے...'
+                    : 'Reconnecting...'
+                  : status === 'connected'
+                    ? isModelSpeaking
+                      ? isUr
+                        ? 'گائیڈ بول رہا ہے...'
+                        : 'Guide Speaking...'
+                      : isUr
+                        ? 'لائیو وائس آن ہے'
+                        : 'Live Voice Active'
                     : isUr
-                      ? 'لائیو وائس آن ہے'
-                      : 'Live Voice Active'
-                  : isUr
-                    ? 'لائیو صوتی گائیڈ'
-                    : 'Live Voice Guide'}
+                      ? 'لائیو صوتی گائیڈ'
+                      : 'Live Voice Guide'}
             </span>
           </Button>
         </div>
@@ -1073,36 +1650,63 @@ export function GeminiLiveConcierge() {
                   <div className="text-xs font-extrabold text-amber-400 truncate">
                     {isUr ? 'سٹون ایکسپرٹ لائیو گائیڈ' : 'Stone Expert Live Voice'}
                   </div>
-                  <div className="text-[11px] text-slate-300 truncate">
-                    {status === 'connecting'
-                      ? isUr
-                        ? 'کنکشن قائم ہو رہا ہے...'
-                        : 'Connecting to Gemini Live...'
-                      : status === 'connected'
-                        ? isModelSpeaking
+                  <div className="flex items-center gap-2 text-[11px] text-slate-300 truncate">
+                    <span className="truncate">
+                      {status === 'connecting'
+                        ? isUr
+                          ? 'کنکشن قائم ہو رہا ہے...'
+                          : 'Connecting to Gemini Live...'
+                        : status === 'reconnecting'
                           ? isUr
-                            ? 'جواب دے رہے ہیں...'
-                            : 'Speaking...'
-                          : isMuted || !micAvailable
-                            ? isUr
-                              ? 'مائیک میوٹ ہے (ٹائپ کریں)'
-                              : 'Mic muted (type below)'
-                            : isUr
-                              ? 'آپ کی بات سنی جا رہی ہے...'
-                              : 'Listening to you...'
-                        : status === 'error'
-                          ? isUr
-                            ? 'کنکشن میں مسئلہ'
-                            : 'Connection Error'
-                          : isUr
-                            ? 'بند ہے'
-                            : 'Disconnected'}
+                            ? 'دوبارہ جڑ رہا ہے...'
+                            : 'Reconnecting...'
+                          : status === 'connected'
+                            ? isModelSpeaking
+                              ? isUr
+                                ? 'جواب دے رہے ہیں...'
+                                : 'Speaking...'
+                              : isMuted || !micAvailable
+                                ? isUr
+                                  ? 'مائیک بند ہے (آن کریں یا لکھیں)'
+                                  : 'Mic off (enable or type)'
+                                : isUserSpeaking
+                                  ? isUr
+                                    ? 'آپ کی آواز سن رہے ہیں...'
+                                    : 'Hearing your voice...'
+                                  : isUr
+                                    ? 'آپ کی بات سنی جا رہی ہے...'
+                                    : 'Listening to you...'
+                            : status === 'error'
+                              ? isUr
+                                ? 'کنکشن میں مسئلہ'
+                                : 'Connection Error'
+                              : isUr
+                                ? 'بند ہے'
+                                : 'Disconnected'}
+                    </span>
+                    {status === 'connected' && micAvailable && !isMuted && (
+                      <span
+                        className="inline-flex items-end gap-0.5 h-3 shrink-0"
+                        aria-label="Live microphone level"
+                      >
+                        {[14, 28, 46, 68, 86].map((threshold, idx) => (
+                          <span
+                            key={idx}
+                            className={cn(
+                              'w-0.5 rounded-full transition-all duration-100',
+                              micLevel >= threshold ? 'bg-emerald-400' : 'bg-white/20'
+                            )}
+                            style={{ height: `${4 + idx * 2}px` }}
+                          />
+                        ))}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
-                {status === 'connected' && micAvailable && (
+                {status === 'connected' && (
                   <Button
                     type="button"
                     size="icon"
@@ -1110,21 +1714,29 @@ export function GeminiLiveConcierge() {
                     onClick={toggleMute}
                     className={cn(
                       'h-8 w-8 rounded-full',
-                      isMuted
+                      isMuted || !micAvailable
                         ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
-                        : 'bg-white/10 text-white hover:bg-white/20'
+                        : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
                     )}
-                    title={isMuted ? 'Unmute Mic' : 'Mute Mic'}
+                    title={
+                      !micAvailable
+                        ? isUr
+                          ? 'مائیک آن کریں'
+                          : 'Enable Mic'
+                        : isMuted
+                          ? 'Unmute Mic'
+                          : 'Mute Mic'
+                    }
                   >
-                    {isMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                    {isMuted || !micAvailable ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                   </Button>
                 )}
-                {status === 'connected' && (
+                {(status === 'connected' || status === 'reconnecting') && (
                   <Button
                     type="button"
                     size="icon"
                     variant="ghost"
-                    onClick={cleanupSession}
+                    onClick={() => cleanupSession({ explicitUserEnd: true })}
                     className="h-8 w-8 rounded-full bg-rose-600/80 hover:bg-rose-600 text-white"
                     title={isUr ? 'گفتگو ختم کریں' : 'End Voice Call'}
                   >
@@ -1174,11 +1786,36 @@ export function GeminiLiveConcierge() {
 
             {/* Visual Guide / Comparison Cards + Live Transcripts */}
             <div className="flex-1 overflow-y-auto p-3 space-y-2.5 max-h-[340px] min-h-[180px]">
-              {!micAvailable && status === 'connected' && (
-                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
-                  {isUr
-                    ? 'مائیکروفون کی اجازت نہیں ملی — آپ آواز سن سکتے ہیں اور نیچے لکھ کر بات جاری رکھ سکتے ہیں۔'
-                    : 'Microphone permission unavailable — you can still hear voice responses and type messages below.'}
+              {(needsAudioUnlock || (!micAvailable && status === 'connected')) && (
+                <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/50 text-[11px] text-amber-100 space-y-2">
+                  <p className="leading-relaxed">
+                    {micError
+                      ? micError
+                      : needsAudioUnlock
+                        ? isUr
+                          ? 'لائیو وائس گائیڈ آن ہے! آواز سننے اور مائیک سے بات کرنے کے لیے نیچے کلک کریں۔'
+                          : 'Live Voice Guide is ready! Tap below to enable speaker & microphone.'
+                        : isUr
+                          ? 'مائیکروفون بند ہے۔ بول کر بات کرنے کے لیے مائیک آن کریں یا نیچے لکھیں۔'
+                          : 'Microphone is off. Tap below to enable mic or type your message.'}
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => unlockAudioAndMic()}
+                    className="w-full h-8 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-extrabold text-xs gap-1.5 rounded-lg cursor-pointer"
+                  >
+                    {needsAudioUnlock ? <Volume2 className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                    <span>
+                      {needsAudioUnlock
+                        ? isUr
+                          ? 'آواز اور مائیک چالو کریں'
+                          : 'Enable Voice & Mic'
+                        : isUr
+                          ? 'مائیک آن کریں'
+                          : 'Enable Microphone'}
+                    </span>
+                  </Button>
                 </div>
               )}
 
@@ -1525,13 +2162,14 @@ export function GeminiLiveConcierge() {
                       key={q.label}
                       type="button"
                       onClick={() => {
-                        if (status === 'connected' && liveSessionRef.current) {
+                        if (
+                          status === 'connected' &&
+                          wsRef.current &&
+                          wsRef.current.readyState === WebSocket.OPEN
+                        ) {
                           appendTranscript('user', q.msg);
                           try {
-                            liveSessionRef.current.sendClientContent({
-                              turns: [{ role: 'user', parts: [{ text: q.msg }] }],
-                              turnComplete: true,
-                            });
+                            wsRef.current.send(JSON.stringify({ type: 'text', text: q.msg }));
                           } catch {
                             // session closed; the next tap retries
                           }

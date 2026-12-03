@@ -69,6 +69,13 @@ export function getSeoImageUrl(
     return options?.absolute && trimmed.startsWith('/') ? `${SITE_URL}${trimmed}` : trimmed;
   }
 
+  // Performance fast path: for in-page browser rendering (!options?.absolute), serve
+  // local static /images/* and direct HTTPS CDN URLs directly without routing 100+
+  // concurrent thumbnails through the single-CPU Node.js /api/stone-image proxy.
+  if (!options?.absolute && (trimmed.startsWith('/') || trimmed.startsWith('https://') || trimmed.startsWith('http://'))) {
+    return trimmed;
+  }
+
   const materialSlug = slugifySeoText(materialName);
   const idxSuffix =
     typeof options?.galleryIndex === 'number' && options.galleryIndex > 0

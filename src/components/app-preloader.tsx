@@ -7,21 +7,11 @@ import { getClientInstantMarbles } from '@/lib/instant-catalog';
 import { getSeoImageUrl } from '@/lib/seo';
 
 const PRODUCTION_PUBLIC_ROUTES = [
-  '/',
   '/products',
   '/services',
   '/build-your-home',
   '/renovation',
-  '/representatives',
-  '/track-order',
-  '/order/general-supplies-order',
-  '/product-detail/mdm-classic-composite',
-  '/brochure',
   '/contact',
-];
-
-const DEV_PRIORITY_ROUTES = [
-  '/products',
 ];
 
 export function AppPreloader() {
@@ -40,18 +30,16 @@ export function AppPreloader() {
     const runWarmup = async () => {
       if (cancelled) return;
 
-      // 1. Single upfront batch: preload all catalog, pricing, rep & config data into RAM + localStorage
+      // 1. Gently warm secondary data only AFTER initial screen is interactive
       warmupAllAppData().catch(() => {});
 
-      // 2. Ask active Service Worker to cache official logo and primary product thumbnails locally
+      // 2. Ask active Service Worker to cache official logo and top 8 thumbnails locally
       if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
         try {
           const topImageUrls = [
             '/logo.png',
-            '/icon-192.png',
-            '/icon-512.png',
             ...getClientInstantMarbles()
-              .slice(0, 16)
+              .slice(0, 8)
               .map((m) => (m.imageUrl ? getSeoImageUrl(m.imageUrl, m.name, { productId: m.id }) : ''))
               .filter(Boolean),
           ];
@@ -66,17 +54,13 @@ export function AppPreloader() {
         }
       }
 
-      // 3. Prefetch App Router routes gently on idle so navigation across pages is instantaneous
-      const isProd = process.env.NODE_ENV === 'production';
-      const routesToPrefetch = isProd ? PRODUCTION_PUBLIC_ROUTES : DEV_PRIORITY_ROUTES;
-      const initialDelay = isProd ? 80 : 1200;
-      const stepDelay = isProd ? 100 : 750;
+      // 3. Only prefetch routes in production so dev server never stalls compiling unused pages
+      if (process.env.NODE_ENV !== 'production') return;
 
-      await new Promise((resolve) => setTimeout(resolve, initialDelay));
-
-      for (let i = 0; i < routesToPrefetch.length; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      for (let i = 0; i < PRODUCTION_PUBLIC_ROUTES.length; i++) {
         if (cancelled) return;
-        const route = routesToPrefetch[i];
+        const route = PRODUCTION_PUBLIC_ROUTES[i];
         if (route !== pathname) {
           try {
             router.prefetch(route);
@@ -84,30 +68,20 @@ export function AppPreloader() {
             // Ignore transient prefetch errors
           }
         }
-        await new Promise((resolve) => setTimeout(resolve, stepDelay));
+        await new Promise((resolve) => setTimeout(resolve, 250));
       }
     };
 
-    const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-
-    if (typeof win.requestIdleCallback === 'function') {
-      const idleId = win.requestIdleCallback(() => {
-        runWarmup();
-      }, { timeout: 900 });
-      return () => {
-        cancelled = true;
-        if (typeof win.cancelIdleCallback === 'function') {
-          win.cancelIdleCallback(idleId);
-        }
-      };
-    }
-
     const timer = setTimeout(() => {
-      runWarmup();
-    }, 350);
+      const win = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      };
+      if (typeof win.requestIdleCallback === 'function') {
+        win.requestIdleCallback(() => runWarmup(), { timeout: 2000 });
+      } else {
+        runWarmup();
+      }
+    }, 3500);
 
     return () => {
       cancelled = true;
