@@ -1616,7 +1616,22 @@ export function GeminiLiveConcierge() {
         };
         const systemInstruction = buildLiveSystemInstruction(appSnapshot);
 
-        const ai = new GoogleGenAI({ apiKey: token });
+        // Restart the connection timer here so the 25s budget covers only
+        // the Live connect itself, not the mic + snapshot phases before it.
+        if (connectTimeoutRef.current) clearTimeout(connectTimeoutRef.current);
+        connectTimeoutRef.current = setTimeout(() => {
+          if (connectGenRef.current !== gen || isConnectedRef.current) return;
+          connectTimedOutRef.current = true;
+          cleanupSession();
+          setErrorMessage(
+            languageRef.current === 'ur'
+              ? 'لائیو وائس کنکشن میں دیر ہو رہی ہے۔ براہ کرم دوبارہ کوشش کریں۔'
+              : 'Live Voice is taking too long to connect. Please try again.'
+          );
+          setStatus('error');
+        }, 25000);
+
+        const ai = new GoogleGenAI({ apiKey: token, httpOptions: { apiVersion: 'v1alpha' } });
         aiClientRef.current = ai;
         const session = await ai.live.connect({
           model: 'gemini-3.8-live',
