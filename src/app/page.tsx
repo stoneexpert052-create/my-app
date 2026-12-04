@@ -855,11 +855,13 @@ export default function Home() {
 
   const cleanCategories = useMemo(() => {
     const base = deduplicateCategories(categoryOrder);
-    // Always show the four fixing sections as separate buttons, even when the
-    // saved category order does not list them yet (Adhesive had no button, so
-    // Sika Ceram-90 could only be reached by search). Skip a section when an
-    // equivalent spelling is already there ('Tool' vs 'TOOLS').
-    const merged = [...base];
+    // Collapse equivalent spellings already in the saved order ('Tool' vs
+    // 'TOOLS'): deduplicateCategories only collapses exact lowercase
+    // matches, so a saved order holding both spellings rendered two buttons
+    // for the same single item. Keep the first occurrence (the live order's
+    // spelling, 'TOOLS'), then merge the four fixing sections as before.
+    const deduped = base.filter((c, i) => !base.slice(0, i).some(prev => isSameCategory(prev, c)));
+    const merged = [...deduped];
     for (const section of FIXING_SECTION_CATEGORIES) {
       if (!merged.some(c => isSameCategory(c, section))) merged.push(section);
     }
