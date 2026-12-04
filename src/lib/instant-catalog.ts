@@ -51,7 +51,9 @@ export function getBundledCostsConfig() {
   return costsConfig;
 }
 
-export const CATALOG_CACHE_VERSION = 'v7_live_fast_catalog';
+// Bumped to v8 (Batch 1 fix): the v7 saved copy holds stale seed prices
+// (e.g. Ziarat Counter 950, now 1200) — devices must drop it once.
+export const CATALOG_CACHE_VERSION = 'v8_seed_resync_ziarat';
 
 function ensureCatalogCacheVersion(): boolean {
   if (typeof window === 'undefined') return false;

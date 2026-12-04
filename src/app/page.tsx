@@ -549,6 +549,26 @@ export default function Home() {
     return materialQuery && !isFixingMaterialQuery && materialQuery !== 'All'
   }, [materialQuery, isFixingMaterialQuery]);
   
+  // --- cleanCategories (moved up: categoryCounts/totalVisibleCount below
+  // read it during render, so it must be declared BEFORE them — it used to
+  // sit ~300 lines lower, which threw "Cannot access 'cleanCategories'
+  // before initialization" on every home render and crashed the page. ---
+  const cleanCategories = useMemo(() => {
+    const base = deduplicateCategories(categoryOrder);
+    // Collapse equivalent spellings already in the saved order ('Tool' vs
+    // 'TOOLS'): deduplicateCategories only collapses exact lowercase
+    // matches, so a saved order holding both spellings rendered two buttons
+    // for the same single item. Keep the first occurrence (the live order's
+    // spelling, 'TOOLS'), then merge the four fixing sections as before.
+    const deduped = base.filter((c, i) => !base.slice(0, i).some(prev => isSameCategory(prev, c)));
+    const merged = [...deduped];
+    for (const section of FIXING_SECTION_CATEGORIES) {
+      if (!merged.some(c => isSameCategory(c, section))) merged.push(section);
+    }
+    return merged;
+  }, [categoryOrder]);
+
+
   // --- One shared category matcher (Batch 1) ---
   // The same rules decide both the pill counts and the section grouping, so
   // the two can never disagree. A marble/fixing item resolves to exactly one
@@ -905,22 +925,6 @@ export default function Home() {
   const showNoResultsMessage = isSearchOrFilterActive && 
     (filteredAndGroupedMarbles['Search Results'] || []).length === 0 && 
     (filteredAndGroupedFixingMaterials['Search Results'] || []).length === 0;
-
-  const cleanCategories = useMemo(() => {
-    const base = deduplicateCategories(categoryOrder);
-    // Collapse equivalent spellings already in the saved order ('Tool' vs
-    // 'TOOLS'): deduplicateCategories only collapses exact lowercase
-    // matches, so a saved order holding both spellings rendered two buttons
-    // for the same single item. Keep the first occurrence (the live order's
-    // spelling, 'TOOLS'), then merge the four fixing sections as before.
-    const deduped = base.filter((c, i) => !base.slice(0, i).some(prev => isSameCategory(prev, c)));
-    const merged = [...deduped];
-    for (const section of FIXING_SECTION_CATEGORIES) {
-      if (!merged.some(c => isSameCategory(c, section))) merged.push(section);
-    }
-    return merged;
-  }, [categoryOrder]);
-
 
   const sortedCategories = useMemo(() => {
     if (isSearchOrFilterActive) {

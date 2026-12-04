@@ -984,8 +984,14 @@ export async function getMarbles(): Promise<Marble[]> {
     try {
       // Direct Firestore read is the live path (the old /api/live-catalog
       // fast path only existed in server.ts, which App Hosting never runs).
+      // 30 s, not 12 s: the full marbles collection is ~4.4 MB and takes
+      // ~30 s to download on a slow connection; the 12 s timeout made the
+      // caller give up and serve the bundled seed (108 items, stale prices
+      // like Ziarat 950) on almost every load even though the fetch would
+      // have completed. First paint is unaffected — the seed paints
+      // instantly and this only decides when the background refresh lands.
       const dbResult = db
-        ? await withFastTimeout(getDocs(collection(db, 'marbles')), 12000).catch((err) => {
+        ? await withFastTimeout(getDocs(collection(db, 'marbles')), 30000).catch((err) => {
             logFetchError('Error fetching marbles from Firestore', err);
             return null;
           })

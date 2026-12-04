@@ -82,6 +82,10 @@ function ProductsContent() {
   // True when the last catalog load fell back to the saved copy
   // (Firestore unreachable) — shown as a banner, not silently served.
   const [catalogStale, setCatalogStale] = useState(false);
+  // True once the first catalog load has settled (live or saved). The
+  // "Found N" count is held behind it so it never flips 108 -> 111
+  // mid-session when the slow live fetch lands after first paint.
+  const [catalogReady, setCatalogReady] = useState(false);
 
   // Filter & Search States
   const initialTabParam = searchParams.get('tab');
@@ -149,6 +153,7 @@ function ProductsContent() {
         console.error("Failed to load catalog data", e);
       } finally {
         setIsLoading(false);
+        setCatalogReady(true);
         try { setCatalogStale(getCatalogSource() === 'saved'); } catch {}
       }
     }
@@ -411,7 +416,9 @@ function ProductsContent() {
 
               {/* Results status indicator */}
               <div className="text-xs text-muted-foreground font-medium shrink-0 self-start sm:self-center">
-                {language === 'ur' 
+                {!catalogReady ? (
+                  '…'
+                ) : language === 'ur'
                   ? `کل نتائج: ${resultsCount}`
                   : `Found ${resultsCount} matching item${resultsCount === 1 ? '' : 's'}`
                 }
