@@ -204,7 +204,7 @@ export function SimpleCalculator({
                   {isUr ? '1. پتھر کا سائز اور موٹائی چنیں' : '1. Select Stone Size & Thickness'}
                 </Label>
                 <span className="text-xs font-mono font-bold text-primary tabular-nums">
-                  PKR {(selectedVariant.price ?? 0).toLocaleString()}/sq.ft
+                  {selectedVariant.size} {selectedVariant.thickness} · PKR {(selectedVariant.price ?? 0).toLocaleString()}/sq.ft
                 </span>
               </div>
               <Select
@@ -375,7 +375,7 @@ export function SimpleCalculator({
                 <p className="font-extrabold text-base truncate">{marble.name}</p>
                 <p className="text-xs text-muted-foreground tabular-nums">
                   {calculations.finalSqFt.toFixed(2)} sq.ft (incl. {costs.wastagePercentage}%
-                  wastage) × PKR {(selectedVariant.price ?? 0).toLocaleString()}
+                  wastage) × PKR {(selectedVariant.price ?? 0).toLocaleString()} ({selectedVariant.size} {selectedVariant.thickness})
                 </p>
               </div>
               <span className="font-bold text-sm sm:text-base tabular-nums shrink-0">

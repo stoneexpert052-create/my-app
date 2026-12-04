@@ -517,6 +517,7 @@ export default function CompareClient({ marbleId: propMarbleId }: { marbleId?: s
                                       </span>
                                       <span className="text-xs font-bold text-foreground">
                                         PKR <span className="text-blue-600 font-extrabold text-sm">{item.variant?.price?.toLocaleString() || 0}</span>
+                                        {item.variant ? <span className="text-[10px] text-muted-foreground font-semibold"> · {item.variant.size} {item.variant.thickness}</span> : null}
                                       </span>
                                     </div>
                                   </CardHeader>

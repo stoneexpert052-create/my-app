@@ -3,7 +3,7 @@
 import { Header } from '@/components/header';
 import { useLanguage } from '@/context/language-context';
 import React, { useState, useEffect, useMemo } from 'react';
-import { getMarbles, getFixingMaterials, getServiceProviders, subscribeToAppUpdates } from '@/lib/admin-actions';
+import { getMarbles, getFixingMaterials, getServiceProviders, getCatalogSource, subscribeToAppUpdates } from '@/lib/admin-actions';
 import {
   getBundledMarbles,
   getBundledFixingMaterials,
@@ -79,6 +79,9 @@ function ProductsContent() {
     getBundledServiceProviders().filter(p => p.status === 'active')
   );
   const [isLoading, setIsLoading] = useState(() => getBundledMarbles().length === 0);
+  // True when the last catalog load fell back to the saved copy
+  // (Firestore unreachable) — shown as a banner, not silently served.
+  const [catalogStale, setCatalogStale] = useState(false);
 
   // Filter & Search States
   const initialTabParam = searchParams.get('tab');
@@ -146,6 +149,7 @@ function ProductsContent() {
         console.error("Failed to load catalog data", e);
       } finally {
         setIsLoading(false);
+        try { setCatalogStale(getCatalogSource() === 'saved'); } catch {}
       }
     }
     loadAllData(false);
@@ -203,8 +207,8 @@ function ProductsContent() {
   const filteredStones = useMemo(() => {
     if (activeCategory !== 'stone') return [];
     return marbles.filter(m => {
-      const matchesSearch = m.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                            m.materialType.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      const matchesSearch = (m.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                            (m.materialType || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
                             (m.origin && m.origin.toLowerCase().includes(searchQuery.toLowerCase()));
       const matchesType = selectedStoneType === 'All' || m.materialType === selectedStoneType;
       return matchesSearch && matchesType && !m.isHidden;
@@ -214,7 +218,7 @@ function ProductsContent() {
   const filteredToolsAndChemicals = useMemo(() => {
     if (activeCategory !== 'tool_chemical') return [];
     return fixingMaterials.filter(m => {
-      const matchesSearch = m.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      const matchesSearch = (m.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
                             (m.description && m.description.toLowerCase().includes(searchQuery.toLowerCase()));
       const matchesType = selectedToolChemicalType === 'All' || isSameCategory(m.category, selectedToolChemicalType);
       return matchesSearch && matchesType;
@@ -224,9 +228,9 @@ function ProductsContent() {
   const filteredBusinesses = useMemo(() => {
     if (activeCategory !== 'business') return [];
     return serviceProviders.filter(p => {
-      const matchesSearch = p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            p.service.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            p.phone.includes(searchQuery);
+      const matchesSearch = (p.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                            (p.service || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                            (p.phone || '').includes(searchQuery);
       return matchesSearch;
     });
   }, [serviceProviders, searchQuery, activeCategory]);
@@ -267,6 +271,16 @@ function ProductsContent() {
             {language === 'ur' ? 'پتھر اور مٹیریلز کیٹلاگ' : 'Stones & Supplies Catalog'}
           </div>
         </div>
+
+        {catalogStale && (
+          <div className="container px-4 md:px-6 max-w-6xl mx-auto">
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+              {language === 'ur'
+                ? 'محفوظ کی گئی فہرست دکھائی جا رہی ہے — لائیو قیمتیں مل نہیں سکیں۔ تازہ کرنے کے لیے صفحہ دوبارہ لوڈ کریں۔'
+                : 'Showing the saved catalogue — live prices could not be reached. Reload the page to retry.'}
+            </div>
+          </div>
+        )}
 
         {/* Hero Section */}
         <section className="w-full py-8 md:py-12">
@@ -854,7 +868,7 @@ function ProductsContent() {
                   <div className="py-2.5 px-4 bg-muted/50 rounded-xl flex items-baseline justify-between border">
                     <span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">{language === 'ur' ? 'قیمت' : 'Pricing'}</span>
                     <span className="font-bold text-lg text-primary">
-                      PKR {selectedFixingMaterial.price.toLocaleString()}
+                      PKR {(typeof selectedFixingMaterial.price === 'number' ? selectedFixingMaterial.price : 0).toLocaleString()}
                       <span className="text-xs font-semibold text-muted-foreground"> / {selectedFixingMaterial.unit}</span>
                     </span>
                   </div>
@@ -945,7 +959,7 @@ function ProductsContent() {
                         >
                           <div className="font-semibold text-foreground text-xs md:text-sm">{job.title}</div>
                           <div className="font-bold text-primary text-xs md:text-sm whitespace-nowrap">
-                            PKR {job.price.toLocaleString()}
+                            PKR {(typeof job.price === 'number' ? job.price : 0).toLocaleString()}
                             <span className="text-[10px] text-muted-foreground font-normal"> / {job.unit}</span>
                           </div>
                         </div>

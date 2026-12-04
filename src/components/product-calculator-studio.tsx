@@ -137,7 +137,10 @@ export function ProductCalculatorStudio({
   const calcBodyRef = useRef<HTMLDivElement | null>(null);
 
   const validVariant = useMemo<MarbleVariant>(() => {
-    if (selectedVariant && selectedVariant.id) return selectedVariant;
+    // The selected variant must exist in the CURRENT variants list — a
+    // variant from the stale seed copy (old price) is not valid once the
+    // live variants arrive.
+    if (selectedVariant && selectedVariant.id && marble.variants?.some(v => v.id === selectedVariant.id)) return selectedVariant;
     if (marble.variants && marble.variants.length > 0) return marble.variants[0];
     return {
       id: `${marble.id}-default`,

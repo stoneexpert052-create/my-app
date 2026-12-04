@@ -347,7 +347,7 @@ export function FloorPlanner({
                         <div className='w-full'>
                             <p className="font-semibold text-base">{marble.name}</p>
                             <div className="flex justify-between text-xs text-muted-foreground">
-                                <span>Floor Area (incl. {costs.wastagePercentage}% wastage): {calculations.finalFloorSqFt.toFixed(2)} sq.ft @ PKR {(selectedVariant.price ?? 0).toLocaleString()}/sq.ft</span>
+                                <span>Floor Area (incl. {costs.wastagePercentage}% wastage): {calculations.finalFloorSqFt.toFixed(2)} sq.ft @ PKR {(selectedVariant.price ?? 0).toLocaleString()}/sq.ft ({selectedVariant.size} {selectedVariant.thickness})</span>
                                 <span className="font-semibold">PKR {calculations.floorMaterialCost.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
                             </div>
                         </div>

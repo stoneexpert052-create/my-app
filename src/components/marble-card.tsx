@@ -42,6 +42,13 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
 
   const prices = marble.variants?.map(v => v.price).filter((p): p is number => typeof p === 'number' && p > 0) || [];
   const minPrice = prices.length > 0 ? Math.min(...prices) : null;
+  // The cheapest variant — its size belongs next to the price, because one
+  // stone has several prices, one per size (e.g. Counter 950, Gangsaw 1800).
+  const minVariant = marble.variants?.filter(v => typeof v.price === 'number' && v.price > 0)
+    .sort((a, b) => a.price - b.price)[0] || null;
+  const minVariantLabel = minVariant
+    ? `${(minVariant.size || '').split('(')[0].trim()}${minVariant.thickness ? ` ${minVariant.thickness}` : ''}`.trim()
+    : '';
   const isComingSoonCard = !hasRealImage && !minPrice;
 
   return (
@@ -173,6 +180,9 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
                         <span className="text-[10px] text-red-600 dark:text-red-400 font-extrabold uppercase tracking-wider flex items-center gap-1">
                           <Flame className="h-3 w-3 fill-red-500 text-red-500" /> Sale Price
                         </span>
+                        {minVariantLabel && (
+                          <span className="text-[10px] text-muted-foreground font-bold">{minVariantLabel}</span>
+                        )}
                         <span className="text-[10px] text-muted-foreground line-through font-semibold">
                           PKR {minPrice.toLocaleString()}
                         </span>
@@ -187,7 +197,7 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
 
                 return (
                   <div className="flex items-center justify-between py-2 px-3.5 rounded-xl border border-primary/10 bg-primary/5">
-                    <span className="text-[11px] text-muted-foreground font-bold uppercase tracking-wider">Starting Price</span>
+                    <span className="text-[11px] text-muted-foreground font-bold uppercase tracking-wider">Starting Price{minVariantLabel ? ` · ${minVariantLabel}` : ''}</span>
                     <span className="font-extrabold text-primary text-sm whitespace-nowrap">
                       PKR {minPrice.toLocaleString()}
                       {!isPerPiece ? ' / sqft' : ' / pc'}

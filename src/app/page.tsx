@@ -4,7 +4,7 @@ import { Header } from '@/components/header';
 import { motion } from 'framer-motion';
 import { MarbleCard } from '@/components/marble-card';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -45,7 +45,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import config from '@/lib/config.json';
 import initialHomepageContent from '@/lib/homepage-content.json';
 import { RepresentativesSection } from '@/components/representatives-section';
-import { getHomepageContent, getMarbles, getFixingMaterials, getHomepageConfig, getServiceProviders, getPartnerCompanies, getDailyRates, subscribeToAppUpdates, deduplicateCategories, type PartnerCompany } from '@/lib/admin-actions';
+import { getHomepageContent, getMarbles, getFixingMaterials, getHomepageConfig, getServiceProviders, getPartnerCompanies, getDailyRates, getCatalogSource, subscribeToAppUpdates, deduplicateCategories, type PartnerCompany } from '@/lib/admin-actions';
 import { getBundledMarbles, getBundledFixingMaterials, getBundledServiceProviders, getClientInstantMarbles, getClientInstantFixingMaterials } from '@/lib/instant-catalog';
 import { doc, getDoc } from 'firebase/firestore';
 import { useFirestore } from '@/firebase/provider';
@@ -340,6 +340,15 @@ export default function Home() {
   );
   const [partnerCompanies, setPartnerCompanies] = useState<PartnerCompany[]>([]);
   const [isLoading, setIsLoading] = useState(() => getBundledMarbles().length === 0);
+  // liveReady: true once the first live Firestore load has resolved (or
+  // failed). Counts are held behind it so first paint never presents the
+  // bundled/local seed counts as final — that flicker (123 -> 129) was the
+  // visible symptom of three unsynchronised layers.
+  const [liveReady, setLiveReady] = useState(false);
+  // catalogStale: true when the last load fell back to the saved copy
+  // (Firestore unreachable) — shown as a banner instead of silently
+  // serving stale prices.
+  const [catalogStale, setCatalogStale] = useState(false);
   const [homepageContent, setHomepageContent] = useState(initialHomepageContent);
   const [categoryOrder, setCategoryOrder] = useState<string[]>(() => deduplicateCategories(config.categoryOrder || []));
   const [logoUrl, setLogoUrl] = useState<string>(config.logoUrl);
@@ -432,6 +441,10 @@ export default function Home() {
         if (showLoadingSpinner) {
           setIsLoading(false);
         }
+        // Counts/section data are final for this load — mark live-ready and
+        // record whether we are showing live data or the saved copy.
+        setLiveReady(true);
+        try { setCatalogStale(getCatalogSource() === 'saved'); } catch {}
       }
     }
 
@@ -536,6 +549,79 @@ export default function Home() {
     return materialQuery && !isFixingMaterialQuery && materialQuery !== 'All'
   }, [materialQuery, isFixingMaterialQuery]);
   
+  // --- One shared category matcher (Batch 1) ---
+  // The same rules decide both the pill counts and the section grouping, so
+  // the two can never disagree. A marble/fixing item resolves to exactly one
+  // category key (or null when it matches nothing in the live order).
+  const normCat = useCallback(
+    (val?: string | null) => (val || '').replace(/\s+/g, ' ').trim().toLowerCase(),
+    []
+  );
+
+  const resolveMarbleCategory = useCallback((marble: Marble): string | null => {
+    const order = categoryOrder;
+    if (marble.category && order.includes(marble.category)) return marble.category;
+    if (marble.category) {
+      const targetNorm = normCat(marble.category);
+      const found = order.find(c => normCat(c) === targetNorm);
+      if (found) return found;
+    }
+    const originKey = `${marble.origin || 'Local'} ${marble.materialType}`;
+    if (order.includes(originKey)) return originKey;
+    if (marble.materialType === '12x24 Tiles' && order.includes('Marble Tiles')) return 'Marble Tiles';
+    if (marble.materialType && order.includes(marble.materialType)) return marble.materialType;
+    const originKeyNorm = normCat(originKey);
+    const matNorm = normCat(marble.materialType);
+    const found = order.find(c => {
+      const cn = normCat(c);
+      return cn === originKeyNorm || cn === matNorm;
+    });
+    return found || null;
+  }, [categoryOrder, normCat]);
+
+  const resolveFixingCategory = useCallback((material: FixingMaterial): string => {
+    const key: string = material.category || 'Other';
+    const match = categoryOrder.find(c =>
+      c.toLowerCase() === key.toLowerCase() ||
+      c.toLowerCase() === `${key.toLowerCase()}s` ||
+      `${c.toLowerCase()}s` === key.toLowerCase()
+    );
+    return match || key;
+  }, [categoryOrder]);
+
+  const isSaleCategoryName = useCallback((cat: string) => {
+    const lower = cat.toLowerCase();
+    return lower.includes('sale') || lower.includes('discount') || lower.includes('سیل');
+  }, []);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const visibleMarbles = marbles.filter(m => !m.isHidden);
+    const visibleFixing = fixingMaterials.filter(f => !f.isHidden);
+
+    for (const cat of cleanCategories) {
+      if (isSaleCategoryName(cat)) {
+        counts[cat] =
+          visibleMarbles.filter(m => m.onSale || (m.discount && m.discount > 0) || m.category === 'Sale & Discount').length +
+          visibleFixing.filter(f => (f as any).onSale || ((f as any).discount && (f as any).discount > 0) || (f.category as string) === 'Sale & Discount').length;
+      } else {
+        counts[cat] =
+          visibleMarbles.filter(m => resolveMarbleCategory(m) === cat).length +
+          visibleFixing.filter(f => resolveFixingCategory(f) === cat).length;
+      }
+    }
+    return counts;
+  }, [cleanCategories, marbles, fixingMaterials, resolveMarbleCategory, resolveFixingCategory, isSaleCategoryName]);
+
+  // "All Categories" total: the same visible, categorised set as the pills
+  // (sale items excluded — they are already counted in their own category).
+  const totalVisibleCount = useMemo(() => {
+    return cleanCategories.reduce((sum, cat) => {
+      if (isSaleCategoryName(cat)) return sum;
+      return sum + (categoryCounts[cat] ?? 0);
+    }, 0);
+  }, [cleanCategories, categoryCounts]);
+
   const filteredAndGroupedMarbles = useMemo(() => {
     let results = marbles.filter(m => !m.isHidden);
 
@@ -574,7 +660,7 @@ export default function Home() {
 
     if (searchQuery) {
       results = results.filter(marble =>
-        marble.name.toLowerCase().includes(searchQuery.toLowerCase())
+        (marble.name || '').toLowerCase().includes(searchQuery.toLowerCase())
       );
     }
     
@@ -583,48 +669,10 @@ export default function Home() {
         return { 'Search Results': numberedResults };
     }
 
-    const normCat = (val?: string) => (val || '').replace(/\s+/g, ' ').trim().toLowerCase();
-
     return results.reduce((acc: GroupedMarbles, marble) => {
-        let key: string | null = null;
-        
-        // 1. Direct or whitespace-normalized match with marble.category in categoryOrder
-        if (marble.category && categoryOrder.includes(marble.category)) {
-            key = marble.category;
-        } else if (marble.category) {
-            const targetNorm = normCat(marble.category);
-            const found = categoryOrder.find(c => normCat(c) === targetNorm);
-            if (found) key = found;
-        }
-
-        // 2. Direct match with origin + materialType
-        if (!key) {
-            const originKey = `${marble.origin || 'Local'} ${marble.materialType}`;
-            if (categoryOrder.includes(originKey)) {
-                key = originKey;
-            }
-        }
-
-        // 3. Match 12x24 Tiles -> Marble Tiles
-        if (!key && marble.materialType === '12x24 Tiles' && categoryOrder.includes('Marble Tiles')) {
-            key = 'Marble Tiles';
-        }
-
-        // 4. Match materialType in categoryOrder
-        if (!key && categoryOrder.includes(marble.materialType)) {
-            key = marble.materialType;
-        }
-
-        // 5. Case-insensitive & whitespace-normalized search across categoryOrder
-        if (!key) {
-            const originKeyNorm = normCat(`${marble.origin || 'Local'} ${marble.materialType}`);
-            const matNorm = normCat(marble.materialType);
-            const found = categoryOrder.find(c => {
-                const cn = normCat(c);
-                return cn === originKeyNorm || cn === matNorm;
-            });
-            if (found) key = found;
-        }
+        // Same shared matcher as the pill counts — one definition of "which
+        // category does this item belong to".
+        const key: string | null = resolveMarbleCategory(marble);
 
         // Only group if it belongs to an allowed category from the admin panel
         if (key && categoryOrder.includes(key)) {
@@ -646,10 +694,11 @@ export default function Home() {
         return acc;
     }, {});
 
-  }, [marbles, materialQuery, searchQuery, categoryOrder]);
+  }, [marbles, materialQuery, searchQuery, categoryOrder, resolveMarbleCategory]);
   
   const filteredAndGroupedFixingMaterials = useMemo(() => {
-    let items = fixingMaterials;
+    // Hidden items are excluded, same as the pill counts.
+    let items = fixingMaterials.filter(f => !f.isHidden);
 
     if (materialQuery && materialQuery !== 'All') {
         const queryLower = materialQuery.toLowerCase();
@@ -668,7 +717,7 @@ export default function Home() {
     }
     
     if (searchQuery) {
-      items = items.filter(m => m.name.toLowerCase().includes(searchQuery.toLowerCase()));
+      items = items.filter(m => (m.name || '').toLowerCase().includes(searchQuery.toLowerCase()));
     }
 
     if (searchQuery || (materialQuery && materialQuery !== 'All')) {
@@ -676,13 +725,8 @@ export default function Home() {
     }
 
     const grouped = items.reduce((acc: GroupedFixingMaterials, material) => {
-        let key: string = material.category || 'Other';
-        const match = categoryOrder.find(c => 
-            c.toLowerCase() === key.toLowerCase() ||
-            c.toLowerCase() === `${key.toLowerCase()}s` ||
-            `${c.toLowerCase()}s` === key.toLowerCase()
-        );
-        const finalKey = match || key;
+        // Same shared matcher as the pill counts.
+        const finalKey = resolveFixingCategory(material);
         if (!acc[finalKey]) {
             acc[finalKey] = [];
         }
@@ -702,7 +746,7 @@ export default function Home() {
 
     return grouped;
 
-  }, [fixingMaterials, materialQuery, searchQuery, categoryOrder]);
+  }, [fixingMaterials, materialQuery, searchQuery, categoryOrder, resolveFixingCategory]);
 
 
   // Compute all items on sale across all categories (both Marbles and Fixing Materials)
@@ -712,6 +756,13 @@ export default function Home() {
       .map(m => {
         const prices = m.variants?.map(v => v.price).filter((p): p is number => typeof p === 'number' && p > 0) || [];
         const basePrice = prices.length > 0 ? Math.min(...prices) : 0;
+        // The size this (lowest) price belongs to — one stone has several
+        // prices, one per size, so the label must travel with the price.
+        const minVariant = (m.variants || []).filter(v => typeof v.price === 'number' && v.price > 0)
+          .sort((a, b) => a.price - b.price)[0];
+        const sizeLabel = minVariant
+          ? `${(minVariant.size || '').split('(')[0].trim()}${minVariant.thickness ? ` ${minVariant.thickness}` : ''}`.trim()
+          : '';
         const discountVal = typeof m.discount === 'number' ? m.discount : 0;
         const finalPrice = m.discountType === 'fixed'
           ? Math.max(1, basePrice - discountVal)
@@ -731,6 +782,7 @@ export default function Home() {
           discountType: m.discountType,
           saleBadgeText: m.saleBadgeText,
           unit: m.unit || 'Sq. Ft',
+          sizeLabel,
           isFixing: false,
           heroHighlightOnSale: m.heroHighlightOnSale !== false,
           marbleObj: m,
@@ -761,6 +813,7 @@ export default function Home() {
           discountType: f.discountType,
           saleBadgeText: f.saleBadgeText,
           unit: f.unit || 'Item',
+          sizeLabel: '',
           isFixing: true,
           heroHighlightOnSale: f.heroHighlightOnSale !== false,
           marbleObj: undefined as Marble | undefined,
@@ -868,39 +921,6 @@ export default function Home() {
     return merged;
   }, [categoryOrder]);
 
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    const visibleMarbles = marbles.filter(m => !m.isHidden);
-    const visibleFixing = fixingMaterials.filter(f => !f.isHidden);
-
-    for (const cat of cleanCategories) {
-      const catLower = cat.toLowerCase();
-      const isSaleCategory = catLower.includes('sale') || catLower.includes('discount') || catLower.includes('سیل');
-      if (isSaleCategory) {
-        counts[cat] =
-          visibleMarbles.filter(m => m.onSale || (m.discount && m.discount > 0) || m.category === 'Sale & Discount').length +
-          visibleFixing.filter(f => (f as any).onSale || ((f as any).discount && (f as any).discount > 0) || (f.category as string) === 'Sale & Discount').length;
-      } else {
-        counts[cat] =
-          visibleMarbles.filter(m =>
-            (m.category && m.category.toLowerCase() === catLower) ||
-            (m.materialType && m.materialType.toLowerCase() === catLower) ||
-            (`${(m.origin || 'Local').toLowerCase()} ${(m.materialType || '').toLowerCase()}` === catLower) ||
-            (catLower === 'marble tiles' && m.materialType === '12x24 Tiles') ||
-            (catLower.includes('mdm') && (
-              (m.category && m.category.toLowerCase().includes('mdm')) ||
-              (m.materialType && m.materialType.toLowerCase().includes('mdm')) ||
-              (m.name && m.name.toLowerCase().includes('mdm'))
-            ))
-          ).length +
-          visibleFixing.filter(f => {
-            const fc = (f.category || '').trim().toLowerCase();
-            return fc === catLower || `${fc}s` === catLower || `${catLower}s` === fc;
-          }).length;
-      }
-    }
-    return counts;
-  }, [cleanCategories, marbles, fixingMaterials]);
 
   const sortedCategories = useMemo(() => {
     if (isSearchOrFilterActive) {
@@ -1233,12 +1253,14 @@ export default function Home() {
                                            <span className="text-base sm:text-xl font-black text-amber-300 drop-shadow">
                                              PKR {item.price.toLocaleString()}
                                              <span className="text-[10px] text-zinc-300 font-normal ml-1">/{item.unit}</span>
+                                             {item.sizeLabel ? <span className="text-[10px] text-zinc-300 font-normal ml-1">· {item.sizeLabel}</span> : null}
                                            </span>
                                          </div>
                                        ) : item.price > 0 ? (
                                          <span className="text-base sm:text-lg font-black text-white">
                                            PKR {item.price.toLocaleString()}
                                            <span className="text-[10px] text-zinc-300 font-normal ml-1">/{item.unit}</span>
+                                           {item.sizeLabel ? <span className="text-[10px] text-zinc-300 font-normal ml-1">· {item.sizeLabel}</span> : null}
                                          </span>
                                        ) : (
                                          <span className="text-xs font-semibold text-amber-400">
@@ -1328,7 +1350,7 @@ export default function Home() {
                           ? "bg-primary-foreground/20 text-primary-foreground" 
                           : "bg-muted text-muted-foreground"
                       )}>
-                        {marbles.length + fixingMaterials.length}
+                        {liveReady ? totalVisibleCount : '…'}
                       </span>
                     </button>
 
@@ -1364,7 +1386,11 @@ export default function Home() {
                         >
                           <Icon className={cn("w-3.5 h-3.5", isSaleCategory && "text-amber-500 fill-amber-500")} />
                           <span>{cat}</span>
-                          {count > 0 ? (
+                          {!liveReady ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-muted text-muted-foreground">
+                              …
+                            </span>
+                          ) : count > 0 ? (
                             <span className={cn(
                               "text-[10px] px-1.5 py-0.5 rounded-full font-bold",
                               isSelected 
@@ -1390,6 +1416,14 @@ export default function Home() {
                   <ScrollBar orientation="horizontal" className="h-1.5" />
                 </ScrollArea>
               </div>
+
+              {liveReady && catalogStale && (
+                <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                  {language === 'ur'
+                    ? 'محفوظ کی گئی فہرست دکھائی جا رہی ہے — لائیو قیمتیں مل نہیں سکیں۔ تازہ کرنے کے لیے صفحہ دوبارہ لوڈ کریں۔'
+                    : 'Showing the saved catalogue — live prices could not be reached. Reload the page to retry.'}
+                </div>
+              )}
 
               {isLoading ? (
                  <>
@@ -1438,7 +1472,7 @@ export default function Home() {
                                         <Icon className="h-7 w-7 sm:h-8 sm:w-8 text-primary" />
                                         {activeLabel}
                                     </h2>
-                                    <span className="text-muted-foreground font-medium text-sm md:text-base">({totalCount} Items)</span>
+                                    <span className="text-muted-foreground font-medium text-sm md:text-base">({totalCount} Item{totalCount === 1 ? '' : 's'})</span>
                                 </div>
                                 <div className="flex items-center gap-2">
                                   {isSearchOrFilterActive && (
@@ -1933,7 +1967,7 @@ export default function Home() {
                                             <div className="flex items-start justify-between gap-1 flex-col">
                                                 <p className="text-sm font-bold truncate w-full leading-tight">{marble.name}</p>
                                                 <p className="text-xs font-bold text-primary">
-                                                    {marble.variants[0]?.price ? `PKR ${marble.variants[0].price.toLocaleString()}/sqft` : ''}
+                                                    {(() => { const vs = (marble.variants || []).filter(v => typeof v.price === 'number' && v.price > 0).sort((a, b) => a.price - b.price); const mv = vs[0]; if (!mv) return ''; const label = `${(mv.size || '').split('(')[0].trim()}${mv.thickness ? ` ${mv.thickness}` : ''}`.trim(); return `PKR ${mv.price.toLocaleString()}/sqft${label ? ` · ${label}` : ''}`; })()}
                                                 </p>
                                             </div>
                                         </div>
@@ -1959,7 +1993,7 @@ export default function Home() {
                                         <div className="p-3 bg-background border-t">
                                             <div className="flex items-start justify-between gap-1 flex-col">
                                                 <p className="text-sm font-bold truncate w-full leading-tight">{material.name}</p>
-                                                <p className="text-xs font-bold text-primary">PKR {material.price.toLocaleString()} / {material.unit}</p>
+                                                <p className="text-xs font-bold text-primary">PKR {(typeof material.price === 'number' ? material.price : 0).toLocaleString()} / {material.unit}</p>
                                             </div>
                                         </div>
                                     </div>
@@ -2192,11 +2226,13 @@ export default function Home() {
                                   </span>
                                   <span className="text-base font-black text-red-600 dark:text-red-400">
                                     PKR {product.price.toLocaleString()}
+                                    {product.sizeLabel ? <span className="text-xs font-semibold text-muted-foreground ml-1">· {product.sizeLabel}</span> : null}
                                   </span>
                                 </div>
                               ) : (
                                 <span className="text-base font-black text-foreground">
                                   PKR {product.price.toLocaleString()}
+                                  {product.sizeLabel ? <span className="text-xs font-semibold text-muted-foreground ml-1">· {product.sizeLabel}</span> : null}
                                 </span>
                               )}
                             </div>
@@ -2467,7 +2503,7 @@ export default function Home() {
                   <div className="space-y-4">
                       <p className="text-sm text-muted-foreground">{selectedFixingMaterial.description}</p>
                       <div className="font-bold text-lg text-primary">
-                        PKR {selectedFixingMaterial.price.toLocaleString()}
+                        PKR {(typeof selectedFixingMaterial.price === 'number' ? selectedFixingMaterial.price : 0).toLocaleString()}
                         <span className="text-sm font-medium text-muted-foreground"> / {selectedFixingMaterial.unit}</span>
                       </div>
                       {selectedFixingMaterial.dataSheetUrl && (

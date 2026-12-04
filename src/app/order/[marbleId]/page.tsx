@@ -483,7 +483,13 @@ export default function OrderPage() {
             setSelectedMarble(initialMarble || null);
             if (initialMarble && initialMarble.variants.length > 0) {
                 const reqVariant = existingOrder.calculationDetails.requirements.find(r => r.variantId)?.variant;
-                setCurrentVariant(reqVariant || initialMarble.variants[0]);
+                // Only keep the saved variant if it still exists in the
+                // current variants — otherwise fall back to variants[0]
+                // (the existing re-validation effect below also enforces this).
+                const validReqVariant = reqVariant && initialMarble.variants.some(v => v.id === reqVariant.id)
+                  ? reqVariant
+                  : null;
+                setCurrentVariant(validReqVariant || initialMarble.variants[0]);
             }
         }
     }
@@ -1787,7 +1793,7 @@ export default function OrderPage() {
                                             <div>
                                                 <CardTitle>Step 2: Add Quantity</CardTitle>
                                                 <CardDescription>
-                                                Selected: {(selectedMarble as any).nameWithNum || selectedMarble.name} (Price: PKR {selectedMarble.variants[0].price?.toLocaleString()}/piece)
+                                                Selected: {(selectedMarble as any).nameWithNum || selectedMarble.name} (Price: PKR {(currentVariant?.price ?? selectedMarble.variants[0]?.price)?.toLocaleString()}/{isPerPieceProduct ? 'piece' : 'sq.ft'}{currentVariant ? ` · ${(currentVariant.size || '').split('(')[0].trim()} ${currentVariant.thickness || ''}`.trim() : ''})
                                                 </CardDescription>
                                             </div>
                                         </div>
@@ -2343,7 +2349,7 @@ export default function OrderPage() {
                                             <div className="mt-3 pt-2 border-t flex justify-between items-center text-[11px]">
                                                 <span className="text-muted-foreground">Price/قیمت:</span>
                                                 <span className="font-bold text-indigo-600">
-                                                    {bestVariant ? `PKR ${bestVariant.price?.toLocaleString()}/sft` : 'N/A'}
+                                                    {bestVariant ? `PKR ${bestVariant.price?.toLocaleString()}/sft · ${(bestVariant.size || '').split('(')[0].trim()} ${bestVariant.thickness || ''}`.trim() : 'N/A'}
                                                 </span>
                                             </div>
                                         </CardHeader>

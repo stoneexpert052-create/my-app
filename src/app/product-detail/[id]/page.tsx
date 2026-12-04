@@ -96,7 +96,13 @@ export default function ProductDetailPage() {
         setItemType('stone');
         setActiveImage(prev => prev || foundMarble.imageUrl);
         if (foundMarble.variants && foundMarble.variants.length > 0) {
-          setSelectedVariant(prev => prev || foundMarble.variants[0]);
+          // Re-resolve the selected variant against the FRESH variants on
+          // every refresh: the seed copy and the live copy carry different
+          // prices (and sometimes different ids), so a stale variant kept
+          // the calculator on the old price (Ziarat: 1500 vs live 1800/1200).
+          setSelectedVariant(prev =>
+            (prev ? foundMarble.variants.find(v => v.id === prev.id) || foundMarble.variants[0] : foundMarble.variants[0])
+          );
         }
         setIsLoading(false);
         return true;

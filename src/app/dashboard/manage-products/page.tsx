@@ -1090,7 +1090,7 @@ export default function ManageProductsPage() {
                                     <TableCell className="font-bold">
                                         {(marble.variants?.[0]?.price || 0) > 0 ? (
                                           <span className="text-primary">
-                                            PKR {marble.variants[0]?.price?.toLocaleString()} / {marble.unit === 'Square feet' ? 'sqft' : marble.unit === 'Square meters' ? 'sqm' : (marble.unit || 'sqft').toLowerCase()}
+                                            PKR {marble.variants[0]?.price?.toLocaleString()} / {marble.unit === 'Square feet' ? 'sqft' : marble.unit === 'Square meters' ? 'sqm' : (marble.unit || 'sqft').toLowerCase()}{marble.variants[0] ? ` · ${(marble.variants[0].size || '').split('(')[0].trim()} ${marble.variants[0].thickness || ''}`.trim() : ''}
                                           </span>
                                         ) : (
                                           <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-bold text-[11px]">

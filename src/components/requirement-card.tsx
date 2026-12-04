@@ -604,7 +604,7 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
                               {item.marble.name}
                             </p>
                             <p className="text-[10px] text-muted-foreground">
-                              {language === 'ur' ? 'ریٹ:' : 'Rate:'} <span className="text-foreground font-semibold">PKR <span className="text-blue-600 font-bold">{item.variant?.price?.toLocaleString() || 0}</span>/sq.ft</span>
+                              {language === 'ur' ? 'ریٹ:' : 'Rate:'} <span className="text-foreground font-semibold">PKR <span className="text-blue-600 font-bold">{item.variant?.price?.toLocaleString() || 0}</span>/sq.ft{item.variant ? ` · ${item.variant.size} ${item.variant.thickness}` : ''}</span>
                             </p>
                             <p className="text-xs font-bold text-foreground">
                               PKR <span className="text-blue-600 font-extrabold">{item.total.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
