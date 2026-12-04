@@ -104,7 +104,6 @@ import {
   KeyRound,
   Flame,
   Tag,
-  Camera,
   Handshake,
   Scissors,
   Building2,
@@ -1318,16 +1317,6 @@ export default function ManageStockPage() {
             className="font-extrabold text-xs h-8 px-3 gap-1.5 shadow-sm bg-amber-500 text-slate-950 hover:bg-amber-400 transition-all cursor-pointer ring-1 ring-amber-400/50"
           >
             <span>📄 سپلائر ریٹ شیٹس (Rate Sheets)</span>
-          </Button>
-          <Button
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent('open-admin-ai-scanner'));
-            }}
-            size="sm"
-            className="font-extrabold text-xs h-8 px-3 gap-1.5 shadow-sm bg-gradient-to-r from-indigo-600 to-violet-600 text-white hover:from-indigo-700 hover:to-violet-700 transition-all cursor-pointer ring-1 ring-indigo-400/40"
-          >
-            <Camera className="h-3.5 w-3.5 text-amber-200" />
-            AI ریٹ لسٹ اسکینر (Scan Supplier Rate Image)
           </Button>
           <Button 
             onClick={() => {

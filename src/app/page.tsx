@@ -33,7 +33,7 @@ import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Icons } from '@/components/icons';
-import { Lightbulb, X, Search, Gem, Truck, Globe, Box, Mountain, FileText, Phone, Mail, MapPin, Paintbrush, SprayCan, Layers, Users, Wrench, Bath, ChevronRight, LayoutGrid, Eye, Calculator, Star, Facebook, Instagram, TrendingUp, ArrowDownRight, ArrowUpRight, WandSparkles, Sparkles, CheckCircle2, Info, Calendar, Ruler, ChefHat, Wind, DraftingCompass, ImageIcon, Maximize, Power, ArrowRight, Building2, Handshake, ExternalLink, Flame, Percent, Tag, Scissors, Droplets } from 'lucide-react';
+import { Lightbulb, X, Search, Gem, Truck, Globe, Box, Mountain, FileText, Phone, Mail, MapPin, Paintbrush, SprayCan, Layers, Users, Wrench, Bath, ChevronRight, LayoutGrid, Eye, Calculator, Star, Facebook, Instagram, TrendingUp, ArrowDownRight, ArrowUpRight, Sparkles, CheckCircle2, Info, Calendar, Ruler, ChefHat, Wind, DraftingCompass, ImageIcon, Maximize, Power, ArrowRight, Building2, Handshake, ExternalLink, Flame, Percent, Tag, Scissors, Droplets } from 'lucide-react';
 import { FixingMaterialCard } from '@/components/fixing-material-card';
 import { ComingSoonFixingCard } from '@/components/coming-soon-fixing-card';
 import { cn, formatSaleBadgeText } from '@/lib/utils';
@@ -254,7 +254,7 @@ export default function Home() {
   // All-Sale Products Popup State
   const [isAllSalePopupOpen, setIsAllSalePopupOpen] = useState(false);
 
-  // Dynamic AI-managed styling for #main-header-sale-ribbon (SSR-safe default, synced on mount)
+  // Dynamic styling for #main-header-sale-ribbon (SSR-safe default, synced on mount)
   const [saleRibbonStyle, setSaleRibbonStyle] = useState<SaleRibbonStyleConfig>(DEFAULT_SALE_RIBBON_STYLE);
 
   useEffect(() => {
@@ -1084,7 +1084,7 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Prominent Main Header Sale Ribbon (AI Operations Manager Dynamic Styling) */}
+          {/* Prominent Main Header Sale Ribbon (dynamic styling) */}
           {allSaleProducts.length > 0 && (() => {
             const ribbonCss = resolveSaleRibbonInlineStyle(saleRibbonStyle);
             const ribbonMotion = resolveSaleRibbonMotionProps(saleRibbonStyle.entranceAnimation);
@@ -1148,24 +1148,6 @@ export default function Home() {
                       <span>{language === 'ur' ? 'تمام سیل پروڈکٹس دیکھیں' : 'View All Sale Items'}</span>
                       <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-1 transition-transform" />
                     </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (typeof window !== 'undefined') {
-                          window.dispatchEvent(new CustomEvent('open-admin-ai-sale-ribbon'));
-                        }
-                      }}
-                      title={
-                        language === 'ur'
-                          ? 'AI Operations Manager کھول کر سیل بینر کے رنگ، شیڈو اور اینیمیشن تبدیل کریں'
-                          : 'Activate AI Operations Manager to style this sale banner'
-                      }
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-slate-950/75 hover:bg-slate-950 text-amber-300 border border-amber-400/50 text-[11px] font-extrabold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <WandSparkles className="h-3.5 w-3.5 shrink-0" />
-                      <span>{language === 'ur' ? 'AI اسٹائل' : 'AI Style'}</span>
-                    </button>
                   </div>
                 </div>
               </motion.div>

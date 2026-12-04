@@ -162,35 +162,6 @@ export default function DashboardPage() {
         </CardHeader>
       </Card>
 
-      {/* AI OPERATIONS MANAGER HERO CARD */}
-      <Card className="border-2 border-amber-500/40 bg-gradient-to-r from-amber-500/15 via-purple-500/10 to-amber-500/5 shadow-md overflow-hidden">
-        <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/25 text-amber-900 dark:text-amber-200 text-xs font-black uppercase tracking-wider">
-              <Sparkles className="w-3.5 h-3.5 text-amber-500 animate-spin" style={{ animationDuration: '4s' }} />
-              <span>نواں سمارٹ فیچر • AI Operations Assistant</span>
-            </div>
-            <CardTitle className="text-xl sm:text-2xl font-black font-headline flex items-center gap-2">
-              <span>سٹون ایکسپرٹ اسمارٹ ایڈمن اے آئی (StoneBot)</span>
-            </CardTitle>
-            <CardDescription className="text-xs sm:text-sm text-foreground/80 font-medium max-w-3xl leading-relaxed">
-              اب آپ قدرتی زبان میں حکم دے کر بیک اینڈ کا سارا ڈیٹا سنبھال سکتے ہیں — ریٹ بڑھانا، تصویریں تبدیل کرنا، بلک سیل لگانا، یا اسٹاک اسٹیٹس بدلنا۔ 
-              {' '}<strong className="text-foreground">انسانی تحفظ کا نظام (Human Approval Gate) فعال ہے:</strong> کوئی بھی چیز تبدیل کرنے سے پہلے اے آئی آپ سے اوکے پوچھے گا اور آپ کی تائید پر ہی ڈیٹا بیس میں محفوظ کرے گا۔
-            </CardDescription>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <Button asChild className="bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-700 hover:to-amber-600 text-slate-950 font-black gap-2 shadow-md text-sm px-4 h-10 border border-amber-300">
-              <Link href="/dashboard/ai-assistant">
-                <Sparkles className="w-4 h-4" />
-                <span>اے آئی مینیجر کھولیں (Open AI Manager)</span>
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-            </Button>
-          </div>
-        </CardHeader>
-      </Card>
-
       {/* COMPANY BROCHURE & MARKETING HUB */}
       <Card className="border-amber-500/30 bg-gradient-to-br from-amber-500/10 via-card to-card shadow-sm">
         <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4">

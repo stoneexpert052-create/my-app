@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { Icons } from '@/components/icons';
 import { useTheme } from '@/context/theme-context';
 import { Button } from '@/components/ui/button';
-import { Sun, Moon, Clock, FileText, Sparkles } from 'lucide-react';
+import { Sun, Moon, Clock, FileText } from 'lucide-react';
 import { AdminBackground } from '@/components/admin-background';
 
 export default function DashboardLayout({
@@ -44,19 +44,8 @@ export default function DashboardLayout({
                   </div>
                 </div>
 
-                {/* Right actions: AI Manager Button, Brochure Button & Theme Toggle */}
+                {/* Right actions: Brochure Button & Theme Toggle */}
                 <div className="flex items-center gap-2">
-                  <Button
-                    asChild
-                    size="sm"
-                    className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs sm:text-sm h-8 sm:h-9 px-2.5 sm:px-3 gap-1.5 shadow-sm border border-amber-300"
-                  >
-                    <Link href="/dashboard/ai-assistant">
-                      <Sparkles className="h-4 w-4" />
-                      <span>AI Manager</span>
-                    </Link>
-                  </Button>
-
                   <Button
                     asChild
                     size="sm"

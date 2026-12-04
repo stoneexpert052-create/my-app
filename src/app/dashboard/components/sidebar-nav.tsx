@@ -14,12 +14,11 @@ import {
 } from '@/components/ui/sidebar';
 import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Home, LayoutGrid, Package, ShoppingCart, LogOut, Settings, KeyRound, Users, PenSquare, Layers, Search, Hammer, Wrench, Building2, FileText, UserCheck, Lightbulb, Sparkles, Scissors } from 'lucide-react';
+import { Home, LayoutGrid, Package, ShoppingCart, LogOut, Settings, KeyRound, Users, PenSquare, Layers, Search, Hammer, Wrench, Building2, FileText, UserCheck, Lightbulb, Scissors } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
 
 const navItems = [
   { href: '/dashboard', icon: LayoutGrid, label: 'Dashboard' },
-  { href: '/dashboard/ai-assistant', icon: Sparkles, label: 'AI Operations Manager (اسمارٹ اے آئی)', isAi: true },
   { href: '/dashboard/lampshade-studio', icon: Lightbulb, label: '3D Lampshade & Litho Studio (3D لیمپ شیڈ)' },
   { href: '/dashboard/brochure', icon: FileText, label: 'Brochure & Price List (بروشر و ریٹ لسٹ)' },
   { href: '/dashboard/representatives', icon: UserCheck, label: 'Regional Representatives (نمائندے)' },
@@ -68,7 +67,6 @@ export function DashboardSidebarNav() {
           {navItems.map(item => {
             const isBrochure = item.href === '/dashboard/brochure';
             const isStudio = item.href === '/dashboard/lampshade-studio';
-            const isAi = (item as any).isAi || item.href === '/dashboard/ai-assistant';
             const isOptimizer = (item as any).isOptimizer || item.href === '/dashboard/manual-orders';
             return (
               <SidebarMenuItem key={item.href}>
@@ -77,9 +75,7 @@ export function DashboardSidebarNav() {
                   isActive={getActiveState(item.href)}
                   tooltip={item.label}
                   className={
-                    isAi
-                      ? "bg-gradient-to-r from-amber-500/20 via-purple-500/10 to-amber-500/10 hover:from-amber-500/30 text-amber-950 dark:text-amber-200 font-black border border-amber-500/40 shadow-xs"
-                      : isOptimizer
+                    isOptimizer
                       ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-950 dark:text-emerald-200 font-bold border border-emerald-500/35 shadow-xs"
                       : isStudio 
                       ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-300 font-bold border border-amber-500/35" 
@@ -90,14 +86,10 @@ export function DashboardSidebarNav() {
                 >
                   <Link href={item.href} onClick={() => setOpenMobile(false)} className="flex items-center w-full justify-between">
                     <div className="flex items-center gap-2">
-                      <item.icon className={isAi ? "text-amber-500 animate-pulse font-black" : isOptimizer ? "text-emerald-600 dark:text-emerald-400 font-bold" : isStudio || isBrochure ? "text-amber-600 dark:text-amber-400 font-bold" : undefined} />
+                      <item.icon className={isOptimizer ? "text-emerald-600 dark:text-emerald-400 font-bold" : isStudio || isBrochure ? "text-amber-600 dark:text-amber-400 font-bold" : undefined} />
                       <span>{item.label}</span>
                     </div>
-                    {isAi ? (
-                      <span className="text-[10px] bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 font-black px-1.5 py-0.5 rounded-full uppercase tracking-wider shadow-xs flex items-center gap-1">
-                        AI
-                      </span>
-                    ) : isOptimizer ? (
+                    {isOptimizer ? (
                       <span className="text-[10px] bg-emerald-600 text-white font-extrabold px-1.5 py-0.5 rounded-full uppercase tracking-wider shadow-xs">
                         PRO
                       </span>
