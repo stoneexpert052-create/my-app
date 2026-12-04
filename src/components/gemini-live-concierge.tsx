@@ -130,14 +130,27 @@ function downsampleFloat32To16k(input: Float32Array, inputSampleRate: number): F
   return result;
 }
 
-function float32ToPcm16Blob(float32: Float32Array): Blob {
+// NOTE: the @google/genai SDK's `Blob` is NOT a DOM Blob — it is
+// `{ data: <base64 string>, mimeType: string }`. Passing a DOM Blob here
+// made `session.sendRealtimeInput()` throw "Unsupported mime type:
+// undefined" on EVERY mic frame (the SDK reads `.mimeType`, which a DOM
+// Blob does not have), so no voice audio ever reached Gemini while the UI
+// still showed "Listening...". This restores the base64 form the Dec 1
+// version used.
+function float32ToPcm16Base64(float32: Float32Array): string {
   const buffer = new ArrayBuffer(float32.length * 2);
   const view = new DataView(buffer);
   for (let i = 0; i < float32.length; i++) {
     const clamped = Math.max(-1, Math.min(1, float32[i]));
     view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
   }
-  return new Blob([buffer], { type: 'audio/pcm;rate=16000' });
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
 }
 
 function base64ToPcm24kFloat32(base64: string): Float32Array {
@@ -375,6 +388,9 @@ export function GeminiLiveConcierge() {
   const connectGenRef = useRef(0);
   const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectTimedOutRef = useRef(false);
+  // Logs the first realtime-input send failure only, so a mic regression
+  // can never again fail silently for weeks.
+  const realtimeSendErrorLoggedRef = useRef(false);
 
   const pathnameRef = useRef(pathname);
   const languageRef = useRef(language);
@@ -822,11 +838,20 @@ export function GeminiLiveConcierge() {
       }
 
       const downsampled = downsampleFloat32To16k(rawChannel, inCtx.sampleRate);
-      const audioBlob = float32ToPcm16Blob(downsampled);
+      const base64 = float32ToPcm16Base64(downsampled);
       try {
-        // Direct Gemini Live realtime input (16kHz PCM blob).
-        void session.sendRealtimeInput({ audio: audioBlob });
-      } catch {
+        // Direct Gemini Live realtime input (16kHz PCM, base64 — the SDK
+        // expects { data, mimeType }, NOT a DOM Blob).
+        void session.sendRealtimeInput({
+          audio: { data: base64, mimeType: 'audio/pcm;rate=16000' },
+        });
+      } catch (err) {
+        // Log the first failure only: silently dropping mic frames hid a
+        // total voice outage before, so a send error must stay visible.
+        if (!realtimeSendErrorLoggedRef.current) {
+          realtimeSendErrorLoggedRef.current = true;
+          console.error('[live-voice] sendRealtimeInput failed:', err);
+        }
         // session closing; the next frame retries once reconnected
       }
     };
@@ -978,14 +1003,29 @@ export function GeminiLiveConcierge() {
       setNeedsAudioUnlock(false);
       flushPendingAudioChunks();
     }
-    if (inputAudioCtxRef.current && inputAudioCtxRef.current.state === 'suspended') {
-      inputAudioCtxRef.current.resume().catch(() => {});
+    // The input context was created during gesture-less auto-start, so on
+    // mobile Chrome it starts suspended and the mic graph built on it never
+    // delivers a frame. Resume it here (this runs inside a user gesture)
+    // and rebuild the capture graph on the now-running context; merely
+    // resuming is not enough, because the old graph was built suspended.
+    const inCtx = inputAudioCtxRef.current;
+    const wasSuspended = inCtx?.state === 'suspended';
+    if (inCtx && wasSuspended) {
+      try {
+        await inCtx.resume();
+      } catch {}
     }
     const existingTrack = mediaStreamRef.current?.getAudioTracks()[0];
     if (!existingTrack || existingTrack.readyState !== 'live') {
       await enableMicrophone();
+    } else if (
+      wasSuspended &&
+      inputAudioCtxRef.current?.state === 'running' &&
+      mediaStreamRef.current
+    ) {
+      startMicStreaming(mediaStreamRef.current);
     }
-  }, [enableMicrophone, flushPendingAudioChunks]);
+  }, [enableMicrophone, flushPendingAudioChunks, startMicStreaming]);
 
   // ---- Direct Gemini Live connection (no /api/live-ws relay) ----
 
@@ -1838,7 +1878,20 @@ export function GeminiLiveConcierge() {
     setIsMuted(next);
     isMutedRef.current = next;
     if (!next && inputAudioCtxRef.current?.state === 'suspended') {
-      inputAudioCtxRef.current.resume().catch(() => {});
+      // Unmuting is a user gesture: resume, then rebuild the capture graph
+      // on the running context (a graph built while suspended never
+      // delivers frames on mobile).
+      inputAudioCtxRef.current
+        .resume()
+        .then(() => {
+          if (
+            inputAudioCtxRef.current?.state === 'running' &&
+            mediaStreamRef.current?.getAudioTracks()[0]?.readyState === 'live'
+          ) {
+            startMicStreaming(mediaStreamRef.current);
+          }
+        })
+        .catch(() => {});
     }
   };
 
@@ -2094,6 +2147,10 @@ export function GeminiLiveConcierge() {
                                 ? isUr
                                   ? 'مائیک بند ہے (آن کریں یا لکھیں)'
                                   : 'Mic off (enable or type)'
+                                : needsAudioUnlock
+                                ? isUr
+                                  ? 'آواز چالو کرنے کے لیے تھپتھپائیں'
+                                  : 'Tap to enable voice'
                                 : isUserSpeaking
                                   ? isUr
                                     ? 'آپ کی آواز سن رہے ہیں...'
