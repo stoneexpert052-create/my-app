@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { parse } from 'node:url';
 import next from 'next';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -1985,14 +1986,292 @@ function attachGzipCompression(req: IncomingMessage, res: http.ServerResponse) {
   };
 }
 
+const LEGACY_QR_HOSTS = new Set([
+  'stoneexpert52.ai.studio',
+  'www.stoneexpert52.ai.studio',
+  'stoneexpert052.ai.studio',
+  'www.stoneexpert052.ai.studio',
+]);
+
+function getIncomingRequestHost(req: IncomingMessage): string {
+  const candidates = [
+    req.headers['x-forwarded-host'],
+    req.headers['x-original-host'],
+    req.headers['host'],
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const first = String(Array.isArray(raw) ? raw[0] : raw)
+      .split(',')[0]
+      .trim()
+      .toLowerCase()
+      .replace(/:\d+$/, '');
+    if (first) return first;
+  }
+  return '';
+}
+
+// ==========================================
+// FAST LIVE CATALOG CACHE (/api/live-catalog & /api/catalog-image/:key)
+// Strips heavy inline base64 images out of Firestore catalog JSON (~4.9MB -> ~12KB gzipped)
+// and serves images on demand with HTTP caching so every page loads in milliseconds AND stays 100% live-synced with Admin Panel.
+// ==========================================
+interface CachedBinaryImage {
+  buf: Buffer;
+  contentType: string;
+  etag: string;
+}
+
+const FAST_CATALOG_TTL_MS = 20_000;
+const catalogImageCache = new Map<string, CachedBinaryImage>();
+let fastCatalogCache: {
+  jsonBuffer: Buffer;
+  gzipBuffer: Buffer;
+  etag: string;
+  fetchedAt: number;
+} | null = null;
+let fastCatalogInFlight: Promise<NonNullable<typeof fastCatalogCache>> | null = null;
+
+function externalizeDataImage(rawUrl: unknown, keyHint: string): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith('data:image/')) return trimmed;
+  const commaIdx = trimmed.indexOf(',');
+  if (commaIdx === -1) return '';
+  const header = trimmed.slice(5, commaIdx);
+  const semiIdx = header.indexOf(';');
+  const contentType = semiIdx !== -1 ? header.slice(0, semiIdx) : header;
+  const isBase64 = header.includes(';base64');
+  try {
+    const dataPart = trimmed.slice(commaIdx + 1);
+    const buf = isBase64
+      ? Buffer.from(dataPart, 'base64')
+      : Buffer.from(decodeURIComponent(dataPart), 'utf8');
+    if (buf.length === 0) return '';
+    const etag = crypto.createHash('md5').update(buf).digest('hex').slice(0, 12);
+    const safeKey = keyHint.replace(/[^a-zA-Z0-9._-]/g, '_');
+    catalogImageCache.set(safeKey, { buf, contentType: contentType || 'image/jpeg', etag });
+    return `/api/catalog-image/${encodeURIComponent(safeKey)}?v=${etag}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+function stripProductImages<T extends Record<string, any>>(item: T, prefix: string): T {
+  const copy: Record<string, any> = { ...item };
+  const id = String(copy.id || 'item');
+  if (typeof copy.imageUrl === 'string' && copy.imageUrl.startsWith('data:image/')) {
+    copy.imageUrl = externalizeDataImage(copy.imageUrl, `${prefix}-${id}-main`);
+  }
+  if (typeof copy.logoUrl === 'string' && copy.logoUrl.startsWith('data:image/')) {
+    copy.logoUrl = externalizeDataImage(copy.logoUrl, `${prefix}-${id}-logo`);
+  }
+  if (Array.isArray(copy.gallery) && copy.gallery.length > 0) {
+    copy.gallery = copy.gallery.map((g: any, idx: number) => {
+      if (g && typeof g.url === 'string' && g.url.startsWith('data:image/')) {
+        return { ...g, url: externalizeDataImage(g.url, `${prefix}-${id}-g${idx}`) };
+      }
+      return g;
+    });
+  }
+  return copy as T;
+}
+
+async function loadFastLiveCatalog(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && fastCatalogCache && now - fastCatalogCache.fetchedAt < FAST_CATALOG_TTL_MS) {
+    return fastCatalogCache;
+  }
+  if (fastCatalogInFlight) return fastCatalogInFlight;
+
+  fastCatalogInFlight = (async () => {
+    const db = getServerFirestore();
+    let marbles: any[] = [];
+    let fixingMaterials: any[] = [];
+    let serviceProviders: any[] = [];
+    let partnerCompanies: any[] = [];
+    let homepageConfig: Record<string, any> | null = null;
+    let homepageContent: Record<string, any> | null = null;
+    let fromFirestore = false;
+
+    if (db) {
+      try {
+        const [mSnap, fSnap, spSnap, pcSnap, hpCfgDoc, hpContentDoc] = await withTimeout(
+          Promise.all([
+            getDocs(collection(db, 'marbles')).catch(() => null),
+            getDocs(collection(db, 'fixing_materials')).catch(() => null),
+            getDocs(collection(db, 'service_providers')).catch(() => null),
+            getDocs(collection(db, 'partner_companies')).catch(() => null),
+            getDoc(doc(db, 'config', 'homepage')).catch(() => null),
+            getDoc(doc(db, 'config', 'homepage_content')).catch(() => null),
+          ]),
+          9000,
+          [null, null, null, null, null, null] as any
+        );
+
+        if (mSnap && mSnap.docs.length > 0) {
+          fromFirestore = true;
+          marbles = mSnap.docs
+            .map((d: any) => stripProductImages({ id: d.id, ...d.data() }, 'marble'))
+            .filter((m: any) => !m.isDeleted);
+        }
+        if (fSnap && fSnap.docs.length > 0) {
+          fixingMaterials = fSnap.docs
+            .map((d: any) => stripProductImages({ id: d.id, ...d.data() }, 'fixing'))
+            .filter((f: any) => !f.isDeleted);
+        }
+        if (spSnap && spSnap.docs.length > 0) {
+          serviceProviders = spSnap.docs.map((d: any) =>
+            stripProductImages({ id: d.id, ...d.data() }, 'provider')
+          );
+        }
+        if (pcSnap && pcSnap.docs.length > 0) {
+          partnerCompanies = pcSnap.docs
+            .map((d: any) => stripProductImages({ id: d.id, ...d.data() }, 'partner'))
+            .sort((a: any, b: any) => (a.order || 99) - (b.order || 99));
+        }
+        if (hpCfgDoc && hpCfgDoc.exists()) {
+          const rawCfg = hpCfgDoc.data() || {};
+          homepageConfig = { ...rawCfg };
+          if (typeof homepageConfig.logoUrl === 'string' && homepageConfig.logoUrl.startsWith('data:image/')) {
+            homepageConfig.logoUrl = externalizeDataImage(homepageConfig.logoUrl, 'config-logo');
+          }
+        }
+        if (hpContentDoc && hpContentDoc.exists()) {
+          const rawContent = hpContentDoc.data() || {};
+          homepageContent = { ...rawContent };
+          if (homepageContent.buildWithUs && Array.isArray(homepageContent.buildWithUs.gallery)) {
+            homepageContent.buildWithUs = {
+              ...homepageContent.buildWithUs,
+              gallery: homepageContent.buildWithUs.gallery.map((item: any, idx: number) => ({
+                ...item,
+                before:
+                  typeof item?.before === 'string' && item.before.startsWith('data:image/')
+                    ? externalizeDataImage(item.before, `build-before-${idx}`)
+                    : item?.before,
+                after:
+                  typeof item?.after === 'string' && item.after.startsWith('data:image/')
+                    ? externalizeDataImage(item.after, `build-after-${idx}`)
+                    : item?.after,
+              })),
+            };
+          }
+        }
+      } catch (err) {
+        console.warn('[Server] loadFastLiveCatalog Firestore error:', err);
+      }
+    }
+
+    if (marbles.length === 0) {
+      marbles = fallbackData.app.marbles;
+    }
+    if (fixingMaterials.length === 0) {
+      fixingMaterials = fallbackData.app.fixingMaterials;
+    }
+    if (serviceProviders.length === 0) {
+      serviceProviders = fallbackData.app.serviceProviders;
+    }
+
+    const payload = {
+      ok: true,
+      fromFirestore,
+      fetchedAt: Date.now(),
+      marbles,
+      fixingMaterials,
+      serviceProviders,
+      partnerCompanies,
+      homepageConfig,
+      homepageContent,
+    };
+    const jsonBuffer = Buffer.from(JSON.stringify(payload), 'utf8');
+    const gzipBuffer = zlib.gzipSync(jsonBuffer, { level: 5 });
+    const etag = crypto.createHash('md5').update(jsonBuffer).digest('hex').slice(0, 14);
+    fastCatalogCache = { jsonBuffer, gzipBuffer, etag, fetchedAt: Date.now() };
+    return fastCatalogCache;
+  })().finally(() => {
+    fastCatalogInFlight = null;
+  });
+
+  return fastCatalogInFlight;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const parsedUrl = parse(req.url || '/', true);
+
+    // 1. Instant 301 redirect for printed QR code domains (stoneexpert52.ai.studio & stoneexpert052.ai.studio)
+    const reqHost = getIncomingRequestHost(req);
+    const stayParam = parsedUrl.query?.stay === '1';
+    if (!stayParam && reqHost && LEGACY_QR_HOSTS.has(reqHost)) {
+      const targetUrl = `https://stoneexpert.net${req.url || '/'}`;
+      res.writeHead(301, {
+        Location: targetUrl,
+        'Cache-Control': 'public, max-age=3600',
+      });
+      res.end();
+      return;
+    }
+
     if (parsedUrl.pathname === '/api/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, ready: isNextReady }));
       return;
     }
+
+    // 2. Ultra-fast live catalog endpoint (~12KB gzipped, synced with Firestore & Admin Panel)
+    if (parsedUrl.pathname === '/api/live-catalog' && req.method === 'GET') {
+      const force = parsedUrl.query?.fresh === '1';
+      const cached = await loadFastLiveCatalog(force);
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      const useGzip = /\bgzip\b/i.test(acceptEnc);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-cache, max-age=0, must-revalidate',
+        ETag: `"${cached.etag}"`,
+        Vary: 'Accept-Encoding',
+        ...(useGzip ? { 'Content-Encoding': 'gzip' } : {}),
+      });
+      res.end(useGzip ? cached.gzipBuffer : cached.jsonBuffer);
+      return;
+    }
+
+    // 3. Instant cache invalidation called whenever Admin Panel saves changes
+    if (parsedUrl.pathname === '/api/live-catalog/invalidate' && req.method === 'POST') {
+      fastCatalogCache = null;
+      liveSnapshotCache = null;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, invalidated: true }));
+      return;
+    }
+
+    // 4. Cached binary image server for Firestore base64 product images
+    if (parsedUrl.pathname?.startsWith('/api/catalog-image/') && req.method === 'GET') {
+      const key = decodeURIComponent(parsedUrl.pathname.slice('/api/catalog-image/'.length));
+      let entry = catalogImageCache.get(key);
+      if (!entry) {
+        await loadFastLiveCatalog(true);
+        entry = catalogImageCache.get(key);
+      }
+      if (!entry) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Image not found');
+        return;
+      }
+      if (req.headers['if-none-match'] === `"${entry.etag}"`) {
+        res.writeHead(304);
+        res.end();
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': entry.contentType,
+        'Content-Length': String(entry.buf.length),
+        ETag: `"${entry.etag}"`,
+        'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
+      });
+      res.end(entry.buf);
+      return;
+    }
+
     if (req.method === 'HEAD' && parsedUrl.pathname === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end();

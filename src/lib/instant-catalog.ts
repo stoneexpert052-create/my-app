@@ -51,7 +51,7 @@ export function getBundledCostsConfig() {
   return costsConfig;
 }
 
-export const CATALOG_CACHE_VERSION = 'v6_separated_tools_chemicals';
+export const CATALOG_CACHE_VERSION = 'v7_live_fast_catalog';
 
 function ensureCatalogCacheVersion(): boolean {
   if (typeof window === 'undefined') return false;

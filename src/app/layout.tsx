@@ -83,12 +83,30 @@ export default function RootLayout({
 
                 try {
                   var host = (window.location.hostname || '').toLowerCase();
+                  var ref = (document.referrer || '').toLowerCase();
                   var stay = window.location.search.indexOf('stay=1') !== -1;
-                  if (!stay && (host.indexOf('ais-pre-') === 0 || host.slice(-10) === '.ai.studio' || host === 'ai.studio')) {
+                  var isLegacyHost =
+                    host === 'stoneexpert52.ai.studio' ||
+                    host === 'www.stoneexpert52.ai.studio' ||
+                    host === 'stoneexpert052.ai.studio' ||
+                    host === 'www.stoneexpert052.ai.studio' ||
+                    host.indexOf('ais-pre-') === 0 ||
+                    host.slice(-10) === '.ai.studio' ||
+                    host === 'ai.studio' ||
+                    ref.indexOf('stoneexpert52.ai.studio') !== -1 ||
+                    ref.indexOf('stoneexpert052.ai.studio') !== -1;
+                  if (!stay && isLegacyHost) {
                     var target = 'https://stoneexpert.net' + window.location.pathname + window.location.search + window.location.hash;
+                    var redirected = false;
                     if (window.top && window.top !== window.self) {
-                      window.top.location.replace(target);
-                    } else {
+                      try {
+                        window.top.location.replace(target);
+                        redirected = true;
+                      } catch (topErr) {
+                        redirected = false;
+                      }
+                    }
+                    if (!redirected) {
                       window.location.replace(target);
                     }
                     return;

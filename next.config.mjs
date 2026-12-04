@@ -63,17 +63,23 @@ const nextConfig = {
     },
   },
   async redirects() {
-    return [
+    const legacyQrHosts = [
+      'stoneexpert52.ai.studio',
+      'www.stoneexpert52.ai.studio',
+      'stoneexpert052.ai.studio',
+      'www.stoneexpert052.ai.studio',
+    ];
+    return legacyQrHosts.flatMap((host) => [
       {
         source: '/:path*',
         has: [
           {
             type: 'host',
-            value: 'stoneexpert052.ai.studio',
+            value: host,
           },
         ],
         destination: 'https://stoneexpert.net/:path*',
-        permanent: false,
+        permanent: true,
       },
       {
         source: '/:path*',
@@ -81,13 +87,13 @@ const nextConfig = {
           {
             type: 'header',
             key: 'x-forwarded-host',
-            value: 'stoneexpert052.ai.studio',
+            value: host,
           },
         ],
         destination: 'https://stoneexpert.net/:path*',
-        permanent: false,
+        permanent: true,
       },
-    ];
+    ]);
   },
 };
 

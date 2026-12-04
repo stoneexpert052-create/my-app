@@ -575,14 +575,17 @@ export default function Home() {
         return { 'Search Results': numberedResults };
     }
 
+    const normCat = (val?: string) => (val || '').replace(/\s+/g, ' ').trim().toLowerCase();
+
     return results.reduce((acc: GroupedMarbles, marble) => {
         let key: string | null = null;
         
-        // 1. Direct match with marble.category in categoryOrder
+        // 1. Direct or whitespace-normalized match with marble.category in categoryOrder
         if (marble.category && categoryOrder.includes(marble.category)) {
             key = marble.category;
         } else if (marble.category) {
-            const found = categoryOrder.find(c => c.toLowerCase() === marble.category!.toLowerCase());
+            const targetNorm = normCat(marble.category);
+            const found = categoryOrder.find(c => normCat(c) === targetNorm);
             if (found) key = found;
         }
 
@@ -604,13 +607,14 @@ export default function Home() {
             key = marble.materialType;
         }
 
-        // 5. Case-insensitive search across categoryOrder
+        // 5. Case-insensitive & whitespace-normalized search across categoryOrder
         if (!key) {
-            const originKey = `${marble.origin || 'Local'} ${marble.materialType}`;
-            const found = categoryOrder.find(c => 
-                c.toLowerCase() === originKey.toLowerCase() || 
-                c.toLowerCase() === marble.materialType?.toLowerCase()
-            );
+            const originKeyNorm = normCat(`${marble.origin || 'Local'} ${marble.materialType}`);
+            const matNorm = normCat(marble.materialType);
+            const found = categoryOrder.find(c => {
+                const cn = normCat(c);
+                return cn === originKeyNorm || cn === matNorm;
+            });
             if (found) key = found;
         }
 

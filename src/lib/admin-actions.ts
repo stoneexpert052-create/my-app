@@ -137,8 +137,23 @@ const inMemoryCache: {
   renovationRates: null,
 };
 
-const CACHE_TTL_MS = 300_000;
+const CACHE_TTL_MS = 30_000;
 const inFlightRequests: Partial<Record<keyof typeof inMemoryCache, Promise<any>>> = {};
+
+interface ServerLiveCatalogPayload {
+  ok: boolean;
+  fromFirestore?: boolean;
+  fetchedAt?: number;
+  marbles?: Marble[];
+  fixingMaterials?: FixingMaterial[];
+  serviceProviders?: ServiceProvider[];
+  partnerCompanies?: any[];
+  homepageConfig?: any;
+  homepageContent?: any;
+}
+
+let serverCatalogCache: { data: ServerLiveCatalogPayload; timestamp: number } | null = null;
+let serverCatalogInFlight: Promise<ServerLiveCatalogPayload | null> | null = null;
 
 function cleanMarbleImage(url?: string): string {
   const brokenUrl = "https://images.unsplash.com/photo-1502005229762-fc1b2b812ca5";
@@ -168,9 +183,88 @@ function isCatalogCacheFresh(): boolean {
 function writeCatalogLocalCache(key: 'cached_marbles_data' | 'cached_fixing_materials_data', value: unknown) {
   if (typeof window === 'undefined') return;
   try {
+    const serialized = JSON.stringify(value);
+    // Avoid blowing the 5MB localStorage quota if an item still contains inline base64
+    if (serialized.length > 2_000_000) return;
     localStorage.setItem('catalog_cache_version', CATALOG_CACHE_VERSION);
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(key, serialized);
   } catch (e) {}
+}
+
+async function fetchServerLiveCatalog(forceFresh = false): Promise<ServerLiveCatalogPayload | null> {
+  if (typeof window === 'undefined') return null;
+  const now = Date.now();
+  if (!forceFresh && serverCatalogCache && now - serverCatalogCache.timestamp < CACHE_TTL_MS) {
+    return serverCatalogCache.data;
+  }
+  if (!forceFresh && serverCatalogInFlight) {
+    return serverCatalogInFlight;
+  }
+
+  const req = (async () => {
+    try {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 8000);
+      const res = await fetch(forceFresh ? '/api/live-catalog?fresh=1' : '/api/live-catalog', {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      window.clearTimeout(timeout);
+      if (!res.ok) return null;
+      const data = (await res.json()) as ServerLiveCatalogPayload;
+      if (!data || !data.ok) return null;
+
+      const ts = Date.now();
+      serverCatalogCache = { data, timestamp: ts };
+
+      if (Array.isArray(data.marbles) && data.marbles.length > 0) {
+        const cleaned = data.marbles.map((m) => ({ ...m, imageUrl: cleanMarbleImage(m.imageUrl) }));
+        inMemoryCache.marbles = { data: cleaned, timestamp: ts };
+        writeCatalogLocalCache('cached_marbles_data', cleaned);
+      }
+      if (Array.isArray(data.fixingMaterials) && data.fixingMaterials.length > 0) {
+        inMemoryCache.fixingMaterials = { data: data.fixingMaterials, timestamp: ts };
+        writeCatalogLocalCache('cached_fixing_materials_data', data.fixingMaterials);
+      }
+      if (data.homepageConfig) {
+        const cfgCopy = { ...data.homepageConfig };
+        if (Array.isArray(cfgCopy.categoryOrder)) {
+          cfgCopy.categoryOrder = deduplicateCategories(cfgCopy.categoryOrder);
+          try {
+            localStorage.setItem('local_category_order', JSON.stringify(cfgCopy.categoryOrder));
+          } catch {}
+        }
+        inMemoryCache.homepageConfig = { data: cfgCopy, timestamp: ts };
+      }
+      if (data.homepageContent) {
+        inMemoryCache.homepageContent = { data: data.homepageContent, timestamp: ts };
+        try {
+          localStorage.setItem('cached_homepage_content', JSON.stringify(data.homepageContent));
+        } catch {}
+      }
+      if (Array.isArray(data.partnerCompanies) && data.partnerCompanies.length > 0) {
+        inMemoryCache.partnerCompanies = { data: data.partnerCompanies, timestamp: ts };
+        try {
+          localStorage.setItem('cached_partner_companies', JSON.stringify(data.partnerCompanies));
+        } catch {}
+      }
+      if (Array.isArray(data.serviceProviders) && data.serviceProviders.length > 0) {
+        inMemoryCache.serviceProviders = { data: data.serviceProviders, timestamp: ts };
+        try {
+          localStorage.setItem('cached_service_providers_data', JSON.stringify(data.serviceProviders));
+        } catch {}
+      }
+
+      return data;
+    } catch {
+      return null;
+    } finally {
+      serverCatalogInFlight = null;
+    }
+  })();
+
+  serverCatalogInFlight = req;
+  return req;
 }
 
 export function getInstantMarbles(): Marble[] {
@@ -276,7 +370,8 @@ export type AppSyncEventType =
  * and localStorage so every view immediately reflects changes.
  */
 export function broadcastAppUpdate(type: AppSyncEventType, detail?: any) {
-  // Invalidate in-memory caches based on update type
+  // Invalidate client & server live catalog caches immediately so Admin Panel changes appear everywhere right away
+  serverCatalogCache = null;
   if (type === 'products_updated') {
     clearDataCaches('marbles');
     clearDataCaches('fixingMaterials');
@@ -294,6 +389,9 @@ export function broadcastAppUpdate(type: AppSyncEventType, detail?: any) {
   }
 
   if (typeof window === 'undefined') return;
+  try {
+    fetch('/api/live-catalog/invalidate', { method: 'POST', keepalive: true }).catch(() => {});
+  } catch {}
   try {
     // 1. Dispatch custom events in the current window
     window.dispatchEvent(new CustomEvent(type, { detail }));
@@ -923,8 +1021,14 @@ export async function getMarbles(): Promise<Marble[]> {
 
   const promise = (async () => {
     try {
+      // Fast path: 12KB gzipped live Firestore catalog from server (avoids 4.9MB browser long-polling bottleneck)
+      const fastCatalog = await fetchServerLiveCatalog();
+      if (fastCatalog?.fromFirestore && inMemoryCache.marbles?.data?.length) {
+        return inMemoryCache.marbles.data;
+      }
+
       const dbResult = db
-        ? await withFastTimeout(getDocs(collection(db, 'marbles')), 10000).catch((err) => {
+        ? await withFastTimeout(getDocs(collection(db, 'marbles')), 12000).catch((err) => {
             logFetchError('Error fetching marbles from Firestore', err);
             return null;
           })
@@ -946,6 +1050,10 @@ export async function getMarbles(): Promise<Marble[]> {
         inMemoryCache.marbles = { data: firebaseMarbles, timestamp: Date.now() };
         writeCatalogLocalCache('cached_marbles_data', firebaseMarbles);
         return firebaseMarbles;
+      }
+
+      if (inMemoryCache.marbles?.data?.length) {
+        return inMemoryCache.marbles.data;
       }
 
       // Offline / unreachable fallback only
@@ -1146,6 +1254,11 @@ export async function getFixingMaterials(): Promise<FixingMaterial[]> {
 
     const promise = (async () => {
       try {
+          const fastCatalog = await fetchServerLiveCatalog();
+          if (fastCatalog?.fromFirestore && inMemoryCache.fixingMaterials?.data?.length) {
+            return inMemoryCache.fixingMaterials.data;
+          }
+
           const snapshot = db
             ? await withFastTimeout(getDocs(collection(db, 'fixing_materials')), 10000).catch((err) => {
                 logFetchError('Error fetching fixing materials from Firestore', err);
@@ -1161,6 +1274,10 @@ export async function getFixingMaterials(): Promise<FixingMaterial[]> {
             inMemoryCache.fixingMaterials = { data: dbItems, timestamp: Date.now() };
             writeCatalogLocalCache('cached_fixing_materials_data', dbItems);
             return dbItems;
+          }
+
+          if (inMemoryCache.fixingMaterials?.data?.length) {
+            return inMemoryCache.fixingMaterials.data;
           }
 
           return getInstantFixingMaterials();
@@ -1327,14 +1444,18 @@ export async function getServiceProviders(): Promise<ServiceProvider[]> {
   }
 
   const db = getDb();
-  if (!db) {
-    return getInstantServiceProviders();
-  }
 
   const promise = (async () => {
     try {
+      const fastCatalog = await fetchServerLiveCatalog();
+      if (fastCatalog?.fromFirestore && inMemoryCache.serviceProviders?.data?.length) {
+        return inMemoryCache.serviceProviders.data;
+      }
+      if (!db) {
+        return getInstantServiceProviders();
+      }
       const colRef = collection(db, 'service_providers');
-      const snapshot = await withFastTimeout(getDocs(colRef), 2500);
+      const snapshot = await withFastTimeout(getDocs(colRef), 8000);
       const dbProviders = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ServiceProvider));
 
       const mergedList = (initialServiceProviders as ServiceProvider[]).map(p => ({ ...p }));
@@ -1596,10 +1717,14 @@ export async function getHomepageContent() {
     return inFlightRequests.homepageContent;
   }
   const db = getDb();
-  if (!db) return { success: true, content: inMemoryCache.homepageContent?.data || null };
   const promise = (async () => {
     try {
-      const snap = await withFastTimeout(getDoc(doc(db, 'config', 'homepage_content')), 2000);
+      const fastCatalog = await fetchServerLiveCatalog();
+      if (fastCatalog?.homepageContent) {
+        return { success: true, content: fastCatalog.homepageContent };
+      }
+      if (!db) return { success: true, content: inMemoryCache.homepageContent?.data || null };
+      const snap = await withFastTimeout(getDoc(doc(db, 'config', 'homepage_content')), 8000);
       const content = snap.exists() ? snap.data() : null;
       inMemoryCache.homepageContent = { data: content, timestamp: Date.now() };
       if (typeof window !== 'undefined' && content) {
@@ -1942,15 +2067,19 @@ export async function getHomepageConfig() {
   }
 
   const db = getDb();
-  if (!db) {
-    const fallback = localCategoryOrder ? { categoryOrder: localCategoryOrder } : null;
-    if (fallback) inMemoryCache.homepageConfig = { data: fallback, timestamp: Date.now() };
-    return fallback;
-  }
 
   const promise = (async () => {
     try {
-      const snap = await withFastTimeout(getDoc(doc(db, 'config', 'homepage')), 2000);
+      const fastCatalog = await fetchServerLiveCatalog();
+      if (fastCatalog?.homepageConfig && inMemoryCache.homepageConfig?.data) {
+        return inMemoryCache.homepageConfig.data;
+      }
+      if (!db) {
+        const fallback = localCategoryOrder ? { categoryOrder: localCategoryOrder } : null;
+        if (fallback) inMemoryCache.homepageConfig = { data: fallback, timestamp: Date.now() };
+        return fallback;
+      }
+      const snap = await withFastTimeout(getDoc(doc(db, 'config', 'homepage')), 8000);
       if (snap.exists()) {
         const data = snap.data();
         if (data && data.categoryOrder && Array.isArray(data.categoryOrder)) {
@@ -4607,12 +4736,16 @@ export async function getPartnerCompanies(): Promise<PartnerCompany[]> {
   }
 
   const db = getDb();
-  if (!db) return defaultPartnerCompanies;
 
   const promise = (async () => {
     try {
+      const fastCatalog = await fetchServerLiveCatalog();
+      if (fastCatalog?.partnerCompanies?.length && inMemoryCache.partnerCompanies?.data?.length) {
+        return inMemoryCache.partnerCompanies.data;
+      }
+      if (!db) return defaultPartnerCompanies;
       const colRef = collection(db, 'partner_companies');
-      const snapshot = await withFastTimeout(getDocs(colRef), 2500);
+      const snapshot = await withFastTimeout(getDocs(colRef), 8000);
       if (snapshot.empty) {
         inMemoryCache.partnerCompanies = { data: defaultPartnerCompanies, timestamp: Date.now() };
         return defaultPartnerCompanies;
