@@ -2689,6 +2689,7 @@ export const APP_PRODUCT_CATEGORIES: ProductCategoryOption[] = [
   { id: 'Adhesive', labelEn: 'Bond & Adhesives / ٹائل بانڈ و گلو', labelUr: 'ٹائل بانڈ، گلو اور گراؤٹ', group: 'fixing', defaultUnit: 'Kilograms' },
   { id: 'Abrasive', labelEn: 'Polishing & Abrasives / پالش مسالہ', labelUr: 'ڈائمنڈ پیڈز، بٹی اور رگڑائی مسالہ', group: 'fixing', defaultUnit: 'Pieces' },
   { id: 'Tool', labelEn: 'Tools & Blades / ڈائمنڈ بلیڈ و اوزار', labelUr: 'کٹنگ بلیڈز، کٹر مشین و اوزار', group: 'fixing', defaultUnit: 'Units' },
+  { id: 'Fixing Material', labelEn: 'Fixing Material / فکسنگ مٹیریل', labelUr: 'کلپس، سپیسر اور فکسنگ سامان', group: 'fixing', defaultUnit: 'Pieces' },
   { id: 'Over-Expert Team', labelEn: 'Installation & Labor / فکسنگ ٹیم', labelUr: 'اوور ایکسپرٹ کاریگر و فکسنگ لیبر', group: 'service', defaultUnit: 'Square feet' },
   { id: 'Other', labelEn: 'Other Materials / متفرق سامان', labelUr: 'دیگر مٹیریلز اور اسیسریز', group: 'fixing', defaultUnit: 'Units' },
 ];

@@ -15,6 +15,8 @@ import {
 import type { Marble, FixingMaterial, ServiceProvider } from '@/lib/types';
 import { MarbleCard } from '@/components/marble-card';
 import { FixingMaterialCard } from '@/components/fixing-material-card';
+import { ComingSoonFixingCard } from '@/components/coming-soon-fixing-card';
+import { FIXING_SECTION_CATEGORIES, isSameCategory } from '@/lib/data';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -167,10 +169,15 @@ function ProductsContent() {
     return ['All', ...Array.from(types)];
   }, [marbles]);
 
-  // Tool & Chemical Types Memo
+  // Tool & Chemical Types Memo — always list the four fixing sections
+  // (Tools, Fixing Material, Marble Chemical, Adhesives) even when a section
+  // has no products yet, then any extra categories present in live data.
   const toolChemicalTypes = useMemo(() => {
-    const types = new Set(fixingMaterials.map(m => m.category));
-    return ['All', ...Array.from(types)];
+    const canonical = [...FIXING_SECTION_CATEGORIES];
+    const extra = fixingMaterials
+      .map(m => m.category)
+      .filter((c): c is string => Boolean(c) && !canonical.some(s => isSameCategory(s, c)));
+    return ['All', ...canonical, ...Array.from(new Set(extra))];
   }, [fixingMaterials]);
 
   // Handle Stone Selection Click to open popup
@@ -209,7 +216,7 @@ function ProductsContent() {
     return fixingMaterials.filter(m => {
       const matchesSearch = m.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
                             (m.description && m.description.toLowerCase().includes(searchQuery.toLowerCase()));
-      const matchesType = selectedToolChemicalType === 'All' || m.category === selectedToolChemicalType;
+      const matchesType = selectedToolChemicalType === 'All' || isSameCategory(m.category, selectedToolChemicalType);
       return matchesSearch && matchesType;
     });
   }, [fixingMaterials, searchQuery, selectedToolChemicalType, activeCategory]);
@@ -624,7 +631,15 @@ function ProductsContent() {
                     </Button>
                   </div>
                 </Card>
-              </div>
+                              {activeCategory === 'tool_chemical' && selectedToolChemicalType !== 'All' && FIXING_SECTION_CATEGORIES.some(s => isSameCategory(s, selectedToolChemicalType)) && (
+                  <div className="mx-auto mt-6 grid max-w-sm grid-cols-1 text-left">
+                    <ComingSoonFixingCard
+                      category={FIXING_SECTION_CATEGORIES.find(s => isSameCategory(s, selectedToolChemicalType)) || selectedToolChemicalType}
+                      language={language}
+                    />
+                  </div>
+                )}
+</div>
             )}
           </div>
         </section>

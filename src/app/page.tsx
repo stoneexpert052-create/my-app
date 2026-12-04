@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input';
 import Image from 'next/image';
 import type { Marble, FixingMaterial, ServiceProvider } from '@/lib/types';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { fixingMaterialCategories } from '@/lib/data';
+import { fixingMaterialCategories, FIXING_SECTION_CATEGORIES, isSameCategory } from '@/lib/data';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useLanguage } from '@/context/language-context';
 import {
@@ -33,8 +33,9 @@ import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Icons } from '@/components/icons';
-import { Lightbulb, X, Search, Gem, Truck, Globe, Box, Mountain, FileText, Phone, Mail, MapPin, Paintbrush, SprayCan, Layers, Users, Wrench, Bath, ChevronRight, LayoutGrid, Eye, Calculator, Star, Facebook, Instagram, TrendingUp, ArrowDownRight, ArrowUpRight, WandSparkles, Sparkles, CheckCircle2, Info, Calendar, Ruler, ChefHat, Wind, DraftingCompass, ImageIcon, Maximize, Power, ArrowRight, Building2, Handshake, ExternalLink, Flame, Percent, Tag, Scissors } from 'lucide-react';
+import { Lightbulb, X, Search, Gem, Truck, Globe, Box, Mountain, FileText, Phone, Mail, MapPin, Paintbrush, SprayCan, Layers, Users, Wrench, Bath, ChevronRight, LayoutGrid, Eye, Calculator, Star, Facebook, Instagram, TrendingUp, ArrowDownRight, ArrowUpRight, WandSparkles, Sparkles, CheckCircle2, Info, Calendar, Ruler, ChefHat, Wind, DraftingCompass, ImageIcon, Maximize, Power, ArrowRight, Building2, Handshake, ExternalLink, Flame, Percent, Tag, Scissors, Droplets } from 'lucide-react';
 import { FixingMaterialCard } from '@/components/fixing-material-card';
+import { ComingSoonFixingCard } from '@/components/coming-soon-fixing-card';
 import { cn, formatSaleBadgeText } from '@/lib/utils';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import serviceProvidersData from '@/lib/service-providers-data.json';
@@ -87,6 +88,13 @@ const categoryIcons: { [key: string]: React.ElementType } = {
   'Inlay': Layers,
   'Antique': Gem,
   'Vanity': Bath,
+  'Tool': Wrench,
+  'TOOLS': Wrench,
+  'Fixing Material': Layers,
+  'Marble Chemical': SprayCan,
+  'Chemical': SprayCan,
+  'Adhesive': Droplets,
+  'Adhesives': Droplets,
   'Search Results': Search,
 };
 
@@ -845,7 +853,18 @@ export default function Home() {
     (filteredAndGroupedMarbles['Search Results'] || []).length === 0 && 
     (filteredAndGroupedFixingMaterials['Search Results'] || []).length === 0;
 
-  const cleanCategories = useMemo(() => deduplicateCategories(categoryOrder), [categoryOrder]);
+  const cleanCategories = useMemo(() => {
+    const base = deduplicateCategories(categoryOrder);
+    // Always show the four fixing sections as separate buttons, even when the
+    // saved category order does not list them yet (Adhesive had no button, so
+    // Sika Ceram-90 could only be reached by search). Skip a section when an
+    // equivalent spelling is already there ('Tool' vs 'TOOLS').
+    const merged = [...base];
+    for (const section of FIXING_SECTION_CATEGORIES) {
+      if (!merged.some(c => isSameCategory(c, section))) merged.push(section);
+    }
+    return merged;
+  }, [categoryOrder]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -1582,7 +1601,15 @@ export default function Home() {
                               </Button>
                             </div>
                           </Card>
-                        </div>
+                                                  {materialQuery && FIXING_SECTION_CATEGORIES.some(s => isSameCategory(s, materialQuery)) && (
+                            <div className="mx-auto mt-6 grid max-w-sm grid-cols-1">
+                              <ComingSoonFixingCard
+                                category={FIXING_SECTION_CATEGORIES.find(s => isSameCategory(s, materialQuery)) || materialQuery}
+                                language={language}
+                              />
+                            </div>
+                          )}
+</div>
                     )}
                 </>
               )}

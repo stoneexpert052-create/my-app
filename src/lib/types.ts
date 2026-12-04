@@ -92,7 +92,7 @@ export type FixingMaterial = {
   imageUrl: string;
   price: number;
   unit: string; // e.g., 'kg', 'bag', 'bottle'
-  category: 'Chemical' | 'Tool' | 'Adhesive' | 'Other';
+  category: 'Chemical' | 'Tool' | 'Adhesive' | 'Abrasive' | 'Marble Chemical' | 'Fixing Material' | 'Other';
   dataSheetUrl?: string; // Optional URL for the PDF data sheet
   gallery?: GalleryImage[];
   isFeatured?: boolean;

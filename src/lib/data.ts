@@ -29,6 +29,21 @@ export function isToolOrChemicalCategory(value?: string | null): boolean {
   return clean.length > 0 && TOOL_OR_CHEMICAL_CATEGORIES.has(clean);
 }
 
+// The four public fixing sections: Tools (machinery only), Fixing Material
+// (clips + spacers), Marble Chemical (sealers/chemicals), Adhesives (bond,
+// filling, sealing). These always appear as separate sections on the site,
+// even when the saved category order does not list them yet.
+export const FIXING_SECTION_CATEGORIES = ['Tool', 'Fixing Material', 'Marble Chemical', 'Adhesive'];
+
+// Same-category check: case-insensitive and tolerant of a trailing "s"
+// (live spellings vary: 'Tool' vs 'TOOLS', 'Adhesive' vs 'Adhesives').
+export function isSameCategory(a?: string | null, b?: string | null): boolean {
+  const na = (a || '').trim().toLowerCase();
+  const nb = (b || '').trim().toLowerCase();
+  if (!na || !nb) return false;
+  return na === nb || `${na}s` === nb || na === `${nb}s`;
+}
+
 // Dynamically generate stone material types from actual stone data (excluding tool/chemical types).
 const uniqueMaterialTypes = [
   ...new Set(
@@ -45,7 +60,7 @@ requiredStoneTypes.forEach(t => {
 });
 export const materialTypes = uniqueMaterialTypes.sort();
 
-const defaultFixingCategories = ['Tool', 'Marble Chemical', 'Chemical', 'Adhesive', 'Abrasive', 'Other'];
+const defaultFixingCategories = ['Tool', 'Fixing Material', 'Marble Chemical', 'Chemical', 'Adhesive', 'Abrasive', 'Other'];
 const uniqueFixingCategories = [
   ...new Set([
     ...defaultFixingCategories,
