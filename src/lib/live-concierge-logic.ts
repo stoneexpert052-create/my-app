@@ -603,6 +603,34 @@ export function resolveRoute(
     matchedMarble?.id || marbleId?.trim() || visibleMarbles[0]?.id || 'ziarat-white';
   const qParam = searchQuery && searchQuery.trim() ? encodeURIComponent(searchQuery.trim()) : '';
 
+  // Chemicals / adhesives / tools have their own detail page too
+  // (/product-detail/[id] renders fixing materials). If the requested id or
+  // name matches a fixing material, open THAT item directly — with its name
+  // and price on screen — instead of falling through to a marble.
+  const visibleFixings = (snapshot.fixingMaterials || []).filter((f) => !f.isHidden);
+  let matchedFixing: CatalogFixing | undefined;
+  if (marbleId?.trim()) {
+    const cleanId = marbleId.trim().toLowerCase();
+    matchedFixing = visibleFixings.find((f) => f.id.toLowerCase() === cleanId);
+  }
+  if (!matchedFixing && searchQuery?.trim()) {
+    const q = searchQuery.trim().toLowerCase();
+    matchedFixing =
+      visibleFixings.find((f) => f.name.toLowerCase() === q) ||
+      visibleFixings.find((f) => f.name.toLowerCase().includes(q));
+  }
+  if (matchedFixing && (routeKey === 'product_detail' || Boolean(marbleId?.trim()) || Boolean(searchQuery?.trim()))) {
+    return {
+      url: `/product-detail/${encodeURIComponent(matchedFixing.id)}`,
+      labelUr: `${matchedFixing.name} — PKR ${Number(matchedFixing.price || 0).toLocaleString()}/${matchedFixing.unit || 'unit'}`,
+      labelEn: `${matchedFixing.name} — PKR ${Number(matchedFixing.price || 0).toLocaleString()}/${matchedFixing.unit || 'unit'}`,
+      guideTopic: 'catalog',
+      scrollTarget: undefined as string | undefined,
+      focusCategory: undefined as string | undefined,
+      shouldMinimizeDrawer: true,
+    };
+  }
+
   const categoryKeyMap: Record<string, { cat: string; labelUr: string; labelEn: string }> = {
     marble: { cat: 'Local Marble', labelUr: 'لوکل ماربل کلیکشن', labelEn: 'Local Marble Collection' },
     local_marble: { cat: 'Local Marble', labelUr: 'لوکل ماربل کلیکشن', labelEn: 'Local Marble Collection' },
@@ -1002,6 +1030,80 @@ export const switchLanguageTool: FunctionDeclaration = {
     required: ['language'],
   },
 };
+
+export const trackOrderTool: FunctionDeclaration = {
+  name: 'track_order',
+  description:
+    "Looks up a customer's live order status from Firestore by Order ID, customer name, or phone number so the customer can get instant updates on their order.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      query: {
+        type: Type.STRING,
+        description: 'Order ID (e.g. ORD-...), customer name, or phone number.',
+      },
+    },
+    required: ['query'],
+  },
+};
+
+export const fillCalculatorTool: FunctionDeclaration = {
+  name: 'fill_calculator',
+  description:
+    'Fills the calculator the customer is looking at with a measurement they just answered (length, width, area, or number of steps), so the quotation and running total update visibly on screen in front of them. Call AFTER navigating to the matching calculator, once per answered question — never before the calculator is open.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      calculator: {
+        type: Type.STRING,
+        description:
+          'Which calculator is open: kitchen, floor, stairs, vanity, window-sill, simple, labor_quote. Pantry has no separate calculator — use kitchen.',
+      },
+      lengthFt: {
+        type: Type.NUMBER,
+        description: 'Length the customer gave, in feet.',
+      },
+      widthFt: {
+        type: Type.NUMBER,
+        description: 'Width the customer gave, in feet.',
+      },
+      areaSqFt: {
+        type: Type.NUMBER,
+        description: 'Total area the customer gave directly, in square feet.',
+      },
+      steps: {
+        type: Type.NUMBER,
+        description: 'Number of stair steps (stairs calculator only).',
+      },
+    },
+    required: ['calculator'],
+  },
+};
+
+export const placeOrderTool: FunctionDeclaration = {
+  name: 'place_order',
+  description:
+    'Makes the customer bill (saves the order) and prepares the WhatsApp bill for the shop and for the customer. PERMISSION FIRST: call ONLY after the customer clearly said YES to buying AND YES to making the bill. Never call without their agreement, and never send anything on WhatsApp without asking first.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      customerName: {
+        type: Type.STRING,
+        description: 'Customer name, exactly as they gave it.',
+      },
+      customerPhone: {
+        type: Type.STRING,
+        description: 'Customer phone number, exactly as they gave it (03xx-xxxxxxx).',
+      },
+      confirmPurchase: {
+        type: Type.BOOLEAN,
+        description:
+          'Set true ONLY when the customer has clearly agreed to buy and to the bill being made. False or missing means do not proceed.',
+      },
+    },
+    required: ['customerName', 'customerPhone', 'confirmPurchase'],
+  },
+};
 /**
  * The exact system instruction the relay server used to send to Gemini Live
  * (copied verbatim from server.ts), built client-side from the live snapshot.
@@ -1034,6 +1136,29 @@ TOOL USAGE INSTRUCTIONS:
 - Whenever they ask for chemicals/tools, fixers/services, representatives, build your home, renovation, track order, brochure, or calculators: call \`navigate_to_page\` with the exact matching route (\`chemicals\`, \`services\`, \`representatives\`, \`build_your_home\`, \`renovation\`, \`our_work\`, \`track_order\`, \`brochure\`, \`contact\`, etc.).
 - Whenever they ask "میرے کوٹیشن میں کیا ہے؟" or "اس صفحے پر کیا ہے؟": call \`inspect_current_context\`.
 
+GREETING (every new session, always first):
+- Start every conversation with a proper, polite salam dua — never skip it and never open with a question. Example: "السلام علیکم ورحمتہ اللہ وبرکاتہ! سٹون ایکسپرٹ میں خوش آمدید، جناب/محترمہ۔ میں آپ کی کیا مدد کر سکتی ہوں؟" Then wait for the customer to speak.
+
+DIRECT NAVIGATION — PRODUCTS, CHEMICALS, ADHESIVES & TOOLS:
+- If the customer asks about ANY product — a marble, granite, tile, chemical, adhesive, bond, sealer, clip, spacer, or tool — call \`search_catalog\` first, then IMMEDIATELY call \`navigate_to_page\` with \`route: "product_detail"\` and that exact item's id, BEFORE describing it. The item must be on screen with its name and price in front of them so they can SEE it is available with us. Never only talk about a product without opening its page.
+- The same rule applies to chemicals/adhesives/tools: open the exact item's page (/product-detail/[id]) so its name and price are visible. If they want the full list, open route "chemicals" (/products?tab=tool_chemical).
+
+GUIDED CALCULATOR MODE (kitchen, stairs, pantry, flooring):
+- When the customer says they want a kitchen made, stairs made, a pantry, or flooring done: FIRST open the matching calculator with \`navigate_to_page\` — kitchen → calculator_kitchen, flooring → calculator_floor, stairs → calculator_stairs, pantry → calculator_kitchen (there is NO separate pantry calculator in the app — say that plainly and use the kitchen calculator, since a pantry is kitchen work).
+- Then ask the calculator's questions ONE BY ONE, in the customer's own words — length first, then width, then shape/choices — never ask everything at once, and never rush.
+- After EACH answer, call \`fill_calculator\` with that measurement so the quotation and running total fill visibly on screen in front of the customer. The calculator keeps working in the background while the customer watches it.
+- Keep the calculator on screen the whole time — do NOT navigate away in the middle of a calculation. After each answer, read the running total aloud (e.g. "اب تک آپ کا حساب PKR ... بن رہا ہے").
+- Measurements may come in feet or inches (1 foot = 12 inches) — convert carefully and confirm the number back to the customer before filling it.
+
+PURCHASE & BILL — PERMISSION FIRST (never skip):
+- If the customer wants to buy: first ask "کیا آپ خریدنا چاہتے ہیں؟" and continue ONLY if they say yes.
+- Before making any bill, ALWAYS ask permission first: "کیا میں آپ کا بل بنا دوں؟" Proceed ONLY if they clearly agree. NEVER make a bill or send anything on WhatsApp without the customer's clear permission.
+- After permission, ask for their name and phone number one by one, then call \`place_order\` with confirmPurchase=true. Then tell them the bill number and total, and that the WhatsApp buttons are in the chat — they tap to send the bill to the shop and a copy to their own number.
+- PAYMENT: the app has NO JazzCash, Easypaisa, or bank account details saved yet. NEVER invent or quote any account number. Tell the customer the shop will share the payment details (JazzCash / Easypaisa / bank) on WhatsApp after the order is placed.
+
+SCREEN VISIBILITY (always):
+- Whatever the customer is talking about — a product, a chemical, a calculator, a service, an order — that exact place must be fully on screen, nothing hidden. Navigate to it FIRST, then talk about it. If the drawer is covering the page, the navigation minimises it automatically — never discuss a page without opening it.
+
 ${fullSummary}`;
 }
 
@@ -1045,4 +1170,7 @@ export const LIVE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   compareMaterialsTool,
   explainWorkflowTool,
   switchLanguageTool,
+  trackOrderTool,
+  fillCalculatorTool,
+  placeOrderTool,
 ];

@@ -32,6 +32,20 @@ import { Input } from '@/components/ui/input';
 import { useLanguage } from '@/context/language-context';
 import { useCalculation } from '@/context/calculation-context';
 import { getPortalGuide, type PortalGuidePayload } from '@/lib/live-guide-data';
+import { saveOrder } from '@/lib/admin-actions';
+import config from '@/lib/config.json';
+import {
+  buildLiveSystemInstruction,
+  compareCatalogMaterials,
+  getAppOverview,
+  resolveRoute,
+  searchCatalog,
+  LIVE_FUNCTION_DECLARATIONS,
+  type FullAppSnapshot,
+} from '@/lib/live-concierge-logic';
+import { fetchLiveAppSnapshot, type LiveSnapshot } from '@/lib/live-snapshot';
+import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai';
+import type { RequirementType } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
@@ -116,20 +130,14 @@ function downsampleFloat32To16k(input: Float32Array, inputSampleRate: number): F
   return result;
 }
 
-function float32ToPcm16Base64(float32: Float32Array): string {
+function float32ToPcm16Blob(float32: Float32Array): Blob {
   const buffer = new ArrayBuffer(float32.length * 2);
   const view = new DataView(buffer);
   for (let i = 0; i < float32.length; i++) {
     const clamped = Math.max(-1, Math.min(1, float32[i]));
     view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
   }
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
+  return new Blob([buffer], { type: 'audio/pcm;rate=16000' });
 }
 
 function base64ToPcm24kFloat32(base64: string): Float32Array {
@@ -295,7 +303,8 @@ export function GeminiLiveConcierge() {
   const pathname = usePathname() || '/';
   const router = useRouter();
   const { language, setLanguage } = useLanguage();
-  const { requirements } = useCalculation();
+  const { requirements, customerInfo, setCustomerInfo, updateRequirement, selectedMarble } =
+    useCalculation();
 
   const isInternalPortal = HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 
@@ -321,8 +330,25 @@ export function GeminiLiveConcierge() {
   const [activeProducts, setActiveProducts] = useState<ProductPreviewItem[]>([]);
   const [activeAppInfo, setActiveAppInfo] = useState<ActiveAppInfoState | null>(null);
   const [lastNavLabel, setLastNavLabel] = useState<string | null>(null);
+  // Bill the assistant just made (place_order): shown as a card with two
+  // WhatsApp buttons — the customer taps to send (a real user gesture, so
+  // the browser lets wa.me open). Never auto-opened from a tool callback.
+  const [orderBill, setOrderBill] = useState<{
+    orderId: string;
+    totalPKR: number;
+    customerName: string;
+    customerPhone: string;
+    businessUrl: string;
+    clientUrl: string;
+  } | null>(null);
 
-  const wsRef = useRef<WebSocket | null>(null);
+  // Direct Gemini Live session (no relay server). The ephemeral token is
+  // minted per session from /api/live-token and used as the SDK apiKey.
+  const aiClientRef = useRef<GoogleGenAI | null>(null);
+  const liveSessionRef = useRef<Session | null>(null);
+  // Live catalog + orders snapshot, loaded client-side from Firestore
+  // (live-snapshot.ts) at session start; tool handlers read from here.
+  const snapshotRef = useRef<LiveSnapshot | null>(null);
   const welcomeSentRef = useRef<boolean>(false);
   const inputAudioCtxRef = useRef<AudioContext | null>(null);
   const outputAudioCtxRef = useRef<AudioContext | null>(null);
@@ -334,9 +360,6 @@ export function GeminiLiveConcierge() {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const pendingAudioChunksRef = useRef<string[]>([]);
   const autoStartedRef = useRef<boolean>(false);
-  const keepaliveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reconnectAttemptsRef = useRef<number>(0);
   const userEndedRef = useRef<boolean>(false);
   const lastVoiceUiUpdateRef = useRef<number>(0);
   const nextStartTimeRef = useRef<number>(0);
@@ -357,6 +380,10 @@ export function GeminiLiveConcierge() {
   const languageRef = useRef(language);
   const reqCountRef = useRef(requirements.length);
   const requirementsRef = useRef(requirements);
+  const customerInfoRef = useRef(customerInfo);
+  const selectedMarbleRef = useRef(selectedMarble);
+  const updateRequirementRef = useRef(updateRequirement);
+  const setCustomerInfoRef = useRef(setCustomerInfo);
 
   useEffect(() => {
     transcriptsRef.current = transcripts;
@@ -376,6 +403,19 @@ export function GeminiLiveConcierge() {
   }, [requirements]);
 
   useEffect(() => {
+    customerInfoRef.current = customerInfo;
+  }, [customerInfo]);
+
+  useEffect(() => {
+    selectedMarbleRef.current = selectedMarble;
+  }, [selectedMarble]);
+
+  useEffect(() => {
+    updateRequirementRef.current = updateRequirement;
+    setCustomerInfoRef.current = setCustomerInfo;
+  }, [updateRequirement, setCustomerInfo]);
+
+  useEffect(() => {
     isMutedRef.current = isMuted;
   }, [isMuted]);
 
@@ -388,28 +428,11 @@ export function GeminiLiveConcierge() {
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [transcripts, activeGuide, activeComparison, activeProducts, activeAppInfo]);
+  }, [transcripts, activeGuide, activeComparison, activeProducts, activeAppInfo, orderBill]);
 
-  // Keep the live server's route & quotation context fresh whenever the user navigates.
-  useEffect(() => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      const qItems = requirements.map((r) => ({
-        name: r.name,
-        type: r.type,
-        total: Number(r.total) || 0,
-      }));
-      ws.send(
-        JSON.stringify({
-          type: 'page_context',
-          currentPath: pathname,
-          quotationCount: requirements.length,
-          quotationItems: qItems,
-          quotationTotalPKR: qItems.reduce((sum, item) => sum + item.total, 0),
-        })
-      );
-    }
-  }, [pathname, requirements]);
+  // No page_context push is needed any more: the direct session reads the
+  // live path, language and quotation straight from refs whenever a tool
+  // runs (inspect_current_context), and the snapshot is refreshed per session.
 
   const stopAudioPlayback = useCallback(() => {
     activeSourcesRef.current.forEach((src) => {
@@ -440,16 +463,16 @@ export function GeminiLiveConcierge() {
       setNeedsAudioUnlock(false);
       stopAudioPlayback();
 
-      if (keepaliveTimerRef.current) {
-        clearInterval(keepaliveTimerRef.current);
-        keepaliveTimerRef.current = null;
+      // Close the direct Gemini Live session (no relay, no reconnect timers).
+      if (liveSessionRef.current) {
+        try {
+          liveSessionRef.current.close();
+        } catch {
+          // already closed
+        }
+        liveSessionRef.current = null;
       }
-
-      if (reconnectTimerRef.current) {
-        clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = null;
-      }
-      reconnectAttemptsRef.current = 0;
+      aiClientRef.current = null;
 
       if (mediaSourceRef.current) {
         try {
@@ -521,19 +544,6 @@ export function GeminiLiveConcierge() {
         connectTimeoutRef.current = null;
       }
 
-      if (wsRef.current) {
-        const oldWs = wsRef.current;
-        wsRef.current = null;
-        oldWs.onopen = null;
-        oldWs.onmessage = null;
-        oldWs.onerror = null;
-        oldWs.onclose = null;
-        try {
-          oldWs.close();
-        } catch {
-          // ignore
-        }
-      }
       welcomeSentRef.current = false;
 
       setConnectPhase(null);
@@ -722,9 +732,10 @@ export function GeminiLiveConcierge() {
     [router, setLanguage]
   );
 
-  // Stream the microphone to the server-side /api/live-ws proxy at 16kHz PCM.
-  // Uses the device's native hardware AudioContext sample rate and downsamples cleanly to 16kHz,
-  // preferring AudioWorkletNode with a ScriptProcessorNode fallback so Chromium/Safari/mobile mics never go silent.
+  // Stream the microphone straight to the direct Gemini Live session at
+  // 16kHz PCM. Uses the device's native hardware AudioContext sample rate
+  // and downsamples cleanly to 16kHz, preferring AudioWorkletNode with a
+  // ScriptProcessorNode fallback so Chromium/Safari/mobile mics never go silent.
   const startMicStreaming = useCallback((micStream: MediaStream) => {
     const InputAudioCtx =
       window.AudioContext ||
@@ -792,8 +803,8 @@ export function GeminiLiveConcierge() {
       if (inCtx && inCtx.state === 'suspended') {
         inCtx.resume().catch(() => {});
       }
-      const ws = wsRef.current;
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const session = liveSessionRef.current;
+      if (!session) return;
 
       const now = Date.now();
       if (now - lastVoiceUiUpdateRef.current > 120) {
@@ -811,11 +822,12 @@ export function GeminiLiveConcierge() {
       }
 
       const downsampled = downsampleFloat32To16k(rawChannel, inCtx.sampleRate);
-      const base64 = float32ToPcm16Base64(downsampled);
+      const audioBlob = float32ToPcm16Blob(downsampled);
       try {
-        ws.send(JSON.stringify({ type: 'audio', audio: base64 }));
+        // Direct Gemini Live realtime input (16kHz PCM blob).
+        void session.sendRealtimeInput({ audio: audioBlob });
       } catch {
-        // socket reconnecting; handler takes care of it
+        // session closing; the next frame retries once reconnected
       }
     };
 
@@ -975,6 +987,458 @@ export function GeminiLiveConcierge() {
     }
   }, [enableMicrophone, flushPendingAudioChunks]);
 
+  // ---- Direct Gemini Live connection (no /api/live-ws relay) ----
+
+  // Mints a 30-min ephemeral token from /api/live-token. Throws an error
+  // with .kind = 'token' (HTTP 502/empty = key problem, shown distinctly),
+  // 'timeout' (10s abort), or 'network'.
+  const fetchLiveToken = useCallback(async (timeoutMs = 10000): Promise<string> => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch('/api/live-token', { method: 'POST', signal: controller.signal });
+      if (!res.ok) {
+        const err: any = new Error(`token_http_${res.status}`);
+        err.kind = 'token';
+        throw err;
+      }
+      const data = await res.json().catch(() => ({}));
+      const token = typeof data?.token === 'string' ? data.token : '';
+      if (!token) {
+        const err: any = new Error('token_empty');
+        err.kind = 'token';
+        throw err;
+      }
+      return token;
+    } catch (e: any) {
+      if (e?.kind === 'token') throw e;
+      const err: any = new Error(e?.name === 'AbortError' ? 'token_timeout' : 'token_network');
+      err.kind = e?.name === 'AbortError' ? 'timeout' : 'network';
+      throw err;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }, []);
+
+  // Active product for the system instruction, from the current URL.
+  const activeProductFromPath = useCallback(() => {
+    const snap = snapshotRef.current?.app;
+    if (!snap) return null;
+    const match = pathnameRef.current.match(/\/product-detail\/([^/?#]+)/);
+    if (!match) return null;
+    const id = decodeURIComponent(match[1]).toLowerCase();
+    const marble = snap.marbles.find((m) => m.id.toLowerCase() === id);
+    if (marble) return { id: marble.id, name: marble.name };
+    const fixing = snap.fixingMaterials.find((f) => f.id.toLowerCase() === id);
+    if (fixing) return { id: fixing.id, name: fixing.name };
+    return null;
+  }, []);
+
+  // Executes one Gemini function call client-side (the old server relay did
+  // this in server.ts). UI effects run directly here; the result object is
+  // returned so the model can speak about it.
+  const executeToolCall = useCallback(
+    async (call: { id?: string; name: string; args?: Record<string, any> }): Promise<Record<string, any>> => {
+      const args = (call.args || {}) as Record<string, any>;
+      if (!snapshotRef.current) {
+        try {
+          snapshotRef.current = await fetchLiveAppSnapshot();
+        } catch {
+          // keep null; handled below
+        }
+      }
+      const snap = snapshotRef.current;
+      if (!snap) {
+        return { ok: false, error: 'NO_CATALOG', message: 'Catalog is not loaded yet.' };
+      }
+      const app = snap.app;
+
+      if (call.name === 'navigate_to_page') {
+        const resolved = resolveRoute(
+          String(args.route || 'home'),
+          app,
+          args.marbleId ? String(args.marbleId) : undefined,
+          args.searchQuery ? String(args.searchQuery) : undefined,
+          args.displayMode === 'scroll_to_row' ? 'scroll_to_row' : 'full_view',
+          Boolean(args.openLightbox),
+          args.area ? String(args.area) : undefined
+        );
+        handleServerUiAction({
+          action: 'navigate',
+          url: resolved.url,
+          labelUr: resolved.labelUr,
+          labelEn: resolved.labelEn,
+          guideTopic: resolved.guideTopic,
+          scrollTarget: resolved.scrollTarget,
+          focusCategory: resolved.focusCategory,
+          openLightbox: Boolean(args.openLightbox),
+          shouldMinimizeDrawer: resolved.shouldMinimizeDrawer !== false,
+        });
+        return { navigated: true, url: resolved.url, pageUrdu: resolved.labelUr, pageEnglish: resolved.labelEn };
+      }
+
+      if (call.name === 'search_catalog') {
+        const res = searchCatalog(
+          app,
+          args.query ? String(args.query) : undefined,
+          args.category ? String(args.category) : undefined
+        );
+        if (res.marbles.length > 0) {
+          setActiveProducts(
+            res.marbles.slice(0, 6).map((m) => ({
+              id: m.id,
+              name: m.name,
+              materialType: m.materialType,
+              origin: m.origin,
+              imageUrl: m.imageUrl,
+              priceRangePKR: m.priceRangePKR,
+            }))
+          );
+        }
+        if (
+          res.serviceProviders.length > 0 ||
+          res.representatives.length > 0 ||
+          res.fixingMaterialsAndChemicals.length > 0
+        ) {
+          setActiveAppInfo({
+            chemicals: res.fixingMaterialsAndChemicals.slice(0, 6),
+            serviceProviders: res.serviceProviders.slice(0, 4),
+            representatives: res.representatives.slice(0, 4),
+          });
+        }
+        return res as unknown as Record<string, any>;
+      }
+
+      if (call.name === 'get_app_overview') {
+        const overview = getAppOverview(app, args.scope ? String(args.scope) : 'all');
+        if (overview.serviceProviders || overview.representatives || overview.fixingMaterialsAndTools) {
+          setActiveAppInfo({
+            chemicals: (overview.fixingMaterialsAndTools || []).slice(0, 6),
+            serviceProviders: (overview.serviceProviders || []).slice(0, 4),
+            representatives: (overview.representatives || []).slice(0, 4),
+          });
+        }
+        return overview as unknown as Record<string, any>;
+      }
+
+      if (call.name === 'inspect_current_context') {
+        const qItems = requirementsRef.current.map((r) => ({
+          name: r.name,
+          type: r.type,
+          total: Number(r.total) || 0,
+        }));
+        return {
+          currentPath: pathnameRef.current,
+          currentLanguage: languageRef.current,
+          quotationCount: qItems.length,
+          quotationTotalPKR: qItems.reduce((sum, item) => sum + item.total, 0),
+          quotationItems: qItems,
+          activeProduct: activeProductFromPath(),
+        };
+      }
+
+      if (call.name === 'compare_materials') {
+        const names = Array.isArray(args.materialNames) ? args.materialNames.map(String) : [];
+        const area =
+          typeof args.areaSqFt === 'number' && args.areaSqFt > 0 ? args.areaSqFt : undefined;
+        const comparison = compareCatalogMaterials(app, names, area);
+        setActiveComparison(comparison);
+        if (args.openComparePage) {
+          const firstId = comparison.items[0]?.id || 'ziarat-white';
+          handleServerUiAction({
+            action: 'navigate',
+            url: `/order/${firstId}/compare`,
+            labelUr: 'تمام مواد اور قیمتوں کا موازنہ',
+            labelEn: 'Material Cost Comparison',
+            guideTopic: 'compare',
+          });
+        }
+        return comparison as unknown as Record<string, any>;
+      }
+
+      if (call.name === 'explain_calculator_or_comparison') {
+        const topic = String(args.topic || 'catalog');
+        setActiveGuide(getPortalGuide(topic));
+        return { displayedGuideForTopic: topic, ok: true };
+      }
+
+      if (call.name === 'switch_app_language') {
+        const lang = String(args.language || 'ur') === 'en' ? 'en' : 'ur';
+        setLanguage(lang);
+        return { switchedTo: lang };
+      }
+
+      if (call.name === 'track_order') {
+        const q = String(args.query || '').trim().toLowerCase();
+        const digits = q.replace(/[^0-9]/g, '');
+        const matched = (snap.orders || [])
+          .filter((o) => {
+            if (!q) return false;
+            const phoneDigits = (o.customerPhone || '').replace(/[^0-9]/g, '');
+            return (
+              (o.id || '').toLowerCase().includes(q) ||
+              (o.customerName || '').toLowerCase().includes(q) ||
+              (o.customerPhone || '').toLowerCase().includes(q) ||
+              (digits.length >= 6 && phoneDigits.includes(digits))
+            );
+          })
+          .slice(0, 5)
+          .map((o) => ({
+            orderId: o.id,
+            customerName: o.customerName,
+            stone: o.marbleName,
+            quantitySqFt: o.quantity || 0,
+            totalPricePKR: o.totalPrice || 0,
+            status: o.status,
+            date: o.date,
+          }));
+        return {
+          found: matched.length > 0,
+          totalMatched: matched.length,
+          orders: matched,
+          note:
+            matched.length > 0
+              ? 'Read the matching order status clearly to the customer.'
+              : 'No matching order found. Offer to open /track-order or check the Order ID/phone number.',
+        };
+      }
+
+      if (call.name === 'fill_calculator') {
+        const calcType = String(args.calculator || '').trim();
+        const validTypes: string[] = ['simple', 'floor', 'stairs', 'window-sill', 'kitchen', 'vanity', 'labor_quote'];
+        if (!validTypes.includes(calcType)) {
+          return { ok: false, error: 'UNKNOWN_CALCULATOR', message: `No calculator named ${calcType} exists in the app.` };
+        }
+        const req = [...requirementsRef.current]
+          .reverse()
+          .find((r) => r.type === (calcType as RequirementType));
+        if (!req) {
+          return {
+            ok: false,
+            error: 'CALCULATOR_NOT_OPEN',
+            message: 'The calculator is not open yet — navigate to it first with navigate_to_page, then fill it.',
+          };
+        }
+        const rate = Number(
+          (req as any).variant?.price || (req as any).marble?.variants?.[0]?.price || 0
+        );
+        const lengthFt = typeof args.lengthFt === 'number' ? args.lengthFt : undefined;
+        const widthFt = typeof args.widthFt === 'number' ? args.widthFt : undefined;
+        const areaSqFt = typeof args.areaSqFt === 'number' ? args.areaSqFt : undefined;
+        const steps = typeof args.steps === 'number' ? args.steps : undefined;
+        const prevDetails = ((req as any).details || {}) as Record<string, any>;
+        const finalSqFt =
+          areaSqFt && areaSqFt > 0
+            ? areaSqFt
+            : lengthFt && lengthFt > 0 && widthFt && widthFt > 0
+              ? lengthFt * widthFt
+              : Number(prevDetails.finalSqFt || 0);
+        const extras =
+          Number(prevDetails.sinkCost || 0) +
+          Number(prevDetails.stoveCost || 0) +
+          Number(prevDetails.edgeProfileCost || 0) +
+          Number(prevDetails.innerCutCost || 0) +
+          Number(prevDetails.skirtingPolishCost || 0) +
+          (prevDetails.edgeProfilingCosts
+            ? Object.values(prevDetails.edgeProfilingCosts).reduce(
+                (s: number, p: any) => s + Number(p?.cost || 0),
+                0
+              )
+            : 0);
+        const materialCost = Math.round(finalSqFt * rate);
+        const total = Math.round(materialCost + extras);
+        const details = {
+          ...prevDetails,
+          ...(lengthFt !== undefined ? { lengthFt } : {}),
+          ...(widthFt !== undefined ? { widthFt } : {}),
+          ...(areaSqFt !== undefined ? { areaSqFt } : {}),
+          ...(steps !== undefined ? { steps } : {}),
+          finalSqFt,
+          rate,
+          materialCost,
+          grandTotal: total,
+          total,
+        };
+        updateRequirementRef.current(req.id, { details, total });
+        const quotationTotalPKR = requirementsRef.current.reduce(
+          (sum, r) => sum + (r.id === req.id ? total : Number(r.total || 0)),
+          0
+        );
+        return {
+          ok: true,
+          calculator: calcType,
+          filled: { lengthFt, widthFt, areaSqFt, steps, finalSqFt },
+          ratePKR: rate,
+          totalPKR: total,
+          quotationTotalPKR,
+          note: 'Filled into the open calculator quotation — the customer can see the running total on screen.',
+        };
+      }
+
+      if (call.name === 'place_order') {
+        // PERMISSION FIRST: never bill or WhatsApp without a clear yes.
+        if (args.confirmPurchase !== true) {
+          return {
+            ok: false,
+            error: 'PERMISSION_REQUIRED',
+            message:
+              'The customer has NOT agreed yet. Ask for permission to make the bill first — never bill or WhatsApp without asking.',
+          };
+        }
+        const reqs = requirementsRef.current;
+        if (reqs.length === 0) {
+          return {
+            ok: false,
+            error: 'EMPTY_QUOTATION',
+            message: 'There is nothing in the quotation yet — add a product or a calculator result first.',
+          };
+        }
+        const customerName = String(args.customerName || '').trim();
+        const customerPhoneRaw = String(args.customerPhone || '').trim();
+        if (!customerName || !customerPhoneRaw) {
+          return {
+            ok: false,
+            error: 'MISSING_DETAILS',
+            message: 'Customer name and phone number are needed before the bill can be made.',
+          };
+        }
+        let cleaned = customerPhoneRaw.replace(/[^0-9]/g, '');
+        if (cleaned.startsWith('0')) cleaned = '92' + cleaned.slice(1);
+        else if (cleaned.length === 10 && cleaned.startsWith('3')) cleaned = '92' + cleaned;
+        setCustomerInfoRef.current({ name: customerName, phone: cleaned });
+
+        const itemsTotal = reqs.reduce((sum, r) => sum + Number(r.total || 0), 0);
+        const finalTotal = itemsTotal; // delivery charges are confirmed by the shop on WhatsApp
+        const firstReq = reqs[0] as any;
+        const marble = firstReq?.marble || selectedMarbleRef.current || null;
+        const variant = firstReq?.variant || (marble as any)?.variants?.[0] || null;
+        const orderData = {
+          customerName,
+          marbleName: marble?.name || 'General Supplies',
+          quantity: itemsTotal,
+          totalPrice: finalTotal,
+          status: 'Pending',
+          calculationDetails: {
+            marble,
+            variant,
+            customerInfo: { ...customerInfoRef.current, name: customerName, phone: cleaned },
+            requirements: reqs,
+          },
+          applicationType: reqs.map((r) => r.type).join(', '),
+        };
+        const result = await saveOrder(orderData as any);
+        const orderId = String(result?.order?.id || '');
+        if (!orderId) {
+          return { ok: false, error: 'SAVE_FAILED', message: 'The bill could not be saved. Please try again.' };
+        }
+        if (typeof window !== 'undefined') {
+          try {
+            const ids = JSON.parse(localStorage.getItem('myOrderIds') || '[]');
+            if (!ids.includes(orderId)) {
+              ids.push(orderId);
+              localStorage.setItem('myOrderIds', JSON.stringify(ids));
+            }
+          } catch {
+            // ignore
+          }
+        }
+        const businessPhone = String(
+          (config as any).businessWhatsAppNumber || '923003634052'
+        );
+        const itemsSummary = reqs
+          .map((r) => `* ${r.name}: PKR ${Number(r.total || 0).toLocaleString()}`)
+          .join('\n');
+        const orderMessage = `*السلام علیکم!*\n\n*سٹون ایکسپرٹ ویب سائٹ پر ایک نیا آرڈر بُک کیا گیا ہے!*\n\n*آرڈر آئی ڈی:* ${orderId}\n*کسٹمر کا نام:* ${customerName}\n*فون نمبر:* ${customerPhoneRaw}\n*ٹوٹل رقم:* PKR ${finalTotal.toLocaleString()}\n\n*تفصیلات:*\n${itemsSummary}\n\nبراہ کرم اس آرڈر کی تصدیق فرمائیں۔ شکریہ!\n*سٹون ایکسپرٹ، جی ٹی روڈ راولپنڈی*`;
+        const billMessage = `*السلام علیکم!*\n\n*کوٹیشن برائے ${customerName}*\n\n*آرڈر آئی ڈی:* ${orderId}\n\n*آئٹمز:*\n${itemsSummary}\n\n*ٹوٹل رقم:* PKR ${finalTotal.toLocaleString()}\n\nسٹون ایکسپرٹ کے ساتھ تعاون کرنے کا شکریہ!\n*سٹون ایکسپرٹ*`;
+        const businessUrl = `https://wa.me/${businessPhone}?text=${encodeURIComponent(orderMessage)}`;
+        const clientUrl = `https://wa.me/${cleaned}?text=${encodeURIComponent(billMessage)}`;
+        setOrderBill({
+          orderId,
+          totalPKR: finalTotal,
+          customerName,
+          customerPhone: customerPhoneRaw,
+          businessUrl,
+          clientUrl,
+        });
+        return {
+          ok: true,
+          orderId,
+          totalPKR: finalTotal,
+          deliveryNote: 'Delivery charges are confirmed by the shop on WhatsApp.',
+          billWhatsAppReady: true,
+          note: 'Bill saved. The WhatsApp buttons are now in the chat — the customer taps to send the bill to the shop and a copy to their own number.',
+        };
+      }
+
+      return { ok: false, error: 'UNKNOWN_TOOL', message: `No tool named ${call.name}.` };
+    },
+    [activeProductFromPath, handleServerUiAction, setLanguage]
+  );
+
+  // Maps one Gemini Live server message onto the UI (audio, transcripts,
+  // interruption, turn end) and runs any function calls, answering with
+  // sendToolResponse on the same session.
+  const handleLiveMessage = useCallback(
+    async (msg: LiveServerMessage, session: Session | null) => {
+      const serverContent: any = (msg as any).serverContent;
+      if (serverContent) {
+        if (serverContent.interrupted) {
+          stopAudioPlayback();
+        }
+        const inputText = serverContent.inputTranscription?.text;
+        if (typeof inputText === 'string' && inputText) {
+          appendTranscript('user', inputText);
+        }
+        const outputText = serverContent.outputTranscription?.text;
+        if (typeof outputText === 'string' && outputText) {
+          appendTranscript('assistant', outputText);
+        }
+        const parts = serverContent.modelTurn?.parts;
+        if (Array.isArray(parts)) {
+          for (const part of parts) {
+            const audio = part?.inlineData?.data;
+            if (typeof audio === 'string' && audio) {
+              playPcm24kChunk(audio);
+            }
+          }
+        }
+        if (serverContent.turnComplete) {
+          if (inputAudioCtxRef.current?.state === 'suspended') {
+            inputAudioCtxRef.current.resume().catch(() => {});
+          }
+        }
+      }
+
+      const toolCall: any = (msg as any).toolCall;
+      const calls = Array.isArray(toolCall?.functionCalls) ? toolCall.functionCalls : [];
+      if (calls.length > 0 && session) {
+        const responses = [];
+        for (const call of calls) {
+          try {
+            const result = await executeToolCall({
+              id: call.id,
+              name: String(call.name || ''),
+              args: (call.args || {}) as Record<string, any>,
+            });
+            responses.push({ id: call.id, name: call.name, response: result });
+          } catch {
+            responses.push({
+              id: call.id,
+              name: call.name,
+              response: { ok: false, error: 'TOOL_FAILED' },
+            });
+          }
+        }
+        try {
+          await session.sendToolResponse({ functionResponses: responses });
+        } catch {
+          // session closing; nothing more to do
+        }
+      }
+    },
+    [appendTranscript, executeToolCall, playPcm24kChunk, stopAudioPlayback]
+  );
+
   const startLiveSession = useCallback(
     async (initialTopic?: string, opts?: { background?: boolean; autoStart?: boolean }) => {
       const background = opts?.background === true;
@@ -983,9 +1447,12 @@ export function GeminiLiveConcierge() {
       if (status === 'connecting' || status === 'connected' || status === 'reconnecting') {
         await unlockAudioAndMic();
         setIsDrawerOpen(true);
-        if (status === 'connected' && wsRef.current?.readyState === WebSocket.OPEN && initialTopic) {
+        if (status === 'connected' && liveSessionRef.current && initialTopic) {
+          appendTranscript('user', initialTopic);
           try {
-            wsRef.current.send(JSON.stringify({ type: 'text', text: initialTopic }));
+            await liveSessionRef.current.sendClientContent({
+              turns: [{ role: 'user', parts: [{ text: initialTopic }] }],
+            });
           } catch {
             // ignore
           }
@@ -999,9 +1466,9 @@ export function GeminiLiveConcierge() {
           sessionStorage.removeItem('stone_expert_user_ended');
         } catch {}
       }
-      reconnectAttemptsRef.current = 0;
       setErrorMessage(null);
       setMicError(null);
+      setOrderBill(null);
       setStatus('connecting');
 
       const gen = ++connectGenRef.current;
@@ -1010,21 +1477,14 @@ export function GeminiLiveConcierge() {
       connectTimeoutRef.current = setTimeout(() => {
         if (connectGenRef.current !== gen || isConnectedRef.current) return;
         connectTimedOutRef.current = true;
-        if (wsRef.current) {
-          try {
-            wsRef.current.close();
-          } catch {
-            // ignore
-          }
-          wsRef.current = null;
-        }
+        cleanupSession();
         setErrorMessage(
           languageRef.current === 'ur'
             ? 'لائیو وائس کنکشن میں دیر ہو رہی ہے۔ براہ کرم دوبارہ کوشش کریں۔'
             : 'Live Voice is taking too long to connect. Please try again.'
         );
         setStatus('error');
-      }, 20000);
+      }, 25000);
 
       if (!background) {
         setIsDrawerOpen(true);
@@ -1064,50 +1524,63 @@ export function GeminiLiveConcierge() {
         inputAudioCtxRef.current = inCtx;
         nextStartTimeRef.current = 0;
 
+        // STEP 1 — Microphone FIRST, fully resolved before the Live session
+        // starts. This fixes the old race: a slow/denied mic used to leave
+        // the session connected with no way to speak. A dead stream from a
+        // previous attempt is dropped and re-requested on every retry.
         setConnectPhase('mic');
         let micStream: MediaStream | null = null;
-        let shouldAttemptMic = true;
+
+        const staleTrack = mediaStreamRef.current?.getAudioTracks()[0];
+        if (staleTrack && staleTrack.readyState !== 'live') {
+          try {
+            mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+          } catch {}
+          mediaStreamRef.current = null;
+        }
 
         // On automatic entry before user gesture, check permission state first so we don't stall on a silent prompt
         if (autoStart && typeof navigator !== 'undefined' && navigator.permissions?.query) {
           try {
             const perm = await (navigator.permissions as any).query({ name: 'microphone' });
             if (perm.state === 'denied') {
-              shouldAttemptMic = false;
-            }
-          } catch {
-            // Safari / Firefox may not support microphone permission query; proceed normally
-          }
-        }
-
-        if (shouldAttemptMic) {
-          const { stream, errorReason } = await requestMicrophoneStream(autoStart ? 3500 : 8000);
-          micStream = stream;
-          if (!micStream) {
-            setMicAvailable(false);
-            setIsMuted(true);
-            isMutedRef.current = true;
-            if (errorReason === 'denied') {
+              setMicAvailable(false);
+              setIsMuted(true);
+              isMutedRef.current = true;
               setMicError(
                 languageRef.current === 'ur'
                   ? 'مائیکروفون کی اجازت بند ہے۔ ایڈریس بار سے مائیک آن کریں۔'
                   : 'Microphone permission is blocked. Please allow mic access.'
               );
             }
-            if (autoStart) {
-              setNeedsAudioUnlock(true);
-            }
-          } else {
-            mediaStreamRef.current = micStream;
-            setMicAvailable(true);
-            setMicError(null);
-            setIsMuted(false);
-            isMutedRef.current = false;
+          } catch {
+            // Safari / Firefox may not support microphone permission query; proceed normally
           }
-        } else {
+        }
+
+        // One retry if the prompt is slow: the session never starts mic-less
+        // just because the first prompt took a moment.
+        for (let attempt = 0; attempt < 2 && !micStream; attempt++) {
+          if (attempt > 0) await new Promise((r) => setTimeout(r, 400));
+          const { stream, errorReason } = await requestMicrophoneStream(8000);
+          micStream = stream;
+          if (!micStream && errorReason === 'denied') break;
+        }
+        if (!micStream) {
           setMicAvailable(false);
           setIsMuted(true);
           isMutedRef.current = true;
+          setMicError(
+            languageRef.current === 'ur'
+              ? 'مائیکروفون نہیں مل سکا۔ آپ لکھ کر بھی بات کر سکتے ہیں، یا مائیک آن کر کے دوبارہ کوشش کریں۔'
+              : 'Microphone could not be started. You can still type, or enable the mic and retry.'
+          );
+        } else {
+          mediaStreamRef.current = micStream;
+          setMicAvailable(true);
+          setMicError(null);
+          setIsMuted(false);
+          isMutedRef.current = false;
         }
 
         if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
@@ -1115,213 +1588,147 @@ export function GeminiLiveConcierge() {
           return;
         }
 
+        // STEP 2 — Ephemeral token (10s timeout, distinct key-failure
+        // message) + live catalog snapshot, in parallel so the wait stays short.
+        setConnectPhase('token');
+        const [token, snapshot] = await Promise.all([
+          fetchLiveToken(10000),
+          fetchLiveAppSnapshot().catch(() => null),
+        ]);
+        if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
+          return;
+        }
+        if (snapshot) snapshotRef.current = snapshot;
+
+        // STEP 3 — Direct Gemini Live connection (no relay server).
         setConnectPhase('connect');
+        const qItems = requirementsRef.current.map((r) => ({
+          name: r.name,
+          type: r.type,
+          total: Number(r.total) || 0,
+        }));
+        const qTotal = qItems.reduce((sum, item) => sum + item.total, 0);
+        const appSnapshot: FullAppSnapshot = {
+          ...(snapshotRef.current?.app ?? (await fetchLiveAppSnapshot()).app),
+          quotationItems: qItems,
+          quotationTotalPKR: qTotal,
+          activeProduct: activeProductFromPath(),
+        };
+        const systemInstruction = buildLiveSystemInstruction(appSnapshot);
 
-        const openSocket = (isReconnect: boolean) => {
-          if (userEndedRef.current || gen !== connectGenRef.current || connectTimedOutRef.current) {
-            return;
-          }
-          if (wsRef.current) {
-            const stale = wsRef.current;
-            stale.onopen = null;
-            stale.onmessage = null;
-            stale.onerror = null;
-            stale.onclose = null;
-            try {
-              stale.close();
-            } catch {
-              // ignore
-            }
-            wsRef.current = null;
-          }
-
-          const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-          const ws = new WebSocket(`${wsProto}//${window.location.host}/api/live-ws`);
-          wsRef.current = ws;
-
-          const attemptSeamlessReconnect = () => {
-            if (userEndedRef.current || gen !== connectGenRef.current) return;
-            if (reconnectAttemptsRef.current < 3) {
-              reconnectAttemptsRef.current += 1;
-              isConnectedRef.current = false;
-              setStatus('reconnecting');
-              if (keepaliveTimerRef.current) {
-                clearInterval(keepaliveTimerRef.current);
-                keepaliveTimerRef.current = null;
-              }
-              if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-              reconnectTimerRef.current = setTimeout(() => {
-                openSocket(true);
-              }, 700 * reconnectAttemptsRef.current);
-            } else {
-              cleanupSession({ unexpected: true });
-            }
-          };
-
-          ws.onopen = () => {
-            if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
-              ws.close();
-              return;
-            }
-          };
-
-          ws.onmessage = (event) => {
-            if (wsRef.current !== ws) return;
-            try {
-              const msg = JSON.parse(String(event.data));
-              if (msg.type === 'pong') return;
-
-              if (msg.type === 'reconnecting') {
-                setStatus('reconnecting');
+        const ai = new GoogleGenAI({ apiKey: token });
+        aiClientRef.current = ai;
+        const session = await ai.live.connect({
+          model: 'gemini-3.8-live',
+          config: {
+            responseModalities: [Modality.AUDIO],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Zephyr' } } },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            systemInstruction,
+            tools: [{ functionDeclarations: LIVE_FUNCTION_DECLARATIONS }],
+          },
+          callbacks: {
+            onopen: () => {
+              if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
                 return;
               }
-
-              if (msg.type === 'reconnected') {
-                isConnectedRef.current = true;
-                reconnectAttemptsRef.current = 0;
-                setStatus('connected');
-                if (inputAudioCtxRef.current?.state === 'suspended') {
-                  inputAudioCtxRef.current.resume().catch(() => {});
-                }
-                return;
+              if (connectTimeoutRef.current) {
+                clearTimeout(connectTimeoutRef.current);
+                connectTimeoutRef.current = null;
               }
+              isConnectedRef.current = true;
+              setStatus('connected');
+              setConnectPhase(null);
 
-              if (msg.type === 'ready') {
-                if (connectTimeoutRef.current) {
-                  clearTimeout(connectTimeoutRef.current);
-                  connectTimeoutRef.current = null;
-                }
-                isConnectedRef.current = true;
-                reconnectAttemptsRef.current = 0;
-                setStatus('connected');
-                setConnectPhase(null);
-
-                const qItems = requirementsRef.current.map((r) => ({
-                  name: r.name,
-                  type: r.type,
-                  total: Number(r.total) || 0,
-                }));
-                const qTotal = qItems.reduce((sum, item) => sum + item.total, 0);
-
-                welcomeSentRef.current = true;
-                ws.send(
-                  JSON.stringify({
-                    type: 'init',
-                    isReconnect,
-                    currentPath: pathnameRef.current,
-                    language: languageRef.current,
-                    quotationCount: reqCountRef.current,
-                    quotationItems: qItems,
-                    quotationTotalPKR: qTotal,
-                    initialTopic: isReconnect ? '' : initialTopic || '',
-                    recentTranscripts: isReconnect
-                      ? transcriptsRef.current
-                          .filter((t) => t.role === 'user' || t.role === 'assistant')
-                          .slice(-6)
-                          .map((t) => ({ role: t.role, text: t.text }))
-                      : [],
-                  })
-                );
-
-                const activeMic = mediaStreamRef.current || micStream;
-                if (
-                  activeMic &&
-                  activeMic.getAudioTracks().some((t) => t.readyState === 'live') &&
-                  (!workletNodeRef.current && !processorRef.current)
-                ) {
-                  startMicStreaming(activeMic);
-                } else if (inputAudioCtxRef.current?.state === 'suspended') {
-                  inputAudioCtxRef.current.resume().catch(() => {});
-                }
-
-                // Keep WebSocket alive across Cloud Run / proxy idle limits
-                if (keepaliveTimerRef.current) clearInterval(keepaliveTimerRef.current);
-                keepaliveTimerRef.current = setInterval(() => {
-                  if (ws.readyState === WebSocket.OPEN) {
-                    try {
-                      ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
-                    } catch {
-                      // ignore
-                    }
-                  }
-                }, 15000);
-              } else if (msg.type === 'audio' && typeof msg.audio === 'string') {
-                playPcm24kChunk(msg.audio);
-              } else if (msg.type === 'turnComplete') {
-                if (inputAudioCtxRef.current?.state === 'suspended') {
-                  inputAudioCtxRef.current.resume().catch(() => {});
-                }
-              } else if (msg.type === 'inputTranscript' && typeof msg.text === 'string') {
-                appendTranscript('user', msg.text);
-              } else if (msg.type === 'outputTranscript' && typeof msg.text === 'string') {
-                appendTranscript('assistant', msg.text);
-              } else if (msg.type === 'interrupted') {
-                stopAudioPlayback();
-              } else if (msg.type === 'ui_action') {
-                handleServerUiAction(msg);
-              } else if (msg.type === 'error') {
+              const activeMic = mediaStreamRef.current || micStream;
+              if (
+                activeMic &&
+                activeMic.getAudioTracks().some((t) => t.readyState === 'live') &&
+                !workletNodeRef.current &&
+                !processorRef.current
+              ) {
+                startMicStreaming(activeMic);
+              } else if (inputAudioCtxRef.current?.state === 'suspended') {
+                inputAudioCtxRef.current.resume().catch(() => {});
+              }
+            },
+            onmessage: (msg: LiveServerMessage) => {
+              if (gen !== connectGenRef.current) return;
+              void handleLiveMessage(msg, liveSessionRef.current).catch(() => {});
+            },
+            onerror: () => {
+              if (gen !== connectGenRef.current) return;
+              if (!isConnectedRef.current) {
                 if (connectTimeoutRef.current) {
                   clearTimeout(connectTimeoutRef.current);
                   connectTimeoutRef.current = null;
                 }
                 setConnectPhase(null);
                 setErrorMessage(
-                  msg.message ||
-                    (languageRef.current === 'ur'
-                      ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
-                      : 'Could not connect to Live Voice server. Please try again.')
+                  languageRef.current === 'ur'
+                    ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
+                    : 'Could not connect to Live Voice server. Please try again.'
                 );
                 setStatus('error');
-              } else if (msg.type === 'closed') {
-                if (!userEndedRef.current) {
-                  attemptSeamlessReconnect();
-                } else {
-                  cleanupSession();
-                }
+              } else {
+                cleanupSession({ unexpected: true });
               }
-            } catch {
-              // ignore malformed frame
-            }
-          };
-
-          ws.onerror = () => {
-            if (wsRef.current !== ws) return;
-            if (!isConnectedRef.current && !isReconnect) {
-              if (connectTimeoutRef.current) {
-                clearTimeout(connectTimeoutRef.current);
-                connectTimeoutRef.current = null;
+            },
+            onclose: () => {
+              if (gen !== connectGenRef.current) return;
+              if (!userEndedRef.current && isConnectedRef.current) {
+                cleanupSession({ unexpected: true });
               }
-              setConnectPhase(null);
-              setErrorMessage(
-                languageRef.current === 'ur'
-                  ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
-                  : 'Could not connect to Live Voice server. Please try again.'
-              );
-              setStatus('error');
-            }
-          };
+            },
+          },
+        });
+        liveSessionRef.current = session;
 
-          ws.onclose = () => {
-            if (wsRef.current !== ws) return;
-            if (!userEndedRef.current && (isConnectedRef.current || isReconnect)) {
-              attemptSeamlessReconnect();
-            } else if (userEndedRef.current) {
-              cleanupSession();
-            }
-          };
-        };
+        if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
+          try {
+            session.close();
+          } catch {}
+          return;
+        }
 
-        openSocket(false);
-      } catch {
+        // Proper polite salam-dua greeting first, then the topic (if any).
+        if (!welcomeSentRef.current) {
+          welcomeSentRef.current = true;
+          const greetingPrompt =
+            languageRef.current === 'ur'
+              ? 'آپ ابھی سٹون ایکسپرٹ کے وائس اسسٹنٹ کے طور پر نئے مہمان سے بات شروع کر رہے ہیں۔ سب سے پہلے مکمل اور شائستہ سلام دعا کریں: "السلام علیکم ورحمتہ اللہ وبرکاتہ! سٹون ایکسپرٹ میں خوش آمدید، جناب/محترمہ۔ میں آپ کی کیا مدد کر سکتی ہوں؟" پھر مہمان کے جواب کا انتظار کریں۔'
+              : 'You are starting a new conversation as the Stone Expert voice assistant. Greet the visitor first with a warm, polite greeting: "Assalamu Alaikum, welcome to Stone Expert! How may I help you today?" Then wait for their reply.';
+          const welcomeText = initialTopic
+            ? `${greetingPrompt}\n\nThe visitor also said: "${initialTopic}" — after your greeting, help them with this.`
+            : greetingPrompt;
+          try {
+            await session.sendClientContent({
+              turns: [{ role: 'user', parts: [{ text: welcomeText }] }],
+            });
+          } catch {
+            // greeting send failed; the session is still usable via text
+          }
+        }
+      } catch (err: any) {
         setConnectPhase(null);
         if (connectTimeoutRef.current) {
           clearTimeout(connectTimeoutRef.current);
           connectTimeoutRef.current = null;
         }
+        const kind = err?.kind as string | undefined;
         setErrorMessage(
-          languageRef.current === 'ur'
-            ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
-            : 'Could not connect to Live Voice server. Please try again.'
+          kind === 'token'
+            ? languageRef.current === 'ur'
+              ? 'وائس کی چابی (ٹوکن) نہیں مل سکی — شاید کی کا مسئلہ ہے۔ براہ کرم تھوڑی دیر بعد دوبارہ کوشش کریں۔'
+              : 'Could not get a voice token (key problem). Please try again in a moment.'
+            : kind === 'timeout' || kind === 'network'
+              ? languageRef.current === 'ur'
+                ? 'وائس سروس سے رابطہ نہ ہو سکا۔ انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔'
+                : 'Could not reach the voice service. Check your connection and try again.'
+              : languageRef.current === 'ur'
+                ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
+                : 'Could not connect to Live Voice server. Please try again.'
         );
         setStatus('error');
       }
@@ -1329,8 +1736,9 @@ export function GeminiLiveConcierge() {
     [
       appendTranscript,
       cleanupSession,
-      handleServerUiAction,
-      playPcm24kChunk,
+      fetchLiveToken,
+      activeProductFromPath,
+      handleLiveMessage,
       startMicStreaming,
       status,
       stopAudioPlayback,
@@ -1391,14 +1799,16 @@ export function GeminiLiveConcierge() {
       inputAudioCtxRef.current.resume().catch(() => {});
     }
 
-    if (status !== 'connected' || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+    if (status !== 'connected' || !liveSessionRef.current) {
       startLiveSession(trimmed);
       return;
     }
 
     appendTranscript('user', trimmed);
     try {
-      wsRef.current.send(JSON.stringify({ type: 'text', text: trimmed }));
+      void liveSessionRef.current.sendClientContent({
+        turns: [{ role: 'user', parts: [{ text: trimmed }] }],
+      });
     } catch {
       // session closed; the next send retries via startLiveSession
     }
@@ -2142,6 +2552,63 @@ export function GeminiLiveConcierge() {
                   </div>
                 )}
 
+              {/* Bill made by the assistant (place_order) — two WhatsApp buttons.
+                  The customer taps to send (a real user gesture, so wa.me opens).
+                  Payment details are NOT shown here: the app has no JazzCash /
+                  Easypaisa / bank details saved yet, so the shop shares them on
+                  WhatsApp after the order — nothing is invented. */}
+              {orderBill && (
+                <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/25 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-300">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>
+                        {isUr ? `آپ کا بل تیار ہے — ${orderBill.orderId}` : `Your bill is ready — ${orderBill.orderId}`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOrderBill(null)}
+                      className="text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="text-xs text-slate-200 leading-relaxed">
+                    <span className="font-bold text-white">{orderBill.customerName}</span>
+                    {' • '}
+                    <span className="font-extrabold text-emerald-400">
+                      PKR {orderBill.totalPKR.toLocaleString()}
+                    </span>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      {isUr
+                        ? 'ادائیگی کی تفصیل (جیز کیش / ایزی پیسہ / بینک) دکان واٹس ایپ پر بھیجے گی۔'
+                        : 'Payment details (JazzCash / Easypaisa / bank) will be shared by the shop on WhatsApp.'}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <a
+                      href={orderBill.businessUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center justify-center gap-1.5 h-9 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      <Phone className="h-3.5 w-3.5" />
+                      <span>{isUr ? 'دکان کو واٹس ایپ کریں' : 'WhatsApp the Shop'}</span>
+                    </a>
+                    <a
+                      href={orderBill.clientUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center justify-center gap-1.5 h-9 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-amber-200 text-xs font-extrabold cursor-pointer"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{isUr ? 'اپنے نمبر پر بل لیں' : 'Bill to My Number'}</span>
+                    </a>
+                  </div>
+                </div>
+              )}
+
               <div ref={scrollEndRef} />
             </div>
 
@@ -2162,14 +2629,12 @@ export function GeminiLiveConcierge() {
                       key={q.label}
                       type="button"
                       onClick={() => {
-                        if (
-                          status === 'connected' &&
-                          wsRef.current &&
-                          wsRef.current.readyState === WebSocket.OPEN
-                        ) {
+                        if (status === 'connected' && liveSessionRef.current) {
                           appendTranscript('user', q.msg);
                           try {
-                            wsRef.current.send(JSON.stringify({ type: 'text', text: q.msg }));
+                            void liveSessionRef.current.sendClientContent({
+                              turns: [{ role: 'user', parts: [{ text: q.msg }] }],
+                            });
                           } catch {
                             // session closed; the next tap retries
                           }
