@@ -977,8 +977,8 @@ export function SocialAutoPostScheduler() {
               </div>
               <p className="text-slate-200 leading-relaxed" dir="rtl">
                 {setupNoticeProvider.provider === 'tiktok'
-                  ? 'TikTok کی طرف سے سیکیورٹی اصول کے مطابق لاگ ان پوپ اپ کھولنے کے لیے AI Studio کے Secrets میں صرف ایک بار TIKTOK_CLIENT_KEY اور TIKTOK_CLIENT_SECRET شامل کرنا ہوتا ہے، اور نیچے والا Callback لنک TikTok Developer App میں پیسٹ کرنا ہوتا ہے۔ اس کے بعد ہمیشہ 1 کلک میں سیدھا لاگ ان کھلے گا۔'
-                  : 'Facebook اور Instagram کی طرف سے سیکیورٹی اصول کے مطابق لاگ ان پوپ اپ کھولنے کے لیے AI Studio کے Secrets میں صرف ایک بار META_APP_ID اور META_APP_SECRET شامل کرنا ہوتا ہے، اور نیچے والا Callback لنک Meta Developer App میں پیسٹ کرنا ہوتا ہے۔ اس کے بعد ہمیشہ 1 کلک میں سیدھا فیس بک اور انسٹاگرام لاگ ان کھلے گا۔'}
+                  ? 'TikTok کی طرف سے سیکیورٹی اصول کے مطابق لاگ ان پوپ اپ کھولنے کے لیے Firebase App Hosting کی backend Settings میں (Environment variables) صرف ایک بار TIKTOK_CLIENT_KEY اور TIKTOK_CLIENT_SECRET شامل کرنا ہوتا ہے، اور نیچے والا Callback لنک TikTok Developer App میں پیسٹ کرنا ہوتا ہے۔ اس کے بعد ہمیشہ 1 کلک میں سیدھا لاگ ان کھلے گا۔'
+                  : 'Facebook اور Instagram کی طرف سے سیکیورٹی اصول کے مطابق لاگ ان پوپ اپ کھولنے کے لیے Firebase App Hosting کی backend Settings میں (Environment variables) صرف ایک بار META_APP_ID اور META_APP_SECRET شامل کرنا ہوتا ہے، اور نیچے والا Callback لنک Meta Developer App میں پیسٹ کرنا ہوتا ہے۔ اس کے بعد ہمیشہ 1 کلک میں سیدھا فیس بک اور انسٹاگرام لاگ ان کھلے گا۔'}
               </p>
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
                 <code className="flex-1 bg-slate-950/90 text-emerald-300 px-3 py-2 rounded-lg border border-white/15 font-mono text-[11px] break-all">
