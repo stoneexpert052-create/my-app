@@ -357,6 +357,17 @@ export interface CutPartInput {
   cutDegree?: number;
   lazySusanDiameter?: number;
   targetSlabNumber?: number; // 0 or undefined = Auto Best Fit, 1..50 = Cut specifically from Slab #targetSlabNumber
+  // Sir's spec (2026-12-05, point 10): border pieces sent from the floor
+  // planner keep their identity in the cutter — isBorder marks them so
+  // the diagram shows them in gold, sourceDesc says which slab's
+  // leftover they were cut from.
+  isBorder?: boolean;
+  // Sir's spec (2026-12-05): a stair winder (وینٹر) — a triangular turn
+  // step. Its book-match / random design follows the stairs design
+  // toggle; the tread latak stays book-match always.
+  isWinder?: boolean;
+  sourceDescEn?: string;
+  sourceDescUr?: string;
 }
 
 export function resolvePartLatakAndSplash(p: CutPartInput): {
@@ -465,6 +476,12 @@ export interface PlacedPiece {
   shapeCutType?: ShapeCutTypeOption;
   cutDegree?: number;
   lazySusanDiameter?: number;
+  // Sir's decision (2026-12-05): piece cut from leftover stock, not a fresh
+  // slab — the diagram shows it in gold and names the source.
+  cutFromLeftover?: {
+    sourceLabelEn: string;
+    sourceLabelUr: string;
+  };
 }
 
 export interface FreeRect {
@@ -473,6 +490,34 @@ export interface FreeRect {
   width: number;
   height: number;
   isUsableOffcut: boolean;
+}
+
+// Sir's decision (2026-12-05): leftovers-first cutting. A saved usable
+// offcut from the Offcut Bank, offered to the auto-set BEFORE a fresh slab
+// is cut. Dimensions are the verified rectangle of the physical piece.
+export interface LeftoverStockPiece {
+  id: string;
+  materialName: string;
+  length: number; // along X, same unit as the parts
+  width: number; // along Y, same unit as the parts
+  quantity: number; // identical pieces in stock
+  sourceLabelEn: string;
+  sourceLabelUr: string;
+}
+
+// One saved offcut (or one lot of identical offcuts) that the auto-set
+// actually cut pieces from, with what is left of it.
+export interface OffcutPlacement {
+  stockId: string;
+  sourceLabelEn: string;
+  sourceLabelUr: string;
+  stockLength: number;
+  stockWidth: number;
+  placedPieces: PlacedPiece[];
+  freeRects: FreeRect[];
+  cuts: CutOperation[];
+  usedAreaSqFt: number;
+  remainingAreaSqFt: number;
 }
 
 export interface CutOperation {
@@ -527,6 +572,13 @@ export interface OptimizationSummary {
   extraSlabsNeeded: number;
   totalPiecesRequested: number;
   totalPiecesPlaced: number;
+  // Sir's decision (2026-12-05): pieces the auto-set cut from leftover
+  // stock instead of fresh slabs — offcut-bank pieces are listed in
+  // offcutPlacements; in-job slab-leftover pieces sit on their slabs with
+  // cutFromLeftover set. The Step-3 bill still lists fresh-slab pieces only.
+  offcutPlacements: OffcutPlacement[];
+  leftoverPiecesPlaced: number;
+  leftoverPiecesFromSlabs: number;
   totalSlabAreaSqFt: number;
   totalUsedAreaSqFt: number;
   totalUsableOffcutAreaSqFt: number;
@@ -691,7 +743,10 @@ export function runGuillotineOptimization(
   slabOverrides?: Record<number, IndividualSlabOverride>,
   floorColsCount = 4,
   manualPieceOffsets?: Record<string, { dx: number; dy: number }>,
-  fourSlabBookmatchMode = false
+  fourSlabBookmatchMode = false,
+  // Sir's decision (2026-12-05): saved usable offcuts, tried BEFORE any
+  // fresh slab is cut, border pieces first.
+  leftoverStock?: LeftoverStockPiece[]
 ): OptimizationSummary {
   const defaultSlabL = Math.max(1, Number(slabConfig.length) || 110);
   const defaultSlabW = Math.max(1, Number(slabConfig.width) || 60);
@@ -703,6 +758,54 @@ export function runGuillotineOptimization(
     fourSlabBookmatchMode ? 4 : 1,
     Math.min(50, Math.floor(Number(slabConfig.quantity) || 1))
   );
+
+  // ---- Leftovers-first stock (Sir's decision 2026-12-05) ----
+  // Saved usable offcuts from the Offcut Bank. The auto-set tries these
+  // BEFORE cutting a fresh slab. In 4-slab bookmatch mode the offcut pool
+  // stays OFF: one template piece stands for 4 physical pieces, so a piece
+  // cut from a single offcut would silently come out 1-instead-of-4.
+  // (Bookmatch leftovers inside the run are still reused — see the retained
+  // free-rect pool below, which feeds the template slabs and clones cleanly.)
+  interface OffcutPool {
+    stock: LeftoverStockPiece;
+    rects: { x: number; y: number; width: number; height: number }[];
+    placedPieces: PlacedPiece[];
+    cuts: CutOperation[];
+  }
+  const offcutPools: OffcutPool[] = [];
+  if (!fourSlabBookmatchMode && leftoverStock && leftoverStock.length > 0) {
+    let totalOffcutRects = 0;
+    for (const st of leftoverStock) {
+      const l = Number(st.length) || 0;
+      const w = Number(st.width) || 0;
+      const qty = Math.max(0, Math.min(50, Math.floor(Number(st.quantity) || 0)));
+      if (l <= 0 || w <= 0 || qty <= 0) continue; // unverified size — never cut from it
+      const copies = Math.min(qty, Math.max(0, 50 - totalOffcutRects));
+      if (copies <= 0) break;
+      totalOffcutRects += copies;
+      const rects: OffcutPool['rects'] = [];
+      for (let i = 0; i < copies; i++) {
+        rects.push({ x: 0, y: 0, width: l, height: w });
+      }
+      offcutPools.push({ stock: st, rects, placedPieces: [], cuts: [] });
+    }
+  }
+  // A non-border piece may only come from an offcut of the SAME material —
+  // a floor piece cut from another lot's leftover would be the wrong stone.
+  // Border strips are exempt: borders are often a contrast material, and
+  // their source is always shown in the diagram strip.
+  const normalizeMaterialName = (s: string) =>
+    (s || '')
+      .toLowerCase()
+      .replace(/\(offcut\)/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const jobMaterialNorm = normalizeMaterialName(slabConfig.materialName);
+  const offcutMaterialMatchesJob = (stock: LeftoverStockPiece): boolean => {
+    const m = normalizeMaterialName(stock.materialName);
+    if (!m || !jobMaterialNorm) return false;
+    return m === jobMaterialNorm || m.includes(jobMaterialNorm) || jobMaterialNorm.includes(m);
+  };
 
   interface ExpandedPiece {
     instanceId: string;
@@ -724,6 +827,9 @@ export function runGuillotineOptimization(
     cutDegree?: number;
     lazySusanDiameter?: number;
     targetSlabNumber?: number;
+    // Sir's decision (2026-12-05): border pieces go to leftover stock first.
+    isBorder?: boolean;
+    isBookmatchedPair?: boolean;
     attachedLataks?: {
       latakSize: number;
       hasFront: boolean;
@@ -748,7 +854,12 @@ export function runGuillotineOptimization(
 
     const resolved = resolvePartLatakAndSplash(p);
     const latakW = resolved.latakW;
-    const cutMode: LatakCutModeOption = p.latakCutMode || 'bookmatch_attached';
+    const cutMode: LatakCutModeOption = 'bookmatch_attached';
+    // Sir's rule (2026-12-05): the latak is ALWAYS book-match — never
+    // random. Whatever a saved part carries, the latak strips are cut
+    // attached from the same vein block, so the veins fold into the
+    // latak. (The 'random_separate' branch below is kept for reference
+    // but is no longer reachable.)
     const hasLatak = resolved.hasAnyLatak;
     const hasFront = resolved.hasFront;
     const hasLeft = resolved.hasLeft;
@@ -798,6 +909,8 @@ export function runGuillotineOptimization(
           cutDegree: p.cutDegree,
           lazySusanDiameter: p.lazySusanDiameter,
           targetSlabNumber: p.targetSlabNumber,
+          isBorder: !!p.isBorder,
+          isBookmatchedPair: !!p.isBookmatchedPair,
           attachedLataks: {
             latakSize: latakW,
             hasFront,
@@ -831,6 +944,8 @@ export function runGuillotineOptimization(
           cutDegree: p.cutDegree,
           lazySusanDiameter: p.lazySusanDiameter,
           targetSlabNumber: p.targetSlabNumber,
+          isBorder: !!p.isBorder,
+          isBookmatchedPair: !!p.isBookmatchedPair,
         });
 
         if (hasLatak && cutMode === 'random_separate') {
@@ -986,18 +1101,30 @@ export function runGuillotineOptimization(
   const maxUsableL = Math.max(0, defaultSlabL - 2 * trim);
   const maxUsableW = Math.max(0, defaultSlabW - 2 * trim);
 
+  // A piece that only fits a saved offcut (bigger than the fresh slab) is
+  // still placeable — measure against the biggest offcut too. (Fresh-slab
+  // mode only: in 4-slab bookmatch mode offcuts are off, so keep the old check.)
+  const maxFitL =
+    offcutPools.length > 0
+      ? Math.max(defaultSlabL, ...offcutPools.map((p) => p.stock.length))
+      : defaultSlabL;
+  const maxFitW =
+    offcutPools.length > 0
+      ? Math.max(defaultSlabW, ...offcutPools.map((p) => p.stock.width))
+      : defaultSlabW;
+
   for (const item of expanded) {
     // Allow pieces up to the FULL raw slab dimensions (defaultSlabL x defaultSlabW) so full-size slab bookmatch never gets rejected!
-    const fitsNormal = item.length <= defaultSlabL + 1e-6 && item.width <= defaultSlabW + 1e-6;
+    const fitsNormal = item.length <= maxFitL + 1e-6 && item.width <= maxFitW + 1e-6;
     const fitsRotated =
-      item.allowRotation && item.width <= defaultSlabL + 1e-6 && item.length <= defaultSlabW + 1e-6;
+      item.allowRotation && item.width <= maxFitL + 1e-6 && item.length <= maxFitW + 1e-6;
     if (!fitsNormal && !fitsRotated) {
       unplacedPieces.push({
         partId: item.partId,
         label: `${item.label} #${item.pieceIndex}`,
         length: item.length,
         width: item.width,
-        reason: `Exceeds slab dimensions (${formatNum(defaultSlabL)} × ${formatNum(defaultSlabW)} ${unit})`,
+        reason: `Exceeds slab dimensions (${formatNum(maxFitL)} × ${formatNum(maxFitW)} ${unit})`,
       });
     } else {
       remainingQueue.push(item);
@@ -1011,7 +1138,370 @@ export function runGuillotineOptimization(
   let globalPieceCounter = 1;
   const colsPerFloorRow = Math.max(1, floorColsCount);
 
+  // ---- Retained leftovers: usable free rects of slabs already cut in THIS
+  // run. The greedy pass proves no remaining piece fits them at finalise
+  // time — EXCEPT pieces that were skipped because they were targeted at a
+  // later slab (e.g. a border strip for BM slab #3). Before opening a new
+  // fresh slab, those pieces get another try against every earlier slab's
+  // leftover — a BM slab's leftover goes into the border, not a new slab.
+  interface RetainedPool {
+    slab: OptimizedSlabResult;
+    rects: FreeRect[];
+  }
+  const retainedPools: RetainedPool[] = [];
+  const touchedSlabIndexes = new Set<number>();
+  let offcutPieceCounter = 1;
+
+  // Best-fit test of one piece against one leftover rect (same scoring
+  // shape as the fresh-slab loop: tightest short side first).
+  function fitIntoLeftoverRect(
+    piece: ExpandedPiece,
+    rect: { x: number; y: number; width: number; height: number }
+  ): { placedW: number; placedH: number; rotated: boolean; score: number } | null {
+    let best: { placedW: number; placedH: number; rotated: boolean; score: number } | null = null;
+    const consider = (placedW: number, placedH: number, rotated: boolean) => {
+      const leftoverW = rect.width - placedW;
+      const leftoverH = rect.height - placedH;
+      const shortSideFit = Math.min(leftoverW, leftoverH);
+      const areaFit = rect.width * rect.height - placedW * placedH;
+      const score = shortSideFit * 1000 + areaFit * 0.01;
+      if (!best || score < best.score) best = { placedW, placedH, rotated, score };
+    };
+    if (piece.length <= rect.width + 1e-6 && piece.width <= rect.height + 1e-6) {
+      consider(piece.length, piece.width, false);
+    }
+    if (
+      piece.allowRotation &&
+      piece.width <= rect.width + 1e-6 &&
+      piece.length <= rect.height + 1e-6
+    ) {
+      consider(piece.width, piece.length, true);
+    }
+    return best;
+  }
+
+  // Guillotine split of a leftover rect after a cut (same rule as the fresh
+  // slabs: the split direction that leaves the more usable remainder).
+  function splitLeftoverRect(
+    rect: { x: number; y: number; width: number; height: number },
+    placedW: number,
+    placedH: number
+  ): { x: number; y: number; width: number; height: number }[] {
+    const remRightW = rect.width - placedW - kerf;
+    const remBottomH = rect.height - placedH - kerf;
+    const out: { x: number; y: number; width: number; height: number }[] = [];
+    const splitHorizontallyFirst = placedW * remBottomH <= remRightW * placedH;
+    if (splitHorizontallyFirst) {
+      if (remRightW > 0.25 && placedH > 0.25) {
+        out.push({ x: rect.x + placedW + kerf, y: rect.y, width: remRightW, height: placedH });
+      }
+      if (remBottomH > 0.25 && rect.width > 0.25) {
+        out.push({ x: rect.x, y: rect.y + placedH + kerf, width: rect.width, height: remBottomH });
+      }
+    } else {
+      if (remBottomH > 0.25 && placedW > 0.25) {
+        out.push({ x: rect.x, y: rect.y + placedH + kerf, width: placedW, height: remBottomH });
+      }
+      if (remRightW > 0.25 && rect.height > 0.25) {
+        out.push({ x: rect.x + placedW + kerf, y: rect.y, width: remRightW, height: rect.height });
+      }
+    }
+    return out;
+  }
+
+  // Cut lines for a leftover cut, mirroring the fresh-slab recording.
+  function recordLeftoverCuts(
+    cuts: CutOperation[],
+    slabIndex: number,
+    rect: { x: number; y: number; width: number; height: number },
+    placedW: number,
+    placedH: number,
+    pieceCode: string,
+    label: string,
+    sourceUr: string
+  ): void {
+    const remRightW = rect.width - placedW;
+    const remBottomH = rect.height - placedH;
+    const splitHorizontallyFirst = placedW * remBottomH <= remRightW * placedH;
+    if (splitHorizontallyFirst) {
+      if (rect.height - placedH > 1e-4) {
+        const cutY = rect.y + placedH;
+        cuts.push({
+          step: cuts.length + 1,
+          slabIndex,
+          type: 'rip_horizontal',
+          orientation: 'H',
+          x1: rect.x,
+          y1: cutY,
+          x2: rect.x + rect.width,
+          y2: cutY,
+          position: cutY,
+          length: rect.width,
+          descriptionEn: `Leftover cut (H) at Y = ${formatNum(cutY)} ${unit} for [${pieceCode}] "${label}"`,
+          descriptionUr: `بچت سے کٹ (Y = ${formatNum(cutY)} ${unit}) برائے [${pieceCode}] "${label}" — ${sourceUr}`,
+          targetPartLabel: label,
+        });
+      }
+      if (rect.width - placedW > 1e-4) {
+        const cutX = rect.x + placedW;
+        cuts.push({
+          step: cuts.length + 1,
+          slabIndex,
+          type: 'cross_vertical',
+          orientation: 'V',
+          x1: cutX,
+          y1: rect.y,
+          x2: cutX,
+          y2: rect.y + placedH,
+          position: cutX,
+          length: placedH,
+          descriptionEn: `Leftover cut (V) at X = ${formatNum(cutX)} ${unit} for [${pieceCode}]`,
+          descriptionUr: `بچت سے کٹ (X = ${formatNum(cutX)} ${unit}) برائے [${pieceCode}] — ${sourceUr}`,
+          targetPartLabel: label,
+        });
+      }
+    } else {
+      if (rect.width - placedW > 1e-4) {
+        const cutX = rect.x + placedW;
+        cuts.push({
+          step: cuts.length + 1,
+          slabIndex,
+          type: 'cross_vertical',
+          orientation: 'V',
+          x1: cutX,
+          y1: rect.y,
+          x2: cutX,
+          y2: rect.y + rect.height,
+          position: cutX,
+          length: rect.height,
+          descriptionEn: `Leftover cut (V) at X = ${formatNum(cutX)} ${unit} for [${pieceCode}]`,
+          descriptionUr: `بچت سے کٹ (X = ${formatNum(cutX)} ${unit}) برائے [${pieceCode}] — ${sourceUr}`,
+          targetPartLabel: label,
+        });
+      }
+      if (rect.height - placedH > 1e-4) {
+        const cutY = rect.y + placedH;
+        cuts.push({
+          step: cuts.length + 1,
+          slabIndex,
+          type: 'rip_horizontal',
+          orientation: 'H',
+          x1: rect.x,
+          y1: cutY,
+          x2: rect.x + placedW,
+          y2: cutY,
+          position: cutY,
+          length: placedW,
+          descriptionEn: `Leftover cut (H) at Y = ${formatNum(cutY)} ${unit} for [${pieceCode}]`,
+          descriptionUr: `بچت سے کٹ (Y = ${formatNum(cutY)} ${unit}) برائے [${pieceCode}] — ${sourceUr}`,
+          targetPartLabel: label,
+        });
+      }
+    }
+  }
+
+  // A piece is safe to cut from leftover stock only when it is a plain
+  // rectangle from one block: NO attached latak group (its veins must fold
+  // from one fresh block) and NO bookmatch pair (its mirror half must come
+  // from the same slab). Pieces the user dragged by hand keep their manual
+  // position and stay on fresh slabs.
+  const isLeftoverEligible = (p: ExpandedPiece): boolean =>
+    !p.attachedLataks && !p.isBookmatchedPair && !manualPieceOffsets?.[p.instanceId];
+
+  interface BestLeftoverFit {
+    poolKind: 'retained' | 'offcut';
+    poolIdx: number;
+    rectIdx: number;
+    rect: { x: number; y: number; width: number; height: number };
+    placedW: number;
+    placedH: number;
+    rotated: boolean;
+    score: number;
+  }
+
+  // Best-fitting leftover rect for one piece across all pools, or null.
+  // Order: (1) its own target slab's leftover, (2) other slabs' leftovers
+  // from this run, (3) saved Offcut Bank stock.
+  const findBestLeftoverFit = (piece: ExpandedPiece): BestLeftoverFit | null => {
+    let best: BestLeftoverFit | null = null;
+    const considerRect = (
+      poolKind: 'retained' | 'offcut',
+      poolIdx: number,
+      rectIdx: number,
+      rect: { x: number; y: number; width: number; height: number },
+      scoreBoost: number
+    ) => {
+      const fit = fitIntoLeftoverRect(piece, rect);
+      if (!fit) return;
+      const score = fit.score * scoreBoost;
+      if (!best || score < best.score) {
+        best = {
+          poolKind,
+          poolIdx,
+          rectIdx,
+          rect,
+          placedW: fit.placedW,
+          placedH: fit.placedH,
+          rotated: fit.rotated,
+          score,
+        };
+      }
+    };
+    // (1) + (2) retained leftovers of slabs already cut in this run.
+    retainedPools.forEach((pool, poolIdx) => {
+      const isTargetSlab =
+        !!piece.targetSlabNumber && pool.slab.slabIndex === piece.targetSlabNumber;
+      pool.rects.forEach((rect, rectIdx) => {
+        considerRect('retained', poolIdx, rectIdx, rect, isTargetSlab ? 0.5 : 1);
+      });
+    });
+    // (3) saved Offcut Bank stock (not in 4-slab bookmatch mode).
+    offcutPools.forEach((pool, poolIdx) => {
+      if (!piece.isBorder && !offcutMaterialMatchesJob(pool.stock)) return;
+      pool.rects.forEach((rect, rectIdx) => {
+        considerRect('offcut', poolIdx, rectIdx, rect, 1);
+      });
+    });
+    return best;
+  };
+
+  // One leftovers-first sweep over the queue: border pieces first, then the
+  // rest, in the engine's existing order inside each group. Anything that
+  // does not fit stays in the queue for a fresh slab — never forced.
+  const runLeftoverPass = (): boolean => {
+    if (remainingQueue.length === 0) return false;
+    let placedAny = false;
+    let progress = true;
+    while (progress && remainingQueue.length > 0) {
+      progress = false;
+      // Stable partition: border pieces first, existing order kept inside groups.
+      const attemptOrder = [...remainingQueue].sort(
+        (a, b) => (a.isBorder ? 0 : 1) - (b.isBorder ? 0 : 1)
+      );
+      for (const piece of attemptOrder) {
+        if (!isLeftoverEligible(piece)) continue;
+        const queueIdx = remainingQueue.indexOf(piece);
+        if (queueIdx === -1) continue; // already placed by an earlier step in this pass
+        const target = findBestLeftoverFit(piece);
+        if (!target) continue;
+        // Place it — remove from the queue and from its leftover rect.
+        remainingQueue.splice(queueIdx, 1);
+        placedAny = true;
+        progress = true;
+        const floorRow = Math.floor((globalPieceCounter - 1) / colsPerFloorRow) + 1;
+        const floorCol = ((globalPieceCounter - 1) % colsPerFloorRow) + 1;
+        const floorCoordLabel = `Row ${floorRow} · Col ${floorCol} (R${floorRow}-C${floorCol})`;
+        if (target.poolKind === 'retained') {
+          const pool = retainedPools[target.poolIdx];
+          const slab = pool.slab;
+          pool.rects.splice(target.rectIdx, 1);
+          const remainders = splitLeftoverRect(target.rect, target.placedW, target.placedH);
+          remainders.forEach((r) => pool.rects.push({ ...r, isUsableOffcut: false }));
+          const pieceCode = `S${slab.slabIndex}-P${slab.placedPieces.length + 1}`;
+          const sourceUr = `سلیب #${slab.slabIndex} بقیہ`;
+          const sourceEn = `Slab #${slab.slabIndex} leftover`;
+          recordLeftoverCuts(
+            slab.cuts,
+            slab.slabIndex,
+            target.rect,
+            target.placedW,
+            target.placedH,
+            pieceCode,
+            piece.label,
+            sourceUr
+          );
+          slab.placedPieces.push({
+            instanceId: piece.instanceId,
+            pieceCode,
+            globalPieceNumber: globalPieceCounter++,
+            partId: piece.partId,
+            pieceIndex: piece.pieceIndex,
+            label: piece.label,
+            x: target.rect.x,
+            y: target.rect.y,
+            width: target.placedW,
+            height: target.placedH,
+            originalLength: piece.length,
+            originalWidth: piece.width,
+            rotated: target.rotated,
+            isMirroredBookmatch: piece.isMirroredBookmatch,
+            bookmatchTag: piece.bookmatchTag,
+            installZone: piece.installZone,
+            floorRow,
+            floorCol,
+            floorCoordLabel,
+            priority: piece.priority,
+            color: piece.color,
+            slabIndex: slab.slabIndex,
+            templateType: piece.templateType,
+            edgeProfile: piece.edgeProfile,
+            sinkCutout: piece.sinkCutout,
+            shapeCutType: piece.shapeCutType,
+            cutDegree: piece.cutDegree,
+            lazySusanDiameter: piece.lazySusanDiameter,
+            cutFromLeftover: { sourceLabelEn: sourceEn, sourceLabelUr: sourceUr },
+          });
+          touchedSlabIndexes.add(slab.slabIndex);
+        } else {
+          const pool = offcutPools[target.poolIdx];
+          pool.rects.splice(target.rectIdx, 1);
+          const remainders = splitLeftoverRect(target.rect, target.placedW, target.placedH);
+          remainders.forEach((r) => pool.rects.push(r));
+          const pieceCode = `OFF-${offcutPieceCounter++}`;
+          recordLeftoverCuts(
+            pool.cuts,
+            0,
+            target.rect,
+            target.placedW,
+            target.placedH,
+            pieceCode,
+            piece.label,
+            pool.stock.sourceLabelUr
+          );
+          pool.placedPieces.push({
+            instanceId: piece.instanceId,
+            pieceCode,
+            globalPieceNumber: globalPieceCounter++,
+            partId: piece.partId,
+            pieceIndex: piece.pieceIndex,
+            label: piece.label,
+            x: target.rect.x,
+            y: target.rect.y,
+            width: target.placedW,
+            height: target.placedH,
+            originalLength: piece.length,
+            originalWidth: piece.width,
+            rotated: target.rotated,
+            isMirroredBookmatch: piece.isMirroredBookmatch,
+            bookmatchTag: piece.bookmatchTag,
+            installZone: piece.installZone,
+            floorRow,
+            floorCol,
+            floorCoordLabel,
+            priority: piece.priority,
+            color: piece.color,
+            slabIndex: 0,
+            templateType: piece.templateType,
+            edgeProfile: piece.edgeProfile,
+            sinkCutout: piece.sinkCutout,
+            shapeCutType: piece.shapeCutType,
+            cutDegree: piece.cutDegree,
+            lazySusanDiameter: piece.lazySusanDiameter,
+            cutFromLeftover: {
+              sourceLabelEn: pool.stock.sourceLabelEn,
+              sourceLabelUr: pool.stock.sourceLabelUr,
+            },
+          });
+        }
+      }
+    }
+    return placedAny;
+  };
+
   while (remainingQueue.length > 0 && currentSlabIdx <= maxSlabsCap) {
+    // Leftovers first: before cutting a fresh slab, use what is already cut.
+    runLeftoverPass();
+    if (remainingQueue.length === 0) break;
     const override = slabOverrides?.[currentSlabIdx];
     const slabL = override?.customLength && override.customLength > 0 ? override.customLength : defaultSlabL;
     const slabW = override?.customWidth && override.customWidth > 0 ? override.customWidth : defaultSlabW;
@@ -1508,7 +1998,7 @@ export function runGuillotineOptimization(
     const wastePercent =
       totalSlabAreaSqFt > 0 ? ((totalSlabAreaSqFt - usedAreaSqFt) / totalSlabAreaSqFt) * 100 : 0;
 
-    slabsResult.push({
+    const finishedSlab: OptimizedSlabResult = {
       slabIndex: currentSlabIdx,
       slabLength: slabL,
       slabWidth: slabW,
@@ -1528,10 +2018,73 @@ export function runGuillotineOptimization(
       scrapWasteAreaSqFt,
       yieldPercent,
       wastePercent,
-    });
+    };
+    slabsResult.push(finishedSlab);
+    // Its leftover space stays available: later pieces (border first) may
+    // still be cut from it instead of a new slab. The pool holds the SAME
+    // free-rect array, so splits stay in sync with the slab diagram.
+    retainedPools.push({ slab: finishedSlab, rects: finishedSlab.freeRects });
 
     currentSlabIdx++;
   }
+
+  // Final leftovers sweep (e.g. pieces left when the slab cap was hit) and
+  // refresh the stats of any slab that gained a leftover-cut piece, so its
+  // yield / offcut numbers stay true before the bookmatch clone runs.
+  runLeftoverPass();
+  const recomputeSlabStats = (sl: OptimizedSlabResult): void => {
+    const classified: FreeRect[] = sl.freeRects.map((r) => {
+      const fitsNormalOffcut = r.width >= minOffL - 1e-5 && r.height >= minOffW - 1e-5;
+      const fitsRotatedOffcut = r.width >= minOffW - 1e-5 && r.height >= minOffL - 1e-5;
+      return { ...r, isUsableOffcut: fitsNormalOffcut || fitsRotatedOffcut };
+    });
+    sl.freeRects = classified;
+    const usedAreaRaw = sl.placedPieces.reduce((acc, p) => acc + p.width * p.height, 0);
+    sl.usedAreaSqFt = toSqFt(usedAreaRaw, unit);
+    const usableOffcutAreaRaw = classified
+      .filter((r) => r.isUsableOffcut)
+      .reduce((acc, r) => acc + r.width * r.height, 0);
+    sl.usableOffcutAreaSqFt = toSqFt(usableOffcutAreaRaw, unit);
+    sl.scrapWasteAreaSqFt = Math.max(
+      0,
+      sl.totalSlabAreaSqFt - sl.usedAreaSqFt - sl.usableOffcutAreaSqFt
+    );
+    sl.yieldPercent =
+      sl.totalSlabAreaSqFt > 0 ? (sl.usedAreaSqFt / sl.totalSlabAreaSqFt) * 100 : 0;
+    sl.wastePercent =
+      sl.totalSlabAreaSqFt > 0
+        ? ((sl.totalSlabAreaSqFt - sl.usedAreaSqFt) / sl.totalSlabAreaSqFt) * 100
+        : 0;
+  };
+  touchedSlabIndexes.forEach((idx) => {
+    const sl = slabsResult.find((s) => s.slabIndex === idx);
+    if (sl) recomputeSlabStats(sl);
+  });
+
+  // What the auto-set cut from saved Offcut Bank stock.
+  const offcutPlacements: OffcutPlacement[] = offcutPools
+    .filter((p) => p.placedPieces.length > 0)
+    .map((p) => {
+      const classifiedFreeRects: FreeRect[] = p.rects.map((r) => {
+        const fitsNormalOffcut = r.width >= minOffL - 1e-5 && r.height >= minOffW - 1e-5;
+        const fitsRotatedOffcut = r.width >= minOffW - 1e-5 && r.height >= minOffL - 1e-5;
+        return { ...r, isUsableOffcut: fitsNormalOffcut || fitsRotatedOffcut };
+      });
+      const usedAreaRaw = p.placedPieces.reduce((acc, pc) => acc + pc.width * pc.height, 0);
+      const remainingRaw = classifiedFreeRects.reduce((acc, r) => acc + r.width * r.height, 0);
+      return {
+        stockId: p.stock.id,
+        sourceLabelEn: p.stock.sourceLabelEn,
+        sourceLabelUr: p.stock.sourceLabelUr,
+        stockLength: p.stock.length,
+        stockWidth: p.stock.width,
+        placedPieces: p.placedPieces,
+        freeRects: classifiedFreeRects,
+        cuts: p.cuts,
+        usedAreaSqFt: toSqFt(usedAreaRaw, unit),
+        remainingAreaSqFt: toSqFt(remainingRaw, unit),
+      };
+    });
 
   // 4-SLAB SYNCHRONIZED BOOKMATCH ENGINE:
   // True marble Bookmatch flooring requires 4 consecutive slabs (Slab #1, Slab #2, Slab #3, Slab #4) cut at the EXACT SAME (X, Y) coordinates!
@@ -1627,6 +2180,15 @@ export function runGuillotineOptimization(
   const totalSlabsUsed = finalSlabsResult.length;
   const extraSlabsNeeded = Math.max(0, totalSlabsUsed - availableSlabs);
   const totalPiecesPlaced = finalSlabsResult.reduce((s, sl) => s + sl.placedPieces.length, 0);
+  // Leftover-cut pieces, counted on the FINAL slabs so 4-slab bookmatch
+  // clones count as the 4 physical pieces they are.
+  const leftoverPiecesFromSlabs = finalSlabsResult.reduce(
+    (s, sl) => s + sl.placedPieces.filter((p) => p.cutFromLeftover).length,
+    0
+  );
+  const leftoverPiecesPlaced =
+    leftoverPiecesFromSlabs +
+    offcutPlacements.reduce((s, o) => s + o.placedPieces.length, 0);
   const totalPiecesRequested = fourSlabBookmatchMode
     ? totalPiecesPlaced
     : totalIndividualPiecesRequested || expanded.length;
@@ -1651,6 +2213,9 @@ export function runGuillotineOptimization(
     extraSlabsNeeded,
     totalPiecesRequested,
     totalPiecesPlaced,
+    offcutPlacements,
+    leftoverPiecesPlaced,
+    leftoverPiecesFromSlabs,
     totalSlabAreaSqFt,
     totalUsedAreaSqFt,
     totalUsableOffcutAreaSqFt,
@@ -1925,6 +2490,17 @@ export function CuttingOptimizerPro({
   // =====================================================================
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [wizardShowFloor, setWizardShowFloor] = useState<boolean>(false);
+  const [wizardShowAdvanced, setWizardShowAdvanced] = useState<boolean>(false);
+  // Sir's spec (2026-12-05): photo mode — one photo for all slabs, or a
+  // separate photo per slab. Default 'one' = today's behaviour (the master
+  // photo is the fallback for every slab).
+  const [photoMode, setPhotoMode] = useState<'one' | 'perSlab'>('one');
+  // Sir's spec (2026-12-05, point 7): the slab's design — book-match or
+  // random. Default 'bookmatch' = today's engine default.
+  const [slabDesignMode, setSlabDesignMode] = useState<'bookmatch' | 'random'>('bookmatch');
+  // Simple mode = wizard without the advanced extras. Non-wizard screens
+  // are untouched by this flag.
+  const wizardSimple = wizardMode && !wizardShowAdvanced;
   // "Next" from Step 1 stays disabled until a real slab + sizes + rate
   // are entered AND at least one cut piece exists.
   const slabReady =
@@ -2014,6 +2590,18 @@ export function CuttingOptimizerPro({
       savedAt: 'Today, 11:00 AM',
     },
   ]);
+  // Stock on hand, shown plainly in Step 1 (Sir's spec 2026-12-05):
+  // how many slabs, and how many sq.ft of material in total.
+  const stockTotals = useMemo(() => {
+    let slabs = 0;
+    let sqft = 0;
+    for (const st of savedStockList) {
+      const q = Number(st.quantity) || 0;
+      slabs += q;
+      sqft += ((Number(st.width) || 0) * (Number(st.length) || 0) * q) / 144;
+    }
+    return { slabs, sqft };
+  }, [savedStockList]);
   const [isStockManagerOpen, setIsStockManagerOpen] = useState<boolean>(false);
   const [stockFilterType, setStockFilterType] = useState<'all' | 'full_slab_lot' | 'usable_offcut'>('all');
   const [stockSearchQuery, setStockSearchQuery] = useState<string>('');
@@ -2136,6 +2724,57 @@ export function CuttingOptimizerPro({
     { x: 0.96, y: 0.94 }, // Bottom-Right
     { x: 0.04, y: 0.92 }, // Bottom-Left
   ]);
+  // Frame calibrator: the photo's real pixel size, so the squareness
+  // (گونیا) check measures real right angles, not stretched fractions.
+  const [tempCalibImageSize, setTempCalibImageSize] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    if (!isFrameCalibratorOpen || !tempCalibImageUrl) return;
+    const img = new Image();
+    img.onload = () => setTempCalibImageSize({ w: img.naturalWidth, h: img.naturalHeight });
+    img.src = tempCalibImageUrl;
+  }, [isFrameCalibratorOpen, tempCalibImageUrl]);
+  // گونیا چیک for the 4 marked corners (Sir's spec 2026-12-05): are the
+  // corners right angles, and are the two diagonals equal? Corners are
+  // fractions of the photo, so they are first converted to real pixels.
+  // Also measures each side corner-to-corner, as % of the photo's size.
+  const calibSquareness = useMemo(() => {
+    if (!tempCalibImageSize) return null;
+    const { w, h } = tempCalibImageSize;
+    const pts = perspectiveCorners.map((c) => ({ x: c.x * w, y: c.y * h }));
+    const angleAt = (
+      a: { x: number; y: number },
+      b: { x: number; y: number },
+      c: { x: number; y: number }
+    ) => {
+      const v1 = { x: a.x - b.x, y: a.y - b.y };
+      const v2 = { x: c.x - b.x, y: c.y - b.y };
+      const m1 = Math.hypot(v1.x, v1.y) || 1;
+      const m2 = Math.hypot(v2.x, v2.y) || 1;
+      const cos = Math.max(-1, Math.min(1, (v1.x * v2.x + v1.y * v2.y) / (m1 * m2)));
+      return (Math.acos(cos) * 180) / Math.PI;
+    };
+    const angles = [0, 1, 2, 3].map((i) =>
+      Math.round(angleAt(pts[(i + 3) % 4], pts[i], pts[(i + 1) % 4]))
+    );
+    const dist = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      Math.hypot(a.x - b.x, a.y - b.y);
+    const d1 = dist(pts[0], pts[2]);
+    const d2 = dist(pts[1], pts[3]);
+    const diagDiffPct = Math.round((Math.abs(d1 - d2) / Math.max(d1, d2)) * 100);
+    const square = angles.every((a) => a >= 85 && a <= 95) && diagDiffPct <= 3;
+    return {
+      square,
+      angles,
+      diagDiffPct,
+      // corner-to-corner side lengths, as % of the photo's width/height
+      edges: [
+        Math.round((dist(pts[0], pts[1]) / w) * 100),
+        Math.round((dist(pts[1], pts[2]) / h) * 100),
+        Math.round((dist(pts[2], pts[3]) / w) * 100),
+        Math.round((dist(pts[3], pts[0]) / h) * 100),
+      ],
+    };
+  }, [perspectiveCorners, tempCalibImageSize]);
   const [idbSavedAt, setIdbSavedAt] = useState<string | null>(null);
 
   // Visual Diagram Controls — Only enable 4-Slab Bookmatch when Bookmatch category is selected so each category opens its own clean, large diagram!
@@ -2187,6 +2826,17 @@ export function CuttingOptimizerPro({
   const [stairIncludeLanding, setStairIncludeLanding] = useState<boolean>(true);
   const [stairBookmatchMode, setStairBookmatchMode] = useState<boolean>(true);
 
+  // Sir's spec (2026-12-05): stair winders (وینٹر) — the turn steps at a
+  // landing. Same system as the stairs calculator (order-form Winder):
+  // type 2-step (دو سموسے) or 3-step (تین سموسے), turn left / right.
+  // Their design (book-match / random) is adjustable the same way as the
+  // steps; the tread latak stays book-match always.
+  const [winderType, setWinderType] = useState<'none' | '2-step' | '3-step'>('none');
+  const [winderTurn, setWinderTurn] = useState<'left' | 'right'>('right');
+  const [winderLength, setWinderLength] = useState<number>(42);
+  const [winderWidth, setWinderWidth] = useState<number>(42);
+  const [winderBookmatch, setWinderBookmatch] = useState<boolean>(true);
+
   const handleApplyRopeLightStairsToSlabs = (overrides?: {
     steps?: number;
     treadDepth?: number;
@@ -2201,6 +2851,11 @@ export function CuttingOptimizerPro({
     riserH?: number;
     includeLanding?: boolean;
     bmMode?: boolean;
+    winderType?: 'none' | '2-step' | '3-step';
+    winderTurn?: 'left' | 'right';
+    winderLen?: number;
+    winderWid?: number;
+    winderBm?: boolean;
   }) => {
     const steps = Math.max(1, overrides?.steps ?? stairStepsCount);
     const treadD = Math.max(6, overrides?.treadDepth ?? stairTreadDepth);
@@ -2317,6 +2972,35 @@ export function CuttingOptimizerPro({
         installZone: 'stairs',
         priority: 'high',
         color: PART_PALETTE[2],
+      });
+    }
+
+    // Sir's spec (2026-12-05): WINDERS (وینٹر) — the triangular turn
+    // steps at the landing. 2-step = two samosa steps, 3-step = three,
+    // turn left / right, same as the stairs calculator (order-form
+    // Winder: type 1/2/3-step). Their design follows the stairs
+    // book-match / random choice; the tread latak stays book-match
+    // always (the engine enforces it).
+    const wType = overrides?.winderType ?? winderType;
+    const wTurn = overrides?.winderTurn ?? winderTurn;
+    const wLen = Math.max(12, overrides?.winderLen ?? winderLength);
+    const wWid = Math.max(12, overrides?.winderWid ?? winderWidth);
+    const wBm = overrides?.winderBm ?? winderBookmatch;
+    if (wType !== 'none') {
+      const wCount = wType === '2-step' ? 2 : 3;
+      nextParts.push({
+        id: 'stair-winder',
+        label: `Winder / وینٹر — ${wCount} سموسے (${wTurn === 'left' ? 'بائیں موڑ' : 'دائیں موڑ'})`,
+        width: wWid,
+        length: wLen,
+        quantity: wCount,
+        allowRotation: !wBm,
+        isBookmatchedPair: wBm,
+        shapeCutType: 'triangle_winder',
+        isWinder: true,
+        installZone: 'stairs',
+        priority: 'high',
+        color: PART_PALETTE[3],
       });
     }
 
@@ -2980,22 +3664,33 @@ export function CuttingOptimizerPro({
     });
   };
 
-  // Apply Master Texture to All Slabs in Block with one click
-  const handleApplyTextureToAllBlockSlabs = () => {
+  // Apply Master Texture to All Slabs in Block with one click.
+  // Sir's spec (2026-12-05): "one photo for all slabs" mode. Optional args
+  // let a fresh upload / calibration pass its new values straight through
+  // (the state setters above are async, so the closure would still hold
+  // the old photo otherwise). No prices, rates or formulas touched here.
+  const handleApplyTextureToAllBlockSlabs = (
+    imageUrl: string = slabImageUrl,
+    sourceLabel: string = slabImageSourceLabel,
+    frameScale: number = masterFrameScale,
+    frameOffsetX: number = masterFrameOffsetX,
+    frameOffsetY: number = masterFrameOffsetY,
+    frameRotation: number = masterFrameRotation
+  ) => {
     setSlabOverrides((prev) => {
       const next: Record<number, IndividualSlabOverride> = {};
       for (let i = 1; i <= slabConfig.quantity; i++) {
         const existing = prev[i];
         next[i] = {
           slabNumber: i,
-          imageUrl: slabImageUrl,
-          sourceLabel: `${slabImageSourceLabel} (Block #${i})`,
+          imageUrl,
+          sourceLabel: `${sourceLabel} (Block #${i})`,
           customLength: existing?.customLength,
           customWidth: existing?.customWidth,
-          frameScale: masterFrameScale,
-          frameOffsetX: masterFrameOffsetX,
-          frameOffsetY: masterFrameOffsetY,
-          frameRotation: masterFrameRotation,
+          frameScale,
+          frameOffsetX,
+          frameOffsetY,
+          frameRotation,
           mirrorMode: existing?.mirrorMode ?? (i % 2 === 0 ? 'flip_h' : 'none'),
           defects: existing?.defects || [],
         };
@@ -3042,6 +3737,82 @@ export function CuttingOptimizerPro({
     });
   };
 
+  // Sir's spec (2026-12-05, point 7): ONE button for the slab design —
+  // book-match or random. Book-match wires the auto block book-match above
+  // + sets every piece to bookmatch latak; random sets every piece to
+  // random-separate latak and clears the slab mirrors. No prices, rates
+  // or formulas touched — only which existing modes apply.
+  const applySlabDesign = (mode: 'bookmatch' | 'random') => {
+    setSlabDesignMode(mode);
+    setWinderBookmatch(mode === 'bookmatch');
+    setStairBookmatchMode(mode === 'bookmatch');
+    if (mode === 'bookmatch') {
+      handleAutoBlockBookmatchPattern('ab');
+      setParts((prev) =>
+        prev.map((p) => ({
+          ...p,
+          latakCutMode: 'bookmatch_attached',
+          allowRotation: false,
+          // Winders follow the design too: book-match pairs them.
+          ...(p.isWinder ? { isBookmatchedPair: true } : {}),
+        }))
+      );
+    } else {
+      // Sir's rule (2026-12-05): the latak is ALWAYS book-match — never
+      // random. Random only frees the main pieces (and the winders) to
+      // rotate; the latak strips stay cut attached from the same vein
+      // block. (The engine enforces this too — see runGuillotineOptimization.)
+      setParts((prev) =>
+        prev.map((p) => {
+          const nextPair = p.isWinder ? false : p.isBookmatchedPair;
+          return {
+            ...p,
+            latakCutMode: 'bookmatch_attached',
+            isBookmatchedPair: nextPair,
+            allowRotation: nextPair ? false : true,
+          };
+        })
+      );
+      setSlabOverrides((prev) => {
+        const next: Record<number, IndividualSlabOverride> = { ...prev };
+        for (let i = 1; i <= slabConfig.quantity; i++) {
+          if (next[i]) next[i] = { ...next[i], mirrorMode: 'none' };
+        }
+        return next;
+      });
+    }
+  };
+
+  // Sir's spec (2026-12-05, ~10:27 PKT): TOP JOB BUTTONS — one tap sets
+  // up that job in the optimizer (sizes from the matching preset +
+  // book-match / random choice). Stairs, kitchen and vanity are
+  // book-match jobs: slab photo + sizes → book-match pieces out of ONE
+  // slab, for a special high-end customer. Random is the design choice;
+  // floor planner opens the planner; window sill just sets its sizes.
+  // The presets already carry their own latak / backsplash sizes, so the
+  // button only wires preset + design — no new calculators here.
+  const applyJobPreset = (
+    job: 'stairs' | 'random' | 'floor' | 'kitchen' | 'window_sill' | 'vanity'
+  ) => {
+    if (job === 'random') {
+      applySlabDesign('random');
+      return;
+    }
+    if (job === 'floor') {
+      applyPreset('flooring');
+      setWizardShowFloor(true);
+      return;
+    }
+    if (job === 'stairs') {
+      // Fresh stairs job — winders are set again in the stairs section.
+      setWinderType('none');
+    }
+    applyPreset(job);
+    if (job === 'stairs' || job === 'kitchen' || job === 'vanity') {
+      applySlabDesign('bookmatch');
+    }
+  };
+
   // Rectify 4-Corner Perspective inside Frame Calibrator
   const handleRectify4CornerPerspective = async () => {
     if (!tempCalibImageUrl) return;
@@ -3074,6 +3845,56 @@ export function CuttingOptimizerPro({
     }
   };
 
+  // Sir's decision (2026-12-05): leftovers first. The auto-set offers the
+  // saved usable offcuts from the Offcut Bank before it cuts a fresh slab.
+  // Stock already loaded as slabs (single load or combine) is EXCLUDED, so
+  // the same physical piece can never be cut twice in one run.
+  const leftoverStock = useMemo(() => {
+    const loadedAsSlabCount = (st: SavedStockSlabItem): number => {
+      let n = 0;
+      if (
+        st.lotId &&
+        st.lotId === slabConfig.lotId &&
+        st.width === slabConfig.width &&
+        st.length === slabConfig.length
+      ) {
+        n += Math.max(0, Math.floor(Number(slabConfig.quantity) || 0));
+      }
+      for (const ov of Object.values(slabOverrides || {})) {
+        if (
+          ov &&
+          ov.customWidth === st.width &&
+          ov.customLength === st.length &&
+          ov.sourceLabel &&
+          st.lotId &&
+          ov.sourceLabel.includes(`(${st.lotId} · #`)
+        ) {
+          n += 1;
+        }
+      }
+      return n;
+    };
+    const out: LeftoverStockPiece[] = [];
+    for (const st of savedStockList) {
+      if (st.category !== 'usable_offcut') continue;
+      const w = Number(st.width) || 0;
+      const l = Number(st.length) || 0;
+      const qty =
+        Math.max(0, Math.floor(Number(st.quantity) || 0)) - loadedAsSlabCount(st);
+      if (w <= 0 || l <= 0 || qty <= 0) continue;
+      out.push({
+        id: st.id,
+        materialName: st.materialName,
+        length: l,
+        width: w,
+        quantity: qty,
+        sourceLabelEn: `Offcut · ${st.materialName} (${st.lotId})`,
+        sourceLabelUr: `بچت · ${st.materialName} (${st.lotId})`,
+      });
+    }
+    return out;
+  }, [savedStockList, slabConfig, slabOverrides]);
+
   const summary = useMemo(() => {
     return runGuillotineOptimization(
       slabConfig,
@@ -3082,9 +3903,10 @@ export function CuttingOptimizerPro({
       slabOverrides,
       floorColsCount,
       manualPieceOffsets,
-      fourSlabBookmatchMode
+      fourSlabBookmatchMode,
+      leftoverStock
     );
-  }, [slabConfig, parts, unit, slabOverrides, floorColsCount, manualPieceOffsets, fourSlabBookmatchMode]);
+  }, [slabConfig, parts, unit, slabOverrides, floorColsCount, manualPieceOffsets, fourSlabBookmatchMode, leftoverStock]);
 
   useEffect(() => {
     if (activeSlabIndex >= summary.slabs.length) {
@@ -3382,6 +4204,18 @@ export function CuttingOptimizerPro({
         title: `سلیب فریم (چوڑائی ${validW} × لمبائی ${validL} ${unit}) اور ${tempCalibDefects.length} کریک محفوظ ہو گئے!`,
         description: 'All cutting diagrams updated to match your calibrated slab frame and pencil crack marks.',
       });
+      // Sir's spec: in "one photo for all" mode, a calibrated master photo
+      // goes on every slab in the block.
+      if (photoMode === 'one') {
+        handleApplyTextureToAllBlockSlabs(
+          tempCalibImageUrl,
+          tempCalibLabel,
+          tempCalibScale,
+          tempCalibOffsetX,
+          tempCalibOffsetY,
+          tempCalibRotation
+        );
+      }
     } else {
       setSlabOverrides((prev) => ({
         ...prev,
@@ -3441,6 +4275,9 @@ export function CuttingOptimizerPro({
                 : st
             )
           );
+          // Sir's spec: in "one photo for all" mode the new master photo
+          // goes on every slab in the block straight away.
+          if (photoMode === 'one') handleApplyTextureToAllBlockSlabs(dataUrl, label);
         } else {
           setSlabOverrides((prev) => ({
             ...prev,
@@ -3841,6 +4678,9 @@ export function CuttingOptimizerPro({
     presetKey: 'flooring' | 'bookmatch_wall' | 'stairs' | 'kitchen' | 'vanity' | 'window_sill'
   ) => {
     setActiveCategoryPreset(presetKey);
+    // Leaving stairs clears the winder choice — its pieces belong to the
+    // stairs job only.
+    if (presetKey !== 'stairs') setWinderType('none');
     setActiveResultTab('dual_diagrams');
     const curL = Math.max(24, Number(slabConfig.length) || 110);
     const curW = Math.max(18, Number(slabConfig.width) || 60);
@@ -4296,7 +5136,7 @@ export function CuttingOptimizerPro({
   // ============================================================================
   const [billCustomerName, setBillCustomerName] = useState<string>('');
   const [billCustomerPhone, setBillCustomerPhone] = useState<string>('');
-  const [cuttingRatePerRft, setCuttingRatePerRft] = useState<number>(35);
+  const [cuttingRatePerRft, setCuttingRatePerRft] = useState<number>(0); // Sir sets it (e.g. 50 / 100 PKR per RFT) — blank until he does, so no cutting charge is guessed.
   const [polishRatePerSqFt, setPolishRatePerSqFt] = useState<number>(60);
   const [edgeProfileRatePerRft, setEdgeProfileRatePerRft] = useState<number>(120);
   const [computerLastSavedAt, setComputerLastSavedAt] = useState<string>('');
@@ -4446,7 +5286,12 @@ export function CuttingOptimizerPro({
       const cutW = Number(p.height) || 0; // Width first
       const cutL = Number(p.width) || 0; // Length second
       const areaSqFt = toSqFt(p.width * p.height, unit);
-      const stoneCostPKR = Math.round(areaSqFt * slabRate);
+      // Sir's bill rule (2026-12-05): a piece cut from leftover stock
+      // comes from a slab already counted in the slab total — NO extra
+      // material charge for it. Cutting (per RFT), polish and edge are
+      // still charged: the cutting work was still done.
+      const fromLeftover = !!p.cutFromLeftover;
+      const stoneCostPKR = fromLeftover ? 0 : Math.round(areaSqFt * slabRate);
 
       // Saw Cutting Running Feet for this piece (2 × (W + L) in feet)
       const cuttingRft = ((cutW + cutL) * 2 * unitToIn) / 12;
@@ -4512,6 +5357,7 @@ export function CuttingOptimizerPro({
         areaSqFt,
         slabRate,
         stoneCostPKR,
+        fromLeftover,
         cuttingRft,
         cutRate,
         cuttingCostPKR,
@@ -4645,7 +5491,7 @@ export function CuttingOptimizerPro({
             <td style="border:1px solid #334155;padding:6px;text-align:center;font-weight:bold;">${r.rowNum}</td>
             <td style="border:1px solid #334155;padding:6px;text-align:center;font-weight:bold;color:#0369a1;">${esc(r.pieceCode)}</td>
             <td style="border:1px solid #334155;padding:6px;text-align:center;">Slab #${r.slabIndex}</td>
-            <td style="border:1px solid #334155;padding:6px;font-weight:bold;">${esc(r.label)}</td>
+            <td style="border:1px solid #334155;padding:6px;font-weight:bold;">${esc(r.label)}${r.fromLeftover ? ' (بچت — ماربل 0)' : ''}</td>
             <td style="border:1px solid #334155;padding:6px;text-align:center;font-weight:bold;background:#fef3c7;">${formatNum(r.cutW)}" × ${formatNum(r.cutL)}"</td>
             <td style="border:1px solid #334155;padding:6px;text-align:right;font-weight:bold;">${r.areaSqFt.toFixed(2)} ft²</td>
             <td style="border:1px solid #334155;padding:6px;text-align:right;">PKR ${r.slabRate.toLocaleString()}</td>
@@ -4956,6 +5802,18 @@ export function CuttingOptimizerPro({
                       : tr('Floor Layout (optional)', 'فلور لے آؤٹ (اختیاری)')}
                   </button>
                 )}
+                {/* One "Advanced" switch: the rare extras (machine settings,
+                    stock ledger, per-slab tools) hide behind it in the wizard.
+                    Non-wizard screens are untouched. */}
+                <button
+                  type="button"
+                  onClick={() => setWizardShowAdvanced((v) => !v)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-xs font-bold text-slate-200 hover:border-sky-500/60 cursor-pointer"
+                >
+                  {wizardShowAdvanced
+                    ? tr('⚙️ Hide Advanced ▲', '⚙️ مزید آپشن چھپائیں ▲')
+                    : tr('⚙️ Advanced Options ▼', '⚙️ مزید آپشن ▼')}
+                </button>
                 {wizardStep > 1 && (
                   <button
                     type="button"
@@ -4976,6 +5834,100 @@ export function CuttingOptimizerPro({
                   </button>
                 )}
               </div>
+            </div>
+            {/* Sir's spec (2026-12-05, ~10:27 PKT): TOP JOB BUTTONS — plain
+                buttons at the top, one tap sets up that job (sizes +
+                book-match / random). Plus the cutting rate per RFT, set
+                here at the top so Sir manages it (50 / 100 PKR as examples). */}
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800 px-3 py-2">
+              <span className="text-[11px] font-bold text-slate-300">
+                {tr('Job:', 'کام چنیں:')}
+              </span>
+              {(
+                [
+                  {
+                    job: 'stairs' as const,
+                    icon: '🪜',
+                    label: tr('Stairs Book-match', 'سیڑھی بک میچ'),
+                    active: activeCategoryPreset === 'stairs' && slabDesignMode === 'bookmatch',
+                  },
+                  {
+                    job: 'random' as const,
+                    icon: '🎲',
+                    label: tr('Random', 'رینڈم'),
+                    active: slabDesignMode === 'random',
+                  },
+                  {
+                    job: 'floor' as const,
+                    icon: '🗺️',
+                    label: tr('Floor Planner', 'فلور پلانر'),
+                    active: wizardShowFloor,
+                  },
+                  {
+                    job: 'kitchen' as const,
+                    icon: '🍳',
+                    label: tr('Kitchen', 'کچن'),
+                    active: activeCategoryPreset === 'kitchen' && slabDesignMode === 'bookmatch',
+                  },
+                  {
+                    job: 'window_sill' as const,
+                    icon: '🪟',
+                    label: tr('Window Sill', 'ونڈو سل'),
+                    active: activeCategoryPreset === 'window_sill',
+                  },
+                  {
+                    job: 'vanity' as const,
+                    icon: '🚿',
+                    label: tr('Vanity', 'وینٹی'),
+                    active: activeCategoryPreset === 'vanity' && slabDesignMode === 'bookmatch',
+                  },
+                ] as const
+              ).map((b) => (
+                <button
+                  key={b.job}
+                  type="button"
+                  onClick={() => applyJobPreset(b.job)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-extrabold flex items-center gap-1 transition-all cursor-pointer ${
+                    b.active
+                      ? 'bg-emerald-600 border-emerald-300 text-white shadow'
+                      : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-emerald-500/60'
+                  }`}
+                >
+                  <span>{b.icon}</span>
+                  <span>{b.label}</span>
+                </button>
+              ))}
+              <label className="ms-auto flex items-center gap-1.5 text-[11px] font-bold text-slate-300">
+                {tr('Cutting rate:', 'کٹنگ ریٹ:')}
+                <input
+                  type="number"
+                  min={0}
+                  value={cuttingRatePerRft === 0 ? '' : cuttingRatePerRft}
+                  onChange={(e) =>
+                    setCuttingRatePerRft(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  placeholder="50 / 100"
+                  className="w-20 h-7 rounded-md border border-slate-600 bg-slate-950 px-2 text-xs font-bold text-white text-center"
+                />
+                <span>{tr('PKR / R.Ft', 'روپے / فٹ')}</span>
+              </label>
+              {/* Sir's spec (2026-12-05): edge profiling charges, managed
+                  here at the top next to the cutting rate — the edge /
+                  gola rate per RFT, so it is set wherever it is needed. */}
+              <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-300">
+                {tr('Edge rate:', 'ایج / گولا ریٹ:')}
+                <input
+                  type="number"
+                  min={0}
+                  value={edgeProfileRatePerRft === 0 ? '' : edgeProfileRatePerRft}
+                  onChange={(e) =>
+                    setEdgeProfileRatePerRft(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  placeholder="120"
+                  className="w-20 h-7 rounded-md border border-purple-500/50 bg-slate-950 px-2 text-xs font-bold text-white text-center"
+                />
+                <span>{tr('PKR / R.Ft', 'روپے / فٹ')}</span>
+              </label>
             </div>
             {wizardStep === 1 && !(slabReady && piecesReady) && (
               <div className="px-3 pb-2 text-[11px] text-amber-300">
@@ -5076,10 +6028,12 @@ export function CuttingOptimizerPro({
               </div>
               <div>
                 <div className="text-sm font-extrabold text-white">
-                  {tr(
-                    'StoneExpert — Simple Floor Planner, Bookmatch & Cutting Optimizer',
-                    'اسٹون ایکسپرٹ — سادہ روم فلور پلانر، بک میچ اور کٹنگ آپٹیمائزر'
-                  )}
+                  {wizardMode
+                    ? tr('Cutting Optimizer', 'کٹنگ آپٹیمائزر')
+                    : tr(
+                        'StoneExpert — Simple Floor Planner, Bookmatch & Cutting Optimizer',
+                        'اسٹون ایکسپرٹ — سادہ روم فلور پلانر، بک میچ اور کٹنگ آپٹیمائزر'
+                      )}
                 </div>
                 <div className="text-[11px] font-mono text-slate-400">
                   {slabConfig.materialName} · {tr('Slab Size', 'سلیب سائز')}: {slabConfig.width}&quot; ×{' '}
@@ -5135,6 +6089,8 @@ export function CuttingOptimizerPro({
             </div>
 
             {/* Right: One-Click Excel Download + PDF Print + Fullscreen */}
+            {/* Wizard simple mode hides these — the bill download lives in Step 3, so there is only one total and one download button. */}
+            {!wizardSimple && (
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -5200,10 +6156,12 @@ export function CuttingOptimizerPro({
                 </button>
               )}
             </div>
+            )}
           </div>
 
           {/* Row 1B: GENERAL CUTTING & EDGE TRIM (Shown when Slab Cutter / Stock / Bill is active; Floor Planner has unified AutoCAD Top Material Bar) */}
-          {simpleMainScreen !== 'floor_planner' && (
+          {/* Wizard simple mode hides machine settings — the defaults keep working. Use "مزید آپشن" to change them. */}
+          {simpleMainScreen !== 'floor_planner' && !wizardSimple && (
             <div className="px-4 py-1.5 border-b border-slate-800 bg-slate-900/95 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 font-mono font-extrabold text-[11px]">
@@ -5535,6 +6493,9 @@ export function CuttingOptimizerPro({
               color: rp.color || PART_PALETTE[i % PART_PALETTE.length],
               edgeProfile: 'flat_polish',
               targetSlabNumber: rp.targetSlabNumber,
+              isBorder: rp.zone === 'outer_border',
+              sourceDescEn: rp.sourceDescEn,
+              sourceDescUr: rp.sourceDescUr,
             }));
             setSlabConfig((prev) => ({
               ...prev,
@@ -5606,6 +6567,7 @@ export function CuttingOptimizerPro({
                   </div>
                 </div>
 
+                {!wizardSimple && (
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
@@ -5631,6 +6593,7 @@ export function CuttingOptimizerPro({
                     <PanelLeftClose className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                )}
               </div>
 
               {/* Scrollable Dual-Section Sidebar Body */}
@@ -5649,13 +6612,16 @@ export function CuttingOptimizerPro({
                         1
                       </span>
                       <span className="text-xs font-extrabold text-amber-300 truncate">
-                        {tr('STOCK SLAB (Material & Size)', 'اسٹاک سلیب (مٹیریل اور سائز)')}
+                        {wizardMode
+                          ? tr('1. Load Your Own Material (Photo + Size)', '1. اپنا مٹیریل لگائیں (فوٹو + سائز)')
+                          : tr('STOCK SLAB (Material & Size)', 'اسٹاک سلیب (مٹیریل اور سائز)')}
                       </span>
                       <span className="text-[10px] text-slate-400 shrink-0">
                         {isSidebarStockExpanded ? '▾' : '▸'}
                       </span>
                     </button>
 
+                    {!wizardSimple && (
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
@@ -5678,11 +6644,23 @@ export function CuttingOptimizerPro({
                         {tr('Stock', 'اسٹاک')} ({savedStockList.length})
                       </button>
                     </div>
+                    )}
                   </div>
 
                   {isSidebarStockExpanded && (
                     <div className="p-2.5 space-y-2">
+                      {/* Stock on hand, plainly (Sir's spec 2026-12-05): how many slabs, how many sq.ft. */}
+                      {wizardMode && (
+                        <div className="rounded-md border border-emerald-500/40 bg-emerald-950/40 px-2 py-1.5 text-[11px] font-bold text-emerald-200">
+                          {tr(
+                            `📦 Stock: ${stockTotals.slabs} slabs · ${stockTotals.sqft.toFixed(1)} sq.ft material`,
+                            `📦 اسٹاک: ${stockTotals.slabs} سلیبیں · ${stockTotals.sqft.toFixed(1)} مربع فٹ مٹیریل`
+                          )}
+                        </div>
+                      )}
                       {/* Saved Stock Selector */}
+                      {!wizardSimple && (
+                      <>
                       <div className="space-y-1">
                         <Label className="text-[10px] font-bold text-slate-300">
                           {tr('Load Saved Stock Lot / Offcut:', 'محفوظ شدہ اسٹاک لاٹ منتخب کریں:')}
@@ -5713,6 +6691,8 @@ export function CuttingOptimizerPro({
                           ))}
                         </select>
                       </div>
+                      </>
+                      )}
 
                       {/* Slab Photo Preview & Upload / Frame Actions */}
                       <div className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-900/90 p-1.5">
@@ -5737,6 +6717,7 @@ export function CuttingOptimizerPro({
                               <Upload className="h-2.5 w-2.5" />
                               <span>{tr('Photo', 'فوٹو')}</span>
                             </button>
+                            {!wizardSimple && (
                             <button
                               type="button"
                               onClick={() => bulkSlabsInputRef.current?.click()}
@@ -5745,17 +6726,73 @@ export function CuttingOptimizerPro({
                               <Camera className="h-2.5 w-2.5" />
                               <span>{tr('Bulk', 'بلک')}</span>
                             </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => openFrameCalibrator(1)}
                               className="px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 text-[10px] font-bold flex items-center gap-1"
                             >
                               <Crop className="h-2.5 w-2.5" />
-                              <span>{tr('Frame', 'فریم')}</span>
+                              <span>
+                                {wizardMode
+                                  ? tr('📐 Straighten Photo', '📐 فوٹو سیدھی کریں')
+                                  : tr('Frame', 'فریم')}
+                              </span>
                             </button>
                           </div>
                         </div>
                       </div>
+
+                      {/* Sir's spec (2026-12-05): one photo for all slabs, or a
+                          separate photo per slab — written out plainly so it
+                          is clear which one is active. */}
+                      {wizardMode && (
+                        <div className="rounded-md border border-sky-500/40 bg-slate-900/90 p-2 space-y-1.5">
+                          <div className="text-[10px] font-extrabold text-sky-300">
+                            {tr('🖼️ Slab photos — how should they apply?', '🖼️ سلیب کی فوٹو کس طرح لگے؟')}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPhotoMode('one');
+                                handleApplyTextureToAllBlockSlabs();
+                              }}
+                              className={`px-2 py-1 rounded text-[10px] font-bold flex items-center gap-1 ${
+                                photoMode === 'one'
+                                  ? 'bg-sky-600 text-white shadow'
+                                  : 'bg-slate-950 border border-slate-700 text-slate-200 hover:border-sky-500/60'
+                              }`}
+                            >
+                              <span>🖼️</span>
+                              <span>{tr('One photo for all slabs', 'ایک فوٹو سب سلیبوں پر')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPhotoMode('perSlab')}
+                              className={`px-2 py-1 rounded text-[10px] font-bold flex items-center gap-1 ${
+                                photoMode === 'perSlab'
+                                  ? 'bg-sky-600 text-white shadow'
+                                  : 'bg-slate-950 border border-slate-700 text-slate-200 hover:border-sky-500/60'
+                              }`}
+                            >
+                              <span>🖼️🖼️</span>
+                              <span>{tr('Separate photo per slab', 'ہر سلیب کی الگ فوٹو')}</span>
+                            </button>
+                          </div>
+                          <div className="text-[10px] text-slate-300">
+                            {photoMode === 'one'
+                              ? tr(
+                                  `Now: one photo (${slabImageSourceLabel || slabConfig.materialName}) on all ${slabConfig.quantity} slabs.`,
+                                  `ابھی: ایک فوٹو (${slabImageSourceLabel || slabConfig.materialName}) سب ${slabConfig.quantity} سلیبوں پر ہے۔`
+                                )
+                              : tr(
+                                  'Now: separate photo per slab. In Step 2, tap "Upload Photo" on a slab to change that slab only.',
+                                  'ابھی: ہر سلیب کی الگ فوٹو۔ قدم 2 میں کسی سلیب کے اوپر "تصویر لگائیں" دبائیں تو صرف اسی سلیب کی فوٹو بدلے گی۔'
+                                )}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Material Name & Rate */}
                       <div className="grid grid-cols-12 gap-1.5">
@@ -6107,6 +7144,7 @@ export function CuttingOptimizerPro({
                           <span className="text-[10px] font-bold text-amber-300">
                             {tr('⚡ Quick Templates:', '⚡ فوری ٹیمپلیٹس:')}
                           </span>
+                          {!wizardSimple && (
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
@@ -6128,22 +7166,8 @@ export function CuttingOptimizerPro({
                             >
                               {tr('🔗 Bookmatch Latak', '🔗 بک میچ لٹک')}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setParts((prev) =>
-                                  prev.map((p) => ({
-                                    ...p,
-                                    latakCutMode: 'random_separate',
-                                    allowRotation: true,
-                                  }))
-                                );
-                              }}
-                              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white text-[9px] font-bold"
-                            >
-                              {tr('🎲 Random Cut', '🎲 رینڈم کٹ')}
-                            </button>
                           </div>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap gap-1">
@@ -6357,6 +7381,11 @@ export function CuttingOptimizerPro({
                                   }
                                   className="h-6 text-[11px] font-medium bg-slate-950 text-white border-slate-700 px-1.5"
                                 />
+                                {part.isBorder && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 text-[9px] font-extrabold shrink-0">
+                                    {tr('Border', 'بارڈر')}
+                                  </span>
+                                )}
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
@@ -6482,6 +7511,31 @@ export function CuttingOptimizerPro({
                                 {hasAnySp ? ` · ${tr('Splash', 'سلیش')} ${spH}"` : ''}
                                 {curShape !== 'rect_90' ? ` · ${curShape}` : ''}
                               </div>
+                              {/* Sir's spec (2026-12-05): edge profiling must be
+                                  selectable wherever it is needed — even in the
+                                  simple wizard, right on the piece row. The
+                                  charge (RFT × edge rate above) is in the bill. */}
+                              <select
+                                value={part.edgeProfile || 'flat_polish'}
+                                onChange={(e) =>
+                                  handleUpdatePart(
+                                    part.id,
+                                    'edgeProfile',
+                                    e.target.value as EdgeProfileType
+                                  )
+                                }
+                                className="h-5 rounded bg-slate-950 border border-purple-500/50 text-purple-200 text-[10px] px-1 font-bold shrink-0"
+                                title={tr('Edge profile', 'ایج پروفائل')}
+                              >
+                                <option value="flat_polish">{tr('Edge: Flat', 'ایج: سادہ')}</option>
+                                <option value="half_bullnose">{tr('Edge: Half Bullnose', 'ایج: ہاف گولا')}</option>
+                                <option value="full_bullnose">{tr('Edge: Full Bullnose', 'ایج: فل گولا')}</option>
+                                <option value="miter_45">{tr('Edge: 45° Miter', 'ایج: 45° مائٹر')}</option>
+                                <option value="ogee">{tr('Edge: Ogee', 'ایج: اوجی')}</option>
+                                <option value="bevel">{tr('Edge: Bevel', 'ایج: بیول')}</option>
+                                <option value="dupont">{tr('Edge: Dupont', 'ایج: ڈوپونٹ')}</option>
+                              </select>
+                              {!wizardSimple && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -6499,6 +7553,7 @@ export function CuttingOptimizerPro({
                                   ? tr('Close ▴', 'بند کریں ▴')
                                   : tr('⚙ Latak / Splash / Shape ▾', '⚙ لٹک / سلیش / شکل ▾')}
                               </button>
+                              )}
                             </div>
 
                             {/* Expanded Per-Piece Drawer: Latak, Splash, Edge Profile, Round Table & Degree Cut */}
@@ -6534,29 +7589,9 @@ export function CuttingOptimizerPro({
                                       >
                                         🔗 {tr('Bookmatch', 'بک میچ')}
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setParts((prev) =>
-                                            prev.map((x) =>
-                                              x.id === part.id
-                                                ? {
-                                                    ...x,
-                                                    latakCutMode: 'random_separate',
-                                                    allowRotation: true,
-                                                  }
-                                                : x
-                                            )
-                                          )
-                                        }
-                                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                                          curLatakMode === 'random_separate'
-                                            ? 'bg-purple-600 text-white'
-                                            : 'text-slate-400'
-                                        }`}
-                                      >
-                                        🎲 {tr('Random', 'رینڈم')}
-                                      </button>
+                                      <span className="px-1.5 py-0.5 text-[9px] font-bold text-amber-300/80">
+                                        {tr('Latak is always book-match', 'لٹک ہمیشہ بک میچ')}
+                                      </span>
                                     </div>
                                   </div>
 
@@ -7108,7 +8143,7 @@ export function CuttingOptimizerPro({
           !isLeftDockCollapsed &&
           fullscreenTarget !== 'slab_diagram' &&
           fullscreenTarget !== 'floor_diagram' &&
-          (!wizardMode || wizardStep === 2) && (
+          !wizardMode && (
             <div
               onMouseDown={() => setIsDraggingSidebarSplitter(true)}
               title={tr('Drag to resize sidebar width', 'سائیڈ بار کا سائز کم یا زیادہ کرنے کے لیے کھینچیں')}
@@ -7130,6 +8165,7 @@ export function CuttingOptimizerPro({
                 className="rounded-lg border border-slate-800 bg-slate-900/95 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 print:hidden"
               >
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {!wizardSimple && (
                   <button
                     type="button"
                     onClick={() => setIsLeftDockCollapsed((v) => !v)}
@@ -7150,6 +8186,7 @@ export function CuttingOptimizerPro({
                         : tr('Hide Side Tools', 'سائیڈ ٹول چھپائیں')}
                     </span>
                   </button>
+                  )}
 
                   {parts.map((pt, pIdx) => {
                     const firstMatch = summary.slabs
@@ -7204,8 +8241,137 @@ export function CuttingOptimizerPro({
                     );
                   })}
                 </div>
+
+                {/* Sir's spec (2026-12-05, point 7): ONE button for the slab
+                    design — book-match or random. The pressed button shows
+                    which design this slab makes. */}
+                {wizardMode && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-300">
+                      {tr('Slab design:', 'سلیب ڈیزائن:')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => applySlabDesign('bookmatch')}
+                      className={`px-2.5 py-1 rounded-md border text-xs font-extrabold flex items-center gap-1 transition-all ${
+                        slabDesignMode === 'bookmatch'
+                          ? 'bg-sky-600 border-sky-300 text-white shadow'
+                          : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-sky-500/60'
+                      }`}
+                    >
+                      <span>🔗</span>
+                      <span>{tr('Book-match', 'بک میچ')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applySlabDesign('random')}
+                      className={`px-2.5 py-1 rounded-md border text-xs font-extrabold flex items-center gap-1 transition-all ${
+                        slabDesignMode === 'random'
+                          ? 'bg-sky-600 border-sky-300 text-white shadow'
+                          : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-sky-500/60'
+                      }`}
+                    >
+                      <span>🎲</span>
+                      <span>{tr('Random', 'رینڈم')}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
+
+          {/* Sir's spec (2026-12-05, point 10): border cut detail — every
+              border strip shows its size and which slab's leftover it
+              was cut from, right here in the optimizer. */}
+          {wizardMode && wizardStep === 2 && parts.some((p) => p.isBorder) && (
+            <div className="rounded-lg border border-amber-500/50 bg-amber-950/30 px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="text-[11px] font-extrabold text-amber-300">
+                🟨 {tr('Border:', 'بارڈر:')}
+              </span>
+              {parts.filter((p) => p.isBorder).map((bp) => (
+                <span key={bp.id} className="text-[11px] font-bold text-amber-100">
+                  {bp.label} {bp.width}&quot;×{bp.length}&quot;
+                  {bp.sourceDescUr || bp.sourceDescEn
+                    ? ` — ${tr(bp.sourceDescEn || '', bp.sourceDescUr || bp.sourceDescEn || '')}`
+                    : bp.targetSlabNumber
+                    ? ` — ${tr(`Slab #${bp.targetSlabNumber}`, `سلیب #${bp.targetSlabNumber}`)}`
+                    : ''}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Sir's decision (2026-12-05): pieces cut from leftover stock are
+              shown here with their source — never silently from a fresh slab. */}
+          {summary.leftoverPiecesPlaced > 0 && (
+            <div className="rounded-lg border border-emerald-500/50 bg-emerald-950/30 px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="text-[11px] font-extrabold text-emerald-300">
+                ♻️ {tr('Cut from leftovers:', 'بچت سے کٹا:')}
+              </span>
+              {summary.offcutPlacements.map((op) => (
+                <span key={op.stockId} className="text-[11px] font-bold text-emerald-100">
+                  {tr(op.sourceLabelEn, op.sourceLabelUr)}
+                  {' — '}
+                  {op.placedPieces
+                    .map(
+                      (pp) => `${pp.label} ${formatNum(pp.width)}"×${formatNum(pp.height)}"`
+                    )
+                    .join(' · ')}
+                </span>
+              ))}
+              {summary.leftoverPiecesFromSlabs > 0 && (
+                <span className="text-[11px] font-bold text-amber-200">
+                  {tr(
+                    `+ ${summary.leftoverPiecesFromSlabs} from this job's slab leftovers`,
+                    `+ ${summary.leftoverPiecesFromSlabs} اسی کام کی سلیبوں کی بقیہ سے`
+                  )}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Sir's bill rule (2026-12-05): bill summary in the optimizer —
+              ALL slabs used, charged per sq ft; leftover pieces add NO
+              material charge (their slab is already counted); cutting is
+              per RFT below, edge / gola per RFT, polish per sq ft. */}
+          {wizardMode && (wizardStep === 2 || wizardStep === 3) && summary.totalSlabsUsed > 0 && (
+            <div className="rounded-lg border border-emerald-500/50 bg-emerald-950/30 px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="text-[11px] font-extrabold text-emerald-300">
+                🧾 {tr('Bill:', 'بل:')}
+              </span>
+              <span className="text-[11px] font-bold text-emerald-100">
+                {tr(
+                  `Stone: ${summary.totalSlabsUsed} slabs × ${summary.totalSlabAreaSqFt.toFixed(1)} ft² × PKR ${slabConfig.ratePerSqFt} = PKR ${summary.estimatedTotalSlabCostPKR.toLocaleString()}`,
+                  `پتھر: ${summary.totalSlabsUsed} سلیب × ${summary.totalSlabAreaSqFt.toFixed(1)} فٹ² × ${slabConfig.ratePerSqFt} روپے = ${summary.estimatedTotalSlabCostPKR.toLocaleString()} روپے`
+                )}
+              </span>
+              {summary.leftoverPiecesPlaced > 0 && (
+                <span className="text-[11px] font-bold text-emerald-200">
+                  {tr(
+                    `${summary.leftoverPiecesPlaced} leftover pieces — stone PKR 0`,
+                    `${summary.leftoverPiecesPlaced} بچت والے پیس — ماربل 0 روپے`
+                  )}
+                </span>
+              )}
+              <span className="text-[11px] font-bold text-amber-200">
+                {tr(
+                  `Cutting: ${cuttingStats.totalRunningFeet.toFixed(1)} R.Ft × PKR ${cuttingRatePerRft} = PKR ${cuttingStats.totalCuttingCostPKR.toLocaleString()}`,
+                  `کٹنگ: ${cuttingStats.totalRunningFeet.toFixed(1)} فٹ × ${cuttingRatePerRft} روپے = ${cuttingStats.totalCuttingCostPKR.toLocaleString()} روپے`
+                )}
+              </span>
+              <span className="text-[11px] font-bold text-purple-200">
+                {tr(
+                  `Edge: ${cuttingStats.totalEdgeProfileRft.toFixed(1)} R.Ft × PKR ${edgeProfileRatePerRft} = PKR ${cuttingStats.totalEdgeProfileCostPKR.toLocaleString()}`,
+                  `ایج: ${cuttingStats.totalEdgeProfileRft.toFixed(1)} فٹ × ${edgeProfileRatePerRft} روپے = ${cuttingStats.totalEdgeProfileCostPKR.toLocaleString()} روپے`
+                )}
+              </span>
+              <span className="text-[12px] font-extrabold text-white">
+                {tr(
+                  `Total: PKR ${cuttingStats.grandTotalInvoicePKR.toLocaleString()}`,
+                  `کل بل: ${cuttingStats.grandTotalInvoicePKR.toLocaleString()} روپے`
+                )}
+              </span>
+            </div>
+          )}
 
           {/* Top KPI Summary Strip (Movable, Dockable, Resizable) */}
           {fullscreenTarget !== 'slab_diagram' && fullscreenTarget !== 'floor_diagram' && (
@@ -7215,10 +8381,12 @@ export function CuttingOptimizerPro({
               onUpdateBar={handleUpdateCadBar}
               cadLang={cadLang}
             >
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              <div className={wizardSimple ? 'grid grid-cols-3 gap-3' : 'grid grid-cols-2 sm:grid-cols-5 gap-3'}>
                 <div className="rounded-lg border border-slate-800 bg-slate-900 p-3 text-white">
                   <div className="text-[11px] text-slate-400 font-medium">
-                    {tr('Net Material Yield', 'استعمال شدہ پتھر کی شرح')}
+                    {wizardMode
+                      ? tr('Stone used', 'پتھر استعمال ہوا')
+                      : tr('Net Material Yield', 'استعمال شدہ پتھر کی شرح')}
                   </div>
                   <div className="mt-1 flex items-baseline justify-between">
                     <span className="text-xl font-bold font-mono tabular-nums text-emerald-400">
@@ -7232,18 +8400,26 @@ export function CuttingOptimizerPro({
 
                 <div className="rounded-lg border border-slate-800 bg-slate-900 p-3 text-white">
                   <div className="text-[11px] text-slate-400 font-medium">
-                    {tr('Slabs Used / Stock', 'کل استعمال شدہ سلیبیں')}
+                    {wizardMode
+                      ? tr('Slabs used', 'سلیبیں استعمال ہوئیں')
+                      : tr('Slabs Used / Stock', 'کل استعمال شدہ سلیبیں')}
                   </div>
                   <div className="mt-1 flex items-baseline justify-between">
                     <span className="text-xl font-bold font-mono tabular-nums text-slate-100">
                       {summary.totalSlabsUsed} / {slabConfig.quantity}
                     </span>
                     <span className="text-xs font-mono tabular-nums text-sky-400">
-                      {summary.totalPiecesPlaced} {tr('Pieces', 'ٹکڑے')}
+                      {summary.totalPiecesPlaced + summary.leftoverPiecesPlaced}{' '}
+                      {tr('Pieces', 'ٹکڑے')}
+                      {summary.leftoverPiecesPlaced > 0
+                        ? ` (♻️ ${summary.leftoverPiecesPlaced})`
+                        : ''}
                     </span>
                   </div>
                 </div>
 
+                {/* Money stays out of Step 2 in simple mode — the ONE total lives in Step 3's bill. */}
+                {!wizardSimple && (
                 <div className="rounded-lg border-2 border-amber-500/60 bg-amber-950/30 p-3 text-white">
                   <div className="text-[11px] text-amber-300 font-bold">
                     {tr('Total Saw Cutting (R.Ft / In)', 'کل کٹنگ رننگ فٹ اور انچ')}
@@ -7263,10 +8439,13 @@ export function CuttingOptimizerPro({
                     </span>
                   </div>
                 </div>
+                )}
 
                 <div className="rounded-lg border border-slate-800 bg-slate-900 p-3 text-white">
                   <div className="text-[11px] text-slate-400 font-medium">
-                    {tr('Reusable Offcuts', 'قابلِ استعمال بچت ٹکڑے')}
+                    {wizardMode
+                      ? tr('Leftover stone saved', 'بچا ہوا پتھر')
+                      : tr('Reusable Offcuts', 'قابلِ استعمال بچت ٹکڑے')}
                   </div>
                   <div className="mt-1 flex items-baseline justify-between">
                     <span className="text-xl font-bold font-mono tabular-nums text-slate-100">
@@ -7278,6 +8457,8 @@ export function CuttingOptimizerPro({
                   </div>
                 </div>
 
+                {/* Money stays out of Step 2 in simple mode — the ONE total lives in Step 3's bill. */}
+                {!wizardSimple && (
                 <div className="rounded-lg border border-slate-800 bg-slate-900 p-3 text-white">
                   <div className="text-[11px] text-slate-400 font-medium">
                     {wizardMode
@@ -7296,6 +8477,7 @@ export function CuttingOptimizerPro({
                     {tr(`Stone: PKR ${summary.estimatedTotalSlabCostPKR.toLocaleString()}`, `پتھر: ${summary.estimatedTotalSlabCostPKR.toLocaleString()}`)}
                   </div>
                 </div>
+                )}
               </div>
             </AutoCadMovableBar>
           )}
@@ -7322,6 +8504,7 @@ export function CuttingOptimizerPro({
                       </span>
                     </button>
 
+                    {!wizardSimple && (
                     <button
                       type="button"
                       onClick={() => setActiveResultTab('schedule')}
@@ -7336,6 +8519,7 @@ export function CuttingOptimizerPro({
                         `📋 کٹنگ شیڈول لسٹ (${summary.slabs.reduce((s, sl) => s + sl.cuts.length, 0)})`
                       )}
                     </button>
+                    )}
                   </>
                 )}
 
@@ -7408,6 +8592,7 @@ export function CuttingOptimizerPro({
 
               {/* Zoom, Texture Opacity & Fullscreen Controls */}
               <div className="flex items-center gap-2">
+                {!wizardSimple && (
                 <div className="flex items-center gap-1.5 text-xs text-slate-400">
                   <span>{tr('Stone Tint:', 'پتھر ٹیکسچر:')}</span>
                   <input
@@ -7421,6 +8606,7 @@ export function CuttingOptimizerPro({
                     title="Adjust cut label tint to inspect marble veins underneath"
                   />
                 </div>
+                )}
 
                 <div className="flex items-center border border-slate-700 rounded-md overflow-hidden bg-slate-900 text-white">
                   <button
@@ -7473,12 +8659,16 @@ export function CuttingOptimizerPro({
             {activeHighlightedPiece && (
               <div className="bg-slate-900 border-b border-sky-500/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
+                  {!wizardSimple && (
                   <span className="px-2 py-0.5 rounded bg-sky-600 text-white font-mono font-bold">
                     [{activeHighlightedPiece.pieceCode}]
                   </span>
+                  )}
                   <span className="font-bold text-white">
                     {activeHighlightedPiece.label}
                   </span>
+                  {!wizardSimple && (
+                  <>
                   <span className="text-slate-300 font-mono">
                     Slab #{activeHighlightedPiece.slabIndex} @ (X:{' '}
                     {formatNum(activeHighlightedPiece.x)}&quot;, Y:{' '}
@@ -7487,6 +8677,8 @@ export function CuttingOptimizerPro({
                   <span className="text-sky-400 font-mono font-semibold">
                     ➔ Floor: {activeHighlightedPiece.floorCoordLabel}
                   </span>
+                  </>
+                  )}
 
                   {/* Inline On-Screen Piece Size & Rotation Editor */}
                   {(() => {
@@ -7552,6 +8744,7 @@ export function CuttingOptimizerPro({
                         >
                           ↻ 90° Swap
                         </button>
+                        {!wizardSimple && (
                         <button
                           type="button"
                           onClick={() =>
@@ -7569,8 +8762,10 @@ export function CuttingOptimizerPro({
                         >
                           BM Pair
                         </button>
+                        )}
 
                         {/* Direct Slab Switcher for the Clicked Piece on the Canvas */}
+                        {!wizardSimple && (
                         <div className="flex items-center gap-1 ml-1 pl-2 border-l border-slate-700">
                           <span className="text-[10px] font-bold text-emerald-300">
                             {tr('Move to Slab:', 'دوسری سلیب پر لے جائیں:')}
@@ -7599,6 +8794,7 @@ export function CuttingOptimizerPro({
                             )}
                           </select>
                         </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -7607,7 +8803,7 @@ export function CuttingOptimizerPro({
                 {/* Manual Vein Fine-Tuning Nudge Controls */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[11px] text-sky-300 font-medium flex items-center gap-1">
-                    <Move className="h-3 w-3 text-sky-400" /> Drag on Slab or Nudge:
+                    <Move className="h-3 w-3 text-sky-400" /> {tr('Drag on Slab or Nudge:', 'پیس ہلائیں:')}
                   </span>
                   <button
                     type="button"
@@ -10194,8 +11390,8 @@ export function CuttingOptimizerPro({
                                               ? Math.max(0.22, pieceOverlayOpacity)
                                               : pieceOverlayOpacity
                                           }
-                                          stroke={isSelected ? '#38BDF8' : '#FFFFFF'}
-                                          strokeWidth={isSelected ? '3' : '1.8'}
+                                          stroke={isSelected ? '#38BDF8' : parts.some((pt) => pt.id === piece.partId && pt.isBorder) || piece.cutFromLeftover ? '#F59E0B' : '#FFFFFF'}
+                                          strokeWidth={wizardMode ? (isSelected ? '4' : '3') : isSelected ? '3' : '1.8'}
                                           strokeDasharray={
                                             piece.shapeCutType && piece.shapeCutType !== 'rect_90'
                                               ? '5 3'
@@ -10490,7 +11686,11 @@ export function CuttingOptimizerPro({
                                                 fontFamily="monospace"
                                                 fontWeight="bold"
                                               >
-                                                {piece.label.slice(0, 16)}
+                                                {parts.some((pt) => pt.id === piece.partId && pt.isBorder)
+                                                  ? `${tr('Border', 'بارڈر')} · ${piece.label.slice(0, 11)}`
+                                                  : piece.cutFromLeftover
+                                                  ? `${tr('Leftover', 'بچت')} · ${piece.label.slice(0, 11)}`
+                                                  : piece.label.slice(0, 16)}
                                               </text>
                                             )}
                                           </g>
@@ -10601,7 +11801,7 @@ export function CuttingOptimizerPro({
                                               y2={cy2}
                                               stroke="#F43F5E"
                                               strokeOpacity="0.34"
-                                              strokeWidth={Math.max(4, slab.kerf * scale * 3.5)}
+                                              strokeWidth={wizardMode ? Math.max(6, slab.kerf * scale * 3.5) : Math.max(4, slab.kerf * scale * 3.5)}
                                             />
                                             {/* Sharp Saw Cut Centerline */}
                                             <line
@@ -10610,10 +11810,10 @@ export function CuttingOptimizerPro({
                                               x2={cx2}
                                               y2={cy2}
                                               stroke="#FDA4AF"
-                                              strokeWidth={Math.max(1.8, slab.kerf * scale)}
+                                              strokeWidth={wizardMode ? Math.max(2.5, slab.kerf * scale) : Math.max(1.8, slab.kerf * scale)}
                                               strokeDasharray="6 3"
                                             />
-                                            {cut.length * scale >= 45 && (
+                                            {(wizardMode || cut.length * scale >= 45) && (
                                               <g pointerEvents="none">
                                                 <rect
                                                   x={midX - 58}
@@ -12168,8 +13368,12 @@ export function CuttingOptimizerPro({
                                             <span>🦋</span>
                                             <span>
                                               {tr(
-                                                `Cut ${stairStepsCount} Bookmatch Steps from ${totalSlabsNeeded} Slabs`,
-                                                `${stairStepsCount} بک میچ سٹیپس (${totalSlabsNeeded} سلیبوں میں) اپلائی کریں`
+                                                stairBookmatchMode
+                                                  ? `Cut ${stairStepsCount} Bookmatch Steps from ${totalSlabsNeeded} Slabs`
+                                                  : `Cut ${stairStepsCount} Random Steps from ${totalSlabsNeeded} Slabs`,
+                                                stairBookmatchMode
+                                                  ? `${stairStepsCount} بک میچ سٹیپس (${totalSlabsNeeded} سلیبوں میں) اپلائی کریں`
+                                                  : `${stairStepsCount} رینڈم سٹیپس (${totalSlabsNeeded} سلیبوں میں) اپلائی کریں`
                                               )}
                                             </span>
                                           </button>
@@ -12448,6 +13652,146 @@ export function CuttingOptimizerPro({
                                               {tr('4. Back Latak', '4. بیک سائیڈ لٹک')} {stairLatakBack ? '✓' : '○'}
                                             </button>
                                           </div>
+                                        </div>
+
+                                        {/* Sir's spec (2026-12-05): WINDERS (وینٹر) — the
+                                            triangular turn steps at the landing. Same
+                                            system as the stairs calculator: 2-step (دو
+                                            سموسے) or 3-step (تین سموسے), turn left /
+                                            right. Book-match and random are both
+                                            adjustable here, the same way as the steps;
+                                            the tread latak stays book-match always. */}
+                                        <div className="rounded-lg bg-slate-900 border border-amber-500/40 p-2.5 space-y-2">
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="text-[11px] font-extrabold text-amber-300">
+                                              {tr('🔺 Winders / Venter (موڑ والے سٹیپ):', '🔺 وینٹر (موڑ والے سٹیپ):')}
+                                            </span>
+                                            <div className="inline-flex items-center rounded bg-slate-950 p-0.5 border border-slate-700">
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setWinderBookmatch(true);
+                                                  setStairBookmatchMode(true);
+                                                  handleApplyRopeLightStairsToSlabs({ bmMode: true, winderBm: true });
+                                                }}
+                                                className={`px-2 py-1 rounded text-[10px] font-bold ${
+                                                  winderBookmatch
+                                                    ? 'bg-amber-500 text-slate-950'
+                                                    : 'text-slate-400'
+                                                }`}
+                                              >
+                                                🔗 {tr('Book-match', 'بک میچ')}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setWinderBookmatch(false);
+                                                  setStairBookmatchMode(false);
+                                                  handleApplyRopeLightStairsToSlabs({ bmMode: false, winderBm: false });
+                                                }}
+                                                className={`px-2 py-1 rounded text-[10px] font-bold ${
+                                                  !winderBookmatch
+                                                    ? 'bg-sky-500 text-slate-950'
+                                                    : 'text-slate-400'
+                                                }`}
+                                              >
+                                                🎲 {tr('Random', 'رینڈم')}
+                                              </button>
+                                            </div>
+                                          </div>
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            {(
+                                              [
+                                                { id: 'none' as const, label: tr('No winder', 'وینٹر نہیں') },
+                                                { id: '2-step' as const, label: tr('2-step (2 samosa)', 'دو سموسے') },
+                                                { id: '3-step' as const, label: tr('3-step (3 samosa)', 'تین سموسے') },
+                                              ] as const
+                                            ).map((w) => (
+                                              <button
+                                                key={w.id}
+                                                type="button"
+                                                onClick={() => {
+                                                  setWinderType(w.id);
+                                                  handleApplyRopeLightStairsToSlabs({ winderType: w.id });
+                                                }}
+                                                className={`px-2.5 py-1 rounded border text-xs font-extrabold ${
+                                                  winderType === w.id
+                                                    ? 'bg-amber-500 border-amber-300 text-slate-950'
+                                                    : 'bg-slate-900 border-slate-700 text-slate-300'
+                                                }`}
+                                              >
+                                                {w.label}
+                                              </button>
+                                            ))}
+                                            <span className="text-[11px] font-bold text-slate-300 ms-2">
+                                              {tr('Turn:', 'موڑ:')}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setWinderTurn('left');
+                                                handleApplyRopeLightStairsToSlabs({ winderTurn: 'left' });
+                                              }}
+                                              className={`px-2.5 py-1 rounded border text-xs font-extrabold ${
+                                                winderTurn === 'left'
+                                                  ? 'bg-sky-500 border-sky-300 text-slate-950'
+                                                  : 'bg-slate-900 border-slate-700 text-slate-300'
+                                              }`}
+                                            >
+                                              {tr('← Left', '← بائیں')}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setWinderTurn('right');
+                                                handleApplyRopeLightStairsToSlabs({ winderTurn: 'right' });
+                                              }}
+                                              className={`px-2.5 py-1 rounded border text-xs font-extrabold ${
+                                                winderTurn === 'right'
+                                                  ? 'bg-sky-500 border-sky-300 text-slate-950'
+                                                  : 'bg-slate-900 border-slate-700 text-slate-300'
+                                              }`}
+                                            >
+                                              {tr('Right →', 'دائیں →')}
+                                            </button>
+                                          </div>
+                                          {winderType !== 'none' && (
+                                            <div className="flex flex-wrap items-center gap-2">
+                                              <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+                                                {tr('Winder size:', 'وینٹر سائز:')}
+                                                <input
+                                                  type="number"
+                                                  min={12}
+                                                  value={winderLength}
+                                                  onChange={(e) => {
+                                                    const v = Math.max(12, Number(e.target.value) || 42);
+                                                    setWinderLength(v);
+                                                    handleApplyRopeLightStairsToSlabs({ winderLen: v });
+                                                  }}
+                                                  className="h-7 w-16 bg-slate-950 border border-amber-500/60 text-white font-mono text-xs font-bold px-1.5 text-center"
+                                                />
+                                                <span>&quot; ×</span>
+                                                <input
+                                                  type="number"
+                                                  min={12}
+                                                  value={winderWidth}
+                                                  onChange={(e) => {
+                                                    const v = Math.max(12, Number(e.target.value) || 42);
+                                                    setWinderWidth(v);
+                                                    handleApplyRopeLightStairsToSlabs({ winderWid: v });
+                                                  }}
+                                                  className="h-7 w-16 bg-slate-950 border border-amber-500/60 text-white font-mono text-xs font-bold px-1.5 text-center"
+                                                />
+                                                <span>&quot;</span>
+                                              </label>
+                                              <span className="text-[10px] text-slate-400">
+                                                {tr(
+                                                  'Triangular turn steps, cut as 🔺 winder pieces.',
+                                                  'تکون (سموسہ) والے موڑ کے سٹیپ، 🔺 وینٹر پیس کے طور پر کٹیں گے۔'
+                                                )}
+                                              </span>
+                                            </div>
+                                          )}
                                         </div>
 
                                         {/* LIVE SLAB & WASTE CALCULATION SUMMARY CARDS */}
@@ -15694,6 +17038,11 @@ export function CuttingOptimizerPro({
                               <td className="p-2 text-right">{r.areaSqFt.toFixed(2)} ft²</td>
                               <td className="p-2 text-right font-bold text-white">
                                 PKR {r.stoneCostPKR.toLocaleString()}
+                                {r.fromLeftover && (
+                                  <div className="text-[10px] font-bold text-emerald-300">
+                                    ♻️ {tr('Leftover — no extra stone charge', 'بچت — ماربل کا پیسہ نہیں')}
+                                  </div>
+                                )}
                               </td>
                               <td className="p-2 text-right text-amber-300">
                                 <div>PKR {r.cuttingCostPKR.toLocaleString()}</div>
@@ -16722,14 +18071,56 @@ export function CuttingOptimizerPro({
                     </button>
                   </div>
 
+                  {/* گونیا چیک (Sir's spec 2026-12-05): are the 4 marked corners
+                      right angles? Shows each corner's angle and the
+                      corner-to-corner measurements, so it is clear from
+                      which corner to which corner the measurement runs. */}
+                  {calibSquareness && (
+                    <div
+                      className={`rounded-md border px-2.5 py-2 text-[11px] font-bold ${
+                        calibSquareness.square
+                          ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-300'
+                          : 'border-amber-500/50 bg-amber-950/50 text-amber-300'
+                      }`}
+                    >
+                      {calibSquareness.square
+                        ? tr(
+                            '✓ Square — گونیا ٹھیک ہے: all 4 corners are right angles.',
+                            '✓ گونیا ٹھیک ہے — چاروں کونے سیدھے ہیں۔'
+                          )
+                        : tr(
+                            '⚠ Not square yet — گونیا ٹھیک نہیں: drag a corner until all 4 corners are right angles.',
+                            '⚠ گونیا ٹھیک نہیں — کونوں کو کھینچ کر سیدھا کریں۔'
+                          )}
+                      <div className="mt-1 font-mono font-semibold text-slate-300">
+                        {tr(
+                          `Corners: TL ${calibSquareness.angles[0]}° · TR ${calibSquareness.angles[1]}° · BR ${calibSquareness.angles[2]}° · BL ${calibSquareness.angles[3]}°`,
+                          `کونے: اوپر بایاں ${calibSquareness.angles[0]}° · اوپر دایاں ${calibSquareness.angles[1]}° · نیچے دایاں ${calibSquareness.angles[2]}° · نیچے بایاں ${calibSquareness.angles[3]}°`
+                        )}
+                      </div>
+                      <div className="font-mono font-semibold text-slate-300">
+                        {tr(
+                          `Corner to corner: top ${calibSquareness.edges[0]}% · right ${calibSquareness.edges[1]}% · bottom ${calibSquareness.edges[2]}% · left ${calibSquareness.edges[3]}% · diagonals differ by ${calibSquareness.diagDiffPct}%`,
+                          `کونے سے کونے تک: اوپر ${calibSquareness.edges[0]}٪ · دایاں ${calibSquareness.edges[1]}٪ · نیچے ${calibSquareness.edges[2]}٪ · بایاں ${calibSquareness.edges[3]}٪ · ترچھی لائنیں ${calibSquareness.diagDiffPct}٪ فرق`
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
-                    {(['Top-Left (TL)', 'Top-Right (TR)', 'Bottom-Right (BR)', 'Bottom-Left (BL)'] as const).map(
-                      (cornerName, idx) => (
+                    {(
+                      [
+                        { en: 'Top-Left', ur: 'اوپر بایاں کونا' },
+                        { en: 'Top-Right', ur: 'اوپر دایاں کونا' },
+                        { en: 'Bottom-Right', ur: 'نیچے دایاں کونا' },
+                        { en: 'Bottom-Left', ur: 'نیچے بایاں کونا' },
+                      ] as const
+                    ).map((corner, idx) => (
                         <div
-                          key={cornerName}
+                          key={corner.en}
                           className="p-2 rounded bg-slate-950 border border-slate-800 space-y-1"
                         >
-                          <div className="font-bold text-sky-300">{cornerName}</div>
+                          <div className="font-bold text-sky-300">{tr(corner.en, corner.ur)}</div>
                           <div className="flex items-center gap-1">
                             <span className="text-slate-400 w-4">X:</span>
                             <input

@@ -44,6 +44,11 @@ import {
 } from './stair-layout';
 import { StairSideView, formatInchesToSutar } from './stair-side-view';
 import {
+  StairFrontView,
+  LATAK_DETAIL_OPTIONS,
+  type LatakDetail,
+} from './stair-front-view';
+import {
   edgeProfiles,
   type ProfileType,
   type DimensionRow,
@@ -63,7 +68,7 @@ interface StairDesignerProps {
 
 type StairLocation = 'ground' | 'first' | 'basement' | 'other';
 type MiniPanelType = 'latak' | 'riser' | 'edges' | null;
-type StairViewMode = 'split' | 'plan' | 'side';
+type StairViewMode = 'split' | 'plan' | 'side' | 'front';
 
 const LOCATION_OPTIONS: Array<{ id: StairLocation; en: string; ur: string }> = [
   { id: 'ground', en: 'Ground', ur: 'گراؤنڈ' },
@@ -303,6 +308,23 @@ export function StairDesigner({
   const [jointType, setJointType] = useState<ProfileType>(
     initialState?.jointType || 'litacGroove'
   );
+  // Sir's spec (2026-12-05): whether this stairs job is book-match or
+  // random — saved with the order so the production challan states it for
+  // the karigars. Default book-match: today's stairs are book-matched.
+  const [designMode, setDesignMode] = useState<'bookmatch' | 'random'>(
+    initialState?.designMode === 'random' ? 'random' : 'bookmatch'
+  );
+  // Sir's spec (2026-12-05): latak detail — whether a rope light is fitted
+  // ahead of the latak, or only the nose comes out (half inch / three-quarter
+  // inch). Saved with the order so the production challan states it for the
+  // karigars, and drawn on the live front view. Default: nose half inch.
+  const [latakDetail, setLatakDetail] = useState<LatakDetail>(
+    initialState?.latakDetail === 'rope-light' ||
+      initialState?.latakDetail === 'nose-half' ||
+      initialState?.latakDetail === 'nose-three-quarter'
+      ? initialState.latakDetail
+      : 'nose-half'
+  );
 
   const [segments, setSegments] = useState<StairSegment[]>(() =>
     hydrateInitialSegments(initialState, initialUnit)
@@ -339,6 +361,16 @@ export function StairDesigner({
       }
       if (initialState.jointType) {
         setJointType(initialState.jointType);
+      }
+      if (initialState.designMode === 'random' || initialState.designMode === 'bookmatch') {
+        setDesignMode(initialState.designMode);
+      }
+      if (
+        initialState.latakDetail === 'rope-light' ||
+        initialState.latakDetail === 'nose-half' ||
+        initialState.latakDetail === 'nose-three-quarter'
+      ) {
+        setLatakDetail(initialState.latakDetail);
       }
       if (typeof initialState.marbleThicknessSutar === 'number') {
         setMarbleThicknessSutar(initialState.marbleThicknessSutar);
@@ -847,6 +879,8 @@ export function StairDesigner({
         stairSegments: segments,
         globalProfileType,
         jointType,
+        designMode,
+        latakDetail,
         edgeProfilingCosts,
         latakTotalSqFt: calculations.latakSqFt,
         latakRft: calculations.latakRft,
@@ -1008,15 +1042,44 @@ export function StairDesigner({
                 className="h-7 w-28 px-2 text-[11px] font-semibold bg-white border-slate-300"
               />
             )}
+            {/* Sir's spec (2026-12-05): book-match / random choice — saved with
+                the order so the production challan can state it. Latak is
+                always book-match, never random. */}
+            <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
+              {(
+                [
+                  { id: 'bookmatch' as const, icon: '🦋', ur: 'بک میچ', en: 'Book-match' },
+                  { id: 'random' as const, icon: '🎲', ur: 'رینڈم', en: 'Random' },
+                ] as const
+              ).map((d) => {
+                const active = designMode === d.id;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setDesignMode(d.id)}
+                    className={cn(
+                      'h-7 px-2 sm:px-2.5 rounded-md text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                      active
+                        ? 'bg-amber-500 text-slate-950 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    )}
+                  >
+                    {d.icon} {isUr ? d.ur : d.en}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Center of Top Bar: AutoCAD View Mode Switcher (Both / Top Plan / Side View) */}
           <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
             {(
               [
-                { id: 'split', icon: Columns2, en: 'Plan + Side', ur: 'ٹاپ + سائیڈ' },
+                { id: 'split', icon: Columns2, en: 'Front + Side', ur: 'فرنٹ + سائیڈ' },
                 { id: 'plan', icon: Eye, en: 'Top Plan', ur: 'ٹاپ نقشہ' },
                 { id: 'side', icon: Ruler, en: 'Side View', ur: 'سائیڈ ویو' },
+                { id: 'front', icon: Footprints, en: 'Front View', ur: 'فرنٹ ویو' },
               ] as const
             ).map((m) => {
               const active = viewMode === m.id;
@@ -1158,21 +1221,21 @@ export function StairDesigner({
 
             {viewMode === 'split' && (
               <div className="w-full h-full flex flex-col md:flex-row gap-2 min-h-0">
-                {/* Left / Top Pane: Top-Down AutoCAD Plan */}
+                {/* Left / Top Pane: LIVE FRONT ELEVATION — Sir's spec
+                    (2026-12-05): the front look of the steps builds alongside
+                    the side look while the stairs are being made, with the
+                    latak nose / rope light and winder risers visible. */}
                 <div className="relative flex-1 min-h-0 min-w-0 flex flex-col">
-                  <span className="pointer-events-none absolute top-0.5 left-1 z-10 text-[9px] font-extrabold uppercase tracking-wider text-slate-400 bg-white/85 px-1.5 py-0.5 rounded">
-                    {isUr ? 'ٹاپ پلان (PLAN)' : 'TOP PLAN'}
-                  </span>
                   <div className="flex-1 min-h-0 w-full">
-                    <StairLayout
+                    <StairFrontView
                       segments={segments}
                       activeSegmentId={activeSegment?.id ?? null}
                       onSelectSegment={(id) => setActiveSegmentId(id)}
-                      marbleImageUrl={marble.imageUrl}
-                      zoom={zoomLevel}
                       unit={selectedUnit}
-                      hasEdgeProfile={globalProfileType !== 'none'}
+                      zoom={zoomLevel}
                       isUr={isUr}
+                      latakDetail={latakDetail}
+                      designMode={designMode}
                     />
                   </div>
                 </div>
@@ -1196,6 +1259,21 @@ export function StairDesigner({
                     compact
                   />
                 </div>
+              </div>
+            )}
+
+            {viewMode === 'front' && (
+              <div className="w-full h-full">
+                <StairFrontView
+                  segments={segments}
+                  activeSegmentId={activeSegment?.id ?? null}
+                  onSelectSegment={(id) => setActiveSegmentId(id)}
+                  unit={selectedUnit}
+                  zoom={zoomLevel}
+                  isUr={isUr}
+                  latakDetail={latakDetail}
+                  designMode={designMode}
+                />
               </div>
             )}
           </div>
@@ -1491,6 +1569,45 @@ export function StairDesigner({
                 <span className="text-[10px] text-slate-500 font-medium">
                   {isUr ? 'نیلی لکیر = لٹک' : 'Blue strip = Latak'}
                 </span>
+              </div>
+
+              {/* Sir's spec (2026-12-05): latak detail — rope light ahead of the
+                  latak, or only the nose out (half inch / three-quarter inch).
+                  One choice for the whole stairs job; it is saved with the
+                  order and stated in the production challan. */}
+              <div className="pt-1.5 border-t border-blue-100">
+                <span className="text-[11px] font-extrabold text-blue-800">
+                  {isUr ? 'لٹک ڈیٹیل:' : 'Latak Detail:'}
+                </span>
+                <div className="grid grid-cols-3 gap-1 mt-1">
+                  {LATAK_DETAIL_OPTIONS.map((opt) => {
+                    const active = latakDetail === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setLatakDetail(opt.id)}
+                        className={cn(
+                          'h-8 rounded-md border px-1 text-[10.5px] font-bold transition-colors cursor-pointer leading-tight',
+                          active
+                            ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        )}
+                      >
+                        {isUr ? opt.ur : opt.en}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[10px] text-slate-500 font-medium mt-1">
+                  {isUr
+                    ? LATAK_DETAIL_OPTIONS.find((o) => o.id === latakDetail)?.hintUr
+                    : latakDetail === 'rope-light'
+                      ? 'Rope light will be fitted ahead of the latak'
+                      : latakDetail === 'nose-half'
+                        ? 'Only the nose comes out — half inch'
+                        : 'Only the nose comes out — three-quarter inch'}
+                </p>
               </div>
             </div>
           )}
@@ -1812,6 +1929,56 @@ export function StairDesigner({
                       <span className="text-[10px] text-slate-500">{unitText}</span>
                     </label>
                   </div>
+                  {/* Sir's spec (2026-12-05): a winder comes WITH its riser —
+                      the riser pieces the karigar must cut are listed here with
+                      sizes, so the detail is visible in the setup, not only in
+                      the challan. Diagonal lengths use the same formulas as the
+                      stairs calculator (order-form getWinderRisersInInches). */}
+                  {activeSegment.riser.enabled && (
+                    <div className="rounded-md bg-amber-50 border border-amber-200 px-2 py-1.5 text-[10.5px] font-bold text-amber-900 leading-relaxed">
+                      {(() => {
+                        const wIn = toInches(activeSegment.width, selectedUnit);
+                        const lIn = toInches(activeSegment.length, selectedUnit);
+                        const hIn = toInches(activeSegment.riser.height, selectedUnit);
+                        const e = activeSegment.riser.edges;
+                        const parts: string[] = [];
+                        const f = (v: number) =>
+                          selectedUnit === 'inches'
+                            ? `${Number(v.toFixed(1))}"`
+                            : selectedUnit === 'feet'
+                              ? `${Number((v / 12).toFixed(2))}'`
+                              : `${Number((v * (selectedUnit === 'cm' ? 2.54 : 25.4)).toFixed(1))} ${selectedUnit}`;
+                        if (e.front) parts.push(`${isUr ? 'سامنے' : 'Front'} ${f(wIn)}×${f(hIn)}`);
+                        if (e.back) parts.push(`${isUr ? 'پیچھے' : 'Back'} ${f(wIn)}×${f(hIn)}`);
+                        if (e.left) parts.push(`${isUr ? 'بائیں' : 'Left'} ${f(lIn)}×${f(hIn)}`);
+                        if (e.right) parts.push(`${isUr ? 'دائیں' : 'Right'} ${f(lIn)}×${f(hIn)}`);
+                        const isRight = activeSegment.turnDirection === 'right';
+                        if (activeSegment.winderType === '2-step' && e.diag1) {
+                          parts.push(
+                            `${isUr ? 'ترچھا ۱' : 'Diag 1'} ${f(Math.sqrt(wIn * wIn + lIn * lIn))}×${f(hIn)}`
+                          );
+                        } else if (activeSegment.winderType === '3-step') {
+                          if (e.diag1) {
+                            const d = isRight
+                              ? Math.sqrt(Math.pow((2 / 3) * wIn, 2) + lIn * lIn)
+                              : Math.sqrt(wIn * wIn + Math.pow((2 / 3) * lIn, 2));
+                            parts.push(`${isUr ? 'ترچھا ۱' : 'Diag 1'} ${f(d)}×${f(hIn)}`);
+                          }
+                          if (e.diag2) {
+                            const d = isRight
+                              ? Math.sqrt(wIn * wIn + Math.pow((2 / 3) * lIn, 2))
+                              : Math.sqrt(Math.pow((2 / 3) * wIn, 2) + lIn * lIn);
+                            parts.push(`${isUr ? 'ترچھا ۲' : 'Diag 2'} ${f(d)}×${f(hIn)}`);
+                          }
+                        }
+                        return parts.length > 0
+                          ? `${isUr ? 'وینٹر رائزر: ' : 'Winder riser: '}${parts.join(' · ')}`
+                          : isUr
+                            ? 'وینٹر رائزر: کوئی نہیں'
+                            : 'Winder riser: none';
+                      })()}
+                    </div>
+                  )}
                 </>
               )}
 

@@ -132,6 +132,11 @@ export interface RoomGeneratedPart {
   zone: 'center_bookmatch' | 'contrast_patti' | 'outer_border' | 'skirting';
   color: string;
   targetSlabNumber?: number;
+  // Sir's spec (2026-12-05, point 10): where the piece is cut from —
+  // e.g. "BM Slab #2 Leftover" — so the border shows in the optimizer
+  // with full detail (which slab's leftover it came from).
+  sourceDescEn?: string;
+  sourceDescUr?: string;
 }
 
 export interface PlannerStockLotOption {
@@ -3368,6 +3373,8 @@ export function RoomFloorBookmatchPlanner({
             : 'center_bookmatch',
         color: ap.colorHex,
         targetSlabNumber: ap.targetSlabNum > 0 ? ap.targetSlabNum : undefined,
+        sourceDescEn: ap.sourceDescEn,
+        sourceDescUr: ap.sourceDescUr,
       });
     });
 
