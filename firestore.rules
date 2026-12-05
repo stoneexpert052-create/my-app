@@ -34,6 +34,9 @@ service cloud.firestore {
     // without sign-in; only the admin may change or delete them afterwards.
     match /orders/{id} { allow create: if true; allow update, delete: if isAdmin(); }
     match /searches/{id} { allow create: if true; allow update, delete: if isAdmin(); }
+    // visits: anonymous page-view analytics only (time, page, approx city/
+    // country, device type — no name, phone or IP). Same pattern as searches.
+    match /visits/{id} { allow create: if true; allow update, delete: if isAdmin(); }
     match /build_home_requests/{id} { allow create: if true; allow update, delete: if isAdmin(); }
     match /renovation_inquiries/{id} { allow create: if true; allow update, delete: if isAdmin(); }
     match /supplier_proposals/{id} { allow create: if true; allow update, delete: if isAdmin(); }

@@ -15,6 +15,7 @@ import dynamic from 'next/dynamic';
 import { Toaster } from '@/components/ui/toaster';
 import { SharedDomainRedirect } from '@/components/shared-domain-redirect';
 import { AppPreloader } from '@/components/app-preloader';
+import { VisitTracker } from '@/components/visit-tracker';
 import {
   ChunkErrorBoundary,
   ChunkRecoveryListener,
@@ -57,6 +58,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
                         <GeminiLiveConcierge />
                       </ChunkErrorBoundary>
                     )}
+                    {/* Anonymous visit counter — fire-and-forget, never
+                        blocks the page; counts only in the admin panel. */}
+                    <VisitTracker />
                     <Toaster />
                   </FullscreenImageProvider>
                 </CalculationProvider>

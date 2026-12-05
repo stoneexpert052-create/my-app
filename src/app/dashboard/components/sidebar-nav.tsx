@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/sidebar';
 import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Home, LayoutGrid, Package, ShoppingCart, LogOut, Settings, KeyRound, Users, PenSquare, Layers, Search, Hammer, Wrench, Building2, FileText, UserCheck, Lightbulb, Scissors } from 'lucide-react';
+import { Home, LayoutGrid, Package, ShoppingCart, LogOut, Settings, KeyRound, Users, PenSquare, Layers, Search, Hammer, Wrench, Building2, FileText, UserCheck, Lightbulb, Scissors, BarChart3 } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
 
 const navItems = [
@@ -29,6 +29,7 @@ const navItems = [
   { href: '/dashboard/manage-products', icon: Package, label: 'Products' },
   { href: '/dashboard/manage-stock', icon: Layers, label: 'Manage Stock' },
   { href: '/dashboard/searches', icon: Search, label: 'Search Analytics' },
+  { href: '/dashboard/visitors', icon: BarChart3, label: 'Visitors & Search Ranking (وزٹر اور رینکنگ)' },
   { href: '/dashboard/orders', icon: ShoppingCart, label: 'Orders' },
   { href: '/dashboard/service-providers', icon: Users, label: 'Service Providers' },
   { href: '/dashboard/manual-orders', icon: Scissors, label: 'Cutting Optimizer & Manual Orders (کٹنگ آپٹیمائزر و آرڈر)', isOptimizer: true },

@@ -13,6 +13,11 @@ export default function sitemap(): MetadataRoute.Sitemap {
   }> = [
     { path: '/', changeFrequency: 'daily', priority: 1.0 },
     { path: '/products', changeFrequency: 'daily', priority: 0.95 },
+    { path: '/marble-price-in-islamabad', changeFrequency: 'daily', priority: 0.9 },
+    { path: '/best-marble-price-in-islamabad', changeFrequency: 'daily', priority: 0.9 },
+    { path: '/marble-price-in-rawalpindi', changeFrequency: 'daily', priority: 0.9 },
+    { path: '/marble-price-in-pakistan', changeFrequency: 'daily', priority: 0.9 },
+    { path: '/granite-price-in-pakistan', changeFrequency: 'daily', priority: 0.9 },
     { path: '/build-your-home', changeFrequency: 'weekly', priority: 0.9 },
     { path: '/brochure', changeFrequency: 'daily', priority: 0.9 },
     { path: '/services', changeFrequency: 'weekly', priority: 0.85 },

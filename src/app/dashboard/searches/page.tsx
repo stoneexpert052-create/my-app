@@ -26,6 +26,8 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
 import { getSearchLogs, deleteSearchLog, clearAllSearchLogs } from '@/lib/admin-actions';
+import { buildSearchRanking, type SearchLogLike } from '@/lib/visits-analytics';
+import { SearchRankingTable } from '@/components/search-ranking-table';
 import { Skeleton } from '@/components/ui/skeleton';
 
 interface SearchLog {
@@ -123,6 +125,10 @@ export default function SearchAnalyticsPage() {
   });
 
   const rankedMissingProducts = Object.values(missingDemandMap).sort((a, b) => b.count - a.count);
+
+  // FULL search ranking (rank 1 = most searched, to the last row — no
+  // Top-10 cut). Computed only here, when this admin page is open.
+  const fullRanking = buildSearchRanking(logs as SearchLogLike[], 30);
 
   // Filtered log table
   const filteredLogs = logs.filter(log => {
@@ -257,6 +263,13 @@ export default function SearchAnalyticsPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* FULL SEARCH RANKING — whole list, most searched first */}
+      {loading ? (
+        <Skeleton className="h-64 w-full" />
+      ) : (
+        <SearchRankingTable rows={fullRanking} rangeLabel="پچھلے 30 دن" />
+      )}
 
       {/* MAIN TABS SECTION */}
       <Tabs defaultValue="demand" className="space-y-6">

@@ -1848,6 +1848,9 @@ export default function Home() {
                             <li><Link href="/supplier" className="hover:text-primary">Supplier Portal (سپلائر پورٹل)</Link></li>
                             <li><Link href="/#build-with-us" className="hover:text-primary">Our Work</Link></li>
                             <li><Link href="/track-order" className="hover:text-primary">Track Order</Link></li>
+                            <li><Link href="/marble-price-in-islamabad" className="hover:text-primary">Marble Price in Islamabad</Link></li>
+                            <li><Link href="/marble-price-in-pakistan" className="hover:text-primary">Marble Price in Pakistan</Link></li>
+                            <li><Link href="/granite-price-in-pakistan" className="hover:text-primary">Granite Price in Pakistan</Link></li>
                         </ul>
                     </div>
                     <div className="space-y-4">
