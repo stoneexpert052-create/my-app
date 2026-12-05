@@ -5251,12 +5251,62 @@ export function RoomFloorBookmatchPlanner({
             : 'p-2'
         }`}
       >
+        {/* Sir's spec (2026-12-05): plain 4-step guide so a brand-new person
+            knows what to do first — room size, design, diagram, border.
+            Labels only; no cutting logic is touched here. */}
+        {!isPdfMode && !forceCleanColorPreview && (
+          <div className="w-full rounded-lg border border-amber-400/70 bg-amber-950/40 p-2 mb-1.5 print:hidden">
+            <div className="text-[12px] font-black text-amber-200">
+              {tr(
+                'Floor Planner — How to make a room floor',
+                'فلور پلانر — کمرے کا فرش کیسے بنائیں'
+              )}
+            </div>
+            <div className="text-[11px] text-slate-300 mt-0.5">
+              {tr(
+                'This shows which piece of the room floor is cut from which slab. Do the 4 steps in order.',
+                'یہ بتاتا ہے کہ کمرے کے فرش کا کون سا پیس کس سلیب سے کٹے گا۔ نیچے 4 مرحلے ہیں، ترتیب سے کریں۔'
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5 mt-1.5 text-[11px]">
+              <span className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                <b className="text-amber-300">1۔</b>{' '}
+                {tr('Write the room size', 'کمرے کا سائز لکھیں')}{' '}
+                <span className="text-slate-400">
+                  {tr('(width + length in feet)', '(چوڑائی اور لمبائی فٹ میں)')}
+                </span>
+              </span>
+              <span className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                <b className="text-sky-300">2۔</b>{' '}
+                {tr('Choose the design', 'ڈیزائن چنیں')}{' '}
+                <span className="text-slate-400">
+                  {tr('(how the book-match looks)', '(بک میچ کیسا ہو)')}
+                </span>
+              </span>
+              <span className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                <b className="text-emerald-300">3۔</b>{' '}
+                {tr('Look at the diagram', 'ڈایاگرام دیکھیں')}{' '}
+                <span className="text-slate-400">
+                  {tr('(every piece shows its name + size)', '(ہر پیس پر اس کا نام اور سائز لکھا ہے)')}
+                </span>
+              </span>
+              <span className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                <b className="text-yellow-300">4۔</b>{' '}
+                {tr('Check the border', 'بارڈر دیکھیں')}{' '}
+                <span className="text-slate-400">
+                  {tr('(gold mark = cut from a leftover piece)', '(سونے کا نشان = بچے ہوئے ٹکڑے سے کٹا)')}
+                </span>
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* SINGLE UNIFIED AUTOCAD TOOLBAR (Pcs + Rotate + Style + Chauras + Manual + Zoom + CAD + Full) */}
         {!isPdfMode && !forceCleanColorPreview && (
           <div className="w-full flex flex-wrap items-center justify-between gap-1.5 mb-1.5 z-30 print:hidden border-b border-slate-800/90 pb-1.5">
             <div className="flex flex-wrap items-center gap-1 min-w-0">
               <span className="text-[11px] font-mono font-black text-sky-400 whitespace-nowrap">
-                {tr('FLOOR CAD', 'فلور کیڈ')}
+                {tr('Floor Planner', 'فلور پلانر')}
               </span>
               <span className="text-slate-500">·</span>
               <span className="text-[11px] font-mono font-bold text-slate-200 truncate max-w-[200px] tabular-nums">
@@ -5504,7 +5554,7 @@ export function RoomFloorBookmatchPlanner({
                   }`}
                 >
                   <Grid className="h-3 w-3" />
-                  <span>{tr('Design', 'ڈیزائن')}</span>
+                  <span>{tr('Choose Design', 'ڈیزائن چنیں')}</span>
                 </button>
                 <button
                   type="button"
@@ -5520,7 +5570,7 @@ export function RoomFloorBookmatchPlanner({
                   <span>
                     {hasOuterBorder && designMode !== 'full_room_bookmatch'
                       ? tr(`Border ${effectiveOuterBorderIn}"`, `بارڈر ${effectiveOuterBorderIn}"`)
-                      : tr('Border', 'بارڈر')}
+                      : tr('Border (Edge)', 'بارڈر (کنارہ)')}
                   </span>
                 </button>
                 <button
@@ -5534,7 +5584,7 @@ export function RoomFloorBookmatchPlanner({
                       : 'bg-slate-950 border-slate-700 text-slate-300'
                   }`}
                 >
-                  <span>{tr('Brass', 'براس')}</span>
+                  <span>{tr('Brass Strip', 'براس پٹی')}</span>
                 </button>
                 <button
                   type="button"
@@ -5547,7 +5597,7 @@ export function RoomFloorBookmatchPlanner({
                       : 'bg-slate-950 border-slate-700 text-slate-300'
                   }`}
                 >
-                  <span>{tr('Strip', 'پٹی')}</span>
+                  <span>{tr('Colour Strip', 'رنگ پٹی')}</span>
                 </button>
                 <button
                   type="button"
@@ -5559,7 +5609,7 @@ export function RoomFloorBookmatchPlanner({
                   }`}
                 >
                   <Sliders className="h-3 w-3" />
-                  <span>{tr('Size', 'سائز')}</span>
+                  <span>{tr('Room Size', 'کمرے کا سائز')}</span>
                 </button>
               </div>
 
@@ -5584,7 +5634,7 @@ export function RoomFloorBookmatchPlanner({
               <div className="rounded-lg border border-sky-500/70 bg-slate-900 p-2 shadow-xl space-y-2 text-[11px]">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-1">
                   <span className="font-black text-sky-300">
-                    {tr('Quick Floor Design & Bookmatch', 'فلور ڈیزائن اور بک میچ سیٹنگ')}
+                    {tr('Step 2 — Choose the Design', 'مرحلہ 2 — ڈیزائن چنیں')}
                   </span>
                   <button
                     type="button"
@@ -5593,6 +5643,12 @@ export function RoomFloorBookmatchPlanner({
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  {tr(
+                    'Pick one design — the diagram below changes at once.',
+                    'ایک ڈیزائن چنیں — نیچے ڈایاگرام فوراً بدل جائے گی۔'
+                  )}
                 </div>
                 <div className="grid grid-cols-3 gap-1">
                   <button
@@ -5628,6 +5684,18 @@ export function RoomFloorBookmatchPlanner({
                   >
                     {tr('+ Strip Patti', '+ پٹی بارڈر')}
                   </button>
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  {tr(
+                    'Full book-match: the whole room in one design, no border. Centre + border: book-match in the middle, border at the edge. Strip: book-match + colour strip + border.',
+                    'پورا بک میچ: پورا کمرہ ایک ڈیزائن، کوئی بارڈر نہیں۔ سینٹر + بارڈر: بیچ میں بک میچ، کنارے پر بارڈر۔ پٹی: بک میچ + رنگ پٹی + بارڈر۔'
+                  )}
+                </div>
+                <div className="text-[11px] font-bold text-slate-200">
+                  {tr(
+                    'Vein design (1 to 6) — the veins in the diagram change:',
+                    'رگوں کا ڈیزائن (1 سے 6) — ڈایاگرام میں رگیں بدل جائیں گی:'
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex flex-wrap items-center gap-1">
@@ -5692,7 +5760,7 @@ export function RoomFloorBookmatchPlanner({
               <div className="rounded-lg border border-emerald-500/70 bg-slate-900 p-2 shadow-xl space-y-1.5 text-[11px]">
                 <div className="flex items-center justify-between">
                   <span className="font-black text-emerald-300">
-                    {tr('Outer Border Quick Settings', 'آؤٹر بارڈر سیٹنگ')}
+                    {tr('Step 4 — Border (Edge)', 'مرحلہ 4 — بارڈر (کنارہ)')}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -5722,6 +5790,12 @@ export function RoomFloorBookmatchPlanner({
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  {tr(
+                    'The border is the strip around the edge of the room. It is cut first from the book-match leftover pieces; only if none fits is a new slab cut.',
+                    'بارڈر کمرے کے کنارے والی پٹی ہے۔ پہلے بک میچ کی بچی ہوئی جگہ سے کٹتا ہے، نہ ملے تو نئی سلیب سے۔'
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {[6, 9, 12, 15, 18, 24].map((bw) => (
@@ -5760,7 +5834,10 @@ export function RoomFloorBookmatchPlanner({
             {inDiagramPopup === 'brass' && (
               <div className="rounded-lg border border-yellow-500/70 bg-slate-900 p-2 shadow-xl flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="font-black text-yellow-300">
-                  {tr(`Brass Patti (${brassTotalRft} ft)`, `براس پٹی (${brassTotalRft} ft)`)}
+                  {tr(
+                    `Brass Strip — thin gold-like strip (${brassTotalRft} ft)`,
+                    `براس پٹی — سونے جیسی پتلی پٹی (${brassTotalRft} ft)`
+                  )}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -5816,7 +5893,10 @@ export function RoomFloorBookmatchPlanner({
             {inDiagramPopup === 'strip' && (
               <div className="rounded-lg border border-amber-500/70 bg-slate-900 p-2 shadow-xl flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="font-black text-amber-300">
-                  {tr('Contrast Strip Width', 'کنٹراسٹ پٹی چوڑائی')}
+                  {tr(
+                    'Colour Strip Width — a different-colour strip inside the border',
+                    'رنگ پٹی چوڑائی — بارڈر کے اندر دوسرے رنگ کی پٹی'
+                  )}
                 </span>
                 <div className="flex flex-wrap items-center gap-1">
                   <button
@@ -5871,7 +5951,7 @@ export function RoomFloorBookmatchPlanner({
               <div className="rounded-lg border border-cyan-500/70 bg-slate-900 p-2 shadow-xl space-y-1.5 text-[11px]">
                 <div className="flex items-center justify-between">
                   <span className="font-black text-cyan-300">
-                    {tr('Room & Stock Slab Size', 'کمرہ اور سلیب سائز')}
+                    {tr('Step 1 — Room & Slab Size', 'مرحلہ 1 — کمرے اور سلیب کا سائز')}
                   </span>
                   <button
                     type="button"
@@ -5883,7 +5963,7 @@ export function RoomFloorBookmatchPlanner({
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono">
                   <div className="flex items-center gap-1 rounded bg-slate-950 border border-slate-800 px-1.5 py-0.5">
-                    <span className="text-amber-300 font-bold">{tr('Rm W:', 'کمرہ چوڑ:')}</span>
+                    <span className="text-amber-300 font-bold">{tr('Room Width:', 'کمرہ چوڑائی:')}</span>
                     <input
                       type="number"
                       min="4"
@@ -5895,7 +5975,7 @@ export function RoomFloorBookmatchPlanner({
                     <span className="text-slate-400">ft</span>
                   </div>
                   <div className="flex items-center gap-1 rounded bg-slate-950 border border-slate-800 px-1.5 py-0.5">
-                    <span className="text-sky-300 font-bold">{tr('Rm L:', 'کمرہ لمب:')}</span>
+                    <span className="text-sky-300 font-bold">{tr('Room Length:', 'کمرہ لمبائی:')}</span>
                     <input
                       type="number"
                       min="4"
@@ -5907,7 +5987,7 @@ export function RoomFloorBookmatchPlanner({
                     <span className="text-slate-400">ft</span>
                   </div>
                   <div className="flex items-center gap-1 rounded bg-slate-950 border border-slate-800 px-1.5 py-0.5">
-                    <span className="text-emerald-300 font-bold">{tr('Slb W:', 'سلیب چوڑ:')}</span>
+                    <span className="text-emerald-300 font-bold">{tr('Slab Width:', 'سلیب چوڑائی:')}</span>
                     <input
                       type="number"
                       min="12"
@@ -5921,7 +6001,7 @@ export function RoomFloorBookmatchPlanner({
                     <span className="text-slate-400">&quot;</span>
                   </div>
                   <div className="flex items-center gap-1 rounded bg-slate-950 border border-slate-800 px-1.5 py-0.5">
-                    <span className="text-cyan-300 font-bold">{tr('Slb L:', 'سلیب لمب:')}</span>
+                    <span className="text-cyan-300 font-bold">{tr('Slab Length:', 'سلیب لمبائی:')}</span>
                     <input
                       type="number"
                       min="24"
@@ -5934,6 +6014,12 @@ export function RoomFloorBookmatchPlanner({
                     />
                     <span className="text-slate-400">&quot;</span>
                   </div>
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  {tr(
+                    'Write the room size in feet and the slab size in inches. The diagram below changes at once.',
+                    'کمرے کا سائز فٹ میں لکھیں، سلیب کا سائز انچ میں لکھیں۔ ڈایاگرام نیچے فوراً بدل جائے گی۔'
+                  )}
                 </div>
               </div>
             )}
@@ -7579,6 +7665,14 @@ export function RoomFloorBookmatchPlanner({
                         </strong>
                       </span>
                     )}
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-slate-900 bg-yellow-50">
+                      <span className="text-amber-600 font-black">★</span>
+                      <strong>{tr('Gold mark:', 'سونے کا نشان:')}</strong>{' '}
+                      {tr(
+                        'piece cut from a leftover piece — its source is written on it',
+                        'یہ پیس بچے ہوئے ٹکڑے سے کٹا ہے — اس پر لکھا ہے کہ کس سلیب کی بقیہ سے کٹا'
+                      )}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -8607,8 +8701,8 @@ export function RoomFloorBookmatchPlanner({
                 </div>
                 <span>
                   {tr(
-                    `Design (${currentStyleMeta.num}/6 · ${totalBmPiecesCount}P)`,
-                    `ڈیزائن (${currentStyleMeta.num}/6 · ${totalBmPiecesCount}پیس)`
+                    `Choose Design (${currentStyleMeta.num}/6 · ${totalBmPiecesCount}P)`,
+                    `ڈیزائن چنیں (${currentStyleMeta.num}/6 · ${totalBmPiecesCount}پیس)`
                   )}
                 </span>
                 <ChevronDown className="h-3 w-3 opacity-80" />
@@ -8618,7 +8712,7 @@ export function RoomFloorBookmatchPlanner({
                 <div className="fixed sm:absolute inset-x-3 sm:inset-x-auto top-16 sm:top-full sm:mt-1.5 sm:left-0 z-50 w-auto sm:w-96 max-w-[calc(100vw-1.5rem)] max-h-[75vh] overflow-y-auto rounded-lg border border-sky-500/70 bg-slate-950 p-3 shadow-2xl space-y-3 text-xs">
                   <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
                     <span className="font-black text-sky-300">
-                      {tr('Floor Design, Bookmatch Style & Grid', 'فلور ڈیزائن، بک میچ سٹائل اور پیس')}
+                      {tr('Step 2 — Choose the Design', 'مرحلہ 2 — ڈیزائن چنیں')}
                     </span>
                     <button
                       type="button"
@@ -8873,7 +8967,7 @@ export function RoomFloorBookmatchPlanner({
                   <span>
                     {hasOuterBorder && designMode !== 'full_room_bookmatch'
                       ? tr(`Border ${effectiveOuterBorderIn}"`, `بارڈر ${effectiveOuterBorderIn}"`)
-                      : tr('Border', 'بارڈر')}
+                      : tr('Border (Edge)', 'بارڈر (کنارہ)')}
                   </span>
                   <ChevronDown className="h-3 w-3 opacity-80" />
                 </button>
@@ -8882,7 +8976,7 @@ export function RoomFloorBookmatchPlanner({
                   <div className="fixed sm:absolute inset-x-3 sm:inset-x-auto top-16 sm:top-full sm:mt-1.5 sm:left-0 z-50 w-auto sm:w-80 max-w-[calc(100vw-1.5rem)] max-h-[75vh] overflow-y-auto rounded-lg border border-emerald-500/70 bg-slate-950 p-3 shadow-2xl space-y-2.5 text-xs">
                     <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
                       <span className="font-black text-emerald-300">
-                        {tr('Outer Room Border Settings', 'آؤٹر بارڈر سیٹنگز')}
+                        {tr('Step 4 — Border (Edge)', 'مرحلہ 4 — بارڈر (کنارہ)')}
                       </span>
                       <div className="flex items-center gap-1">
                         <button
@@ -9101,8 +9195,8 @@ export function RoomFloorBookmatchPlanner({
                   </div>
                   <span>
                     {hasBrassPatti && designMode !== 'full_room_bookmatch'
-                      ? tr(`Brass ${brassTotalRft}ft`, `براس ${brassTotalRft}ft`)
-                      : tr('Brass', 'براس')}
+                      ? tr(`Brass Strip ${brassTotalRft}ft`, `براس پٹی ${brassTotalRft}ft`)
+                      : tr('Brass Strip', 'براس پٹی')}
                   </span>
                   <ChevronDown className="h-3 w-3 opacity-80" />
                 </button>
@@ -9198,8 +9292,8 @@ export function RoomFloorBookmatchPlanner({
                   </div>
                   <span>
                     {hasContrastPatti && designMode === 'center_bm_brass_patti_border'
-                      ? tr(`Strip ${effectiveContrastPattiIn}"`, `پٹی ${effectiveContrastPattiIn}"`)
-                      : tr('Strip', 'پٹی')}
+                      ? tr(`Colour Strip ${effectiveContrastPattiIn}"`, `رنگ پٹی ${effectiveContrastPattiIn}"`)
+                      : tr('Colour Strip', 'رنگ پٹی')}
                   </span>
                   <ChevronDown className="h-3 w-3 opacity-80" />
                 </button>

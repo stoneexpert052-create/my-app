@@ -46,6 +46,14 @@ interface CalculationContextType {
   removeRequirement: (id: number) => void;
   updateRequirement: (id: number, newProps: Partial<Requirement>) => void;
   clearRequirements: () => void;
+  // Assistant "open this calculator" signal: the voice assistant asks for a
+  // calculator to be opened on screen (navigate + fill). The order page
+  // listens and opens the calculator dialog — even when the page is already
+  // showing, where same-URL navigation is a no-op and the old once-only
+  // auto-open guard would otherwise never re-open it.
+  calculatorOpenRequest: { type: RequirementType; marbleId: string; at: number } | null;
+  requestOpenCalculator: (type: RequirementType, marbleId: string) => void;
+  clearCalculatorOpenRequest: () => void;
   
   customerInfo: CustomerInfo;
   setCustomerInfo: (newInfo: Partial<CustomerInfo>) => void;
@@ -248,7 +256,20 @@ export const CalculationProvider = ({ children }: { children: ReactNode }) => {
   const clearRequirements = useCallback(() => {
     setRequirements([]);
   }, []);
-  
+
+  // Last "open this calculator" request from the voice assistant (see the
+  // interface note above). Kept as state — not an event — so an order page
+  // that mounts after the navigation still sees it.
+  const [calculatorOpenRequest, setCalculatorOpenRequest] = useState<{
+    type: RequirementType;
+    marbleId: string;
+    at: number;
+  } | null>(null);
+  const requestOpenCalculator = useCallback((type: RequirementType, marbleId: string) => {
+    setCalculatorOpenRequest({ type, marbleId, at: Date.now() });
+  }, []);
+  const clearCalculatorOpenRequest = useCallback(() => setCalculatorOpenRequest(null), []);
+
   const value = {
     requirements,
     setRequirements,
@@ -258,6 +279,9 @@ export const CalculationProvider = ({ children }: { children: ReactNode }) => {
     removeRequirement,
     updateRequirement,
     clearRequirements,
+    calculatorOpenRequest,
+    requestOpenCalculator,
+    clearCalculatorOpenRequest,
     customerInfo,
     setCustomerInfo,
     selectedMarble,

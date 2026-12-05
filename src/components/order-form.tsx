@@ -1459,6 +1459,7 @@ export function OrderForm({
                                 <TableCell>{index + 1}</TableCell>
                                 <TableCell>
                                   <Input 
+                                    data-voice-field="width"
                                     type="text" 
                                     inputMode="decimal" 
                                     value={row.width} 
@@ -1469,6 +1470,7 @@ export function OrderForm({
                                 </TableCell>
                                 <TableCell>
                                   <Input 
+                                    data-voice-field="length"
                                     type="text" 
                                     inputMode="decimal" 
                                     value={row.length} 

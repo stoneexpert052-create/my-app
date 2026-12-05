@@ -5798,8 +5798,8 @@ export function CuttingOptimizerPro({
                     className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-xs font-bold text-slate-200 hover:border-amber-500/60 cursor-pointer"
                   >
                     {wizardShowFloor
-                      ? tr('Hide Floor Layout', 'فلور لے آؤٹ چھپائیں')
-                      : tr('Floor Layout (optional)', 'فلور لے آؤٹ (اختیاری)')}
+                      ? tr('Hide Floor Planner', 'فلور پلانر چھپائیں')
+                      : tr('Show Floor Planner (optional)', 'فلور پلانر دکھائیں (اختیاری)')}
                   </button>
                 )}
                 {/* One "Advanced" switch: the rare extras (machine settings,
@@ -6248,8 +6248,8 @@ export function CuttingOptimizerPro({
                 <span>🏛️</span>
                 <span>
                   {tr(
-                    '1. AutoCAD Floor Planner & Material Stock Studio',
-                    '1. آٹو کیڈ فلور پلانر اور اسٹاک سلیب اسٹوڈیو (ایک اسکرین)'
+                    '1. Floor Planner — Design the Room Floor',
+                    '1. فلور پلانر — کمرے کا فرش بنائیں'
                   )}
                 </span>
               </button>

@@ -266,7 +266,7 @@ export function SimpleCalculator({
           {/* Step 3: Length × Width & Direct Total Area */}
           <div data-guide-step="3" className="space-y-4 rounded-xl p-1 transition-all">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
+              <div data-voice-field="length" className="space-y-1.5">
                 <Label htmlFor="simple-length" className="text-sm sm:text-base font-extrabold">
                   {isUr ? `3A. لمبائی لکھیں (${unitShortLabel})` : `3A. Length (${unitShortLabel})`}
                 </Label>
@@ -279,7 +279,7 @@ export function SimpleCalculator({
                   inputMode="decimal"
                 />
               </div>
-              <div className="space-y-1.5">
+              <div data-voice-field="width" className="space-y-1.5">
                 <Label htmlFor="simple-width" className="text-sm sm:text-base font-extrabold">
                   {isUr ? `3B. چوڑائی لکھیں (${unitShortLabel})` : `3B. Width (${unitShortLabel})`}
                 </Label>

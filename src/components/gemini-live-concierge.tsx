@@ -318,7 +318,7 @@ export function GeminiLiveConcierge() {
   const pathname = usePathname() || '/';
   const router = useRouter();
   const { language, setLanguage } = useLanguage();
-  const { requirements, customerInfo, setCustomerInfo, updateRequirement, selectedMarble, costs } =
+  const { requirements, customerInfo, setCustomerInfo, updateRequirement, selectedMarble, costs, requestOpenCalculator } =
     useCalculation();
 
   const isInternalPortal = HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
@@ -405,6 +405,7 @@ export function GeminiLiveConcierge() {
   const customerInfoRef = useRef(customerInfo);
   const selectedMarbleRef = useRef(selectedMarble);
   const updateRequirementRef = useRef(updateRequirement);
+  const requestOpenCalculatorRef = useRef(requestOpenCalculator);
   const setCustomerInfoRef = useRef(setCustomerInfo);
   const costsRef = useRef(costs);
   // Last calculator fill_calculator opened by itself (calculator + marble),
@@ -439,7 +440,8 @@ export function GeminiLiveConcierge() {
   useEffect(() => {
     updateRequirementRef.current = updateRequirement;
     setCustomerInfoRef.current = setCustomerInfo;
-  }, [updateRequirement, setCustomerInfo]);
+    requestOpenCalculatorRef.current = requestOpenCalculator;
+  }, [updateRequirement, setCustomerInfo, requestOpenCalculator]);
 
   useEffect(() => {
     costsRef.current = costs;
@@ -1108,8 +1110,9 @@ export function GeminiLiveConcierge() {
       const app = snap.app;
 
       if (call.name === 'navigate_to_page') {
+        const routeKey = String(args.route || 'home');
         const resolved = resolveRoute(
-          String(args.route || 'home'),
+          routeKey,
           app,
           args.marbleId ? String(args.marbleId) : undefined,
           args.searchQuery ? String(args.searchQuery) : undefined,
@@ -1128,6 +1131,31 @@ export function GeminiLiveConcierge() {
           openLightbox: Boolean(args.openLightbox),
           shouldMinimizeDrawer: resolved.shouldMinimizeDrawer !== false,
         });
+        // DIRECT-INTO-CALCULATOR: the URL alone does not open the
+        // calculator — the order page only auto-opens it once per
+        // marble per session, and a same-URL router.push is a no-op, so
+        // a repeat "vanity bana do" left the customer on the order page
+        // staring at calculator buttons. Ask the order page to open the
+        // calculator dialog itself, on this marble.
+        const calcTypeForRoute: Record<string, string> = {
+          calculator_simple: 'simple',
+          calculator_floor: 'floor',
+          calculator_kitchen: 'kitchen',
+          calculator_vanity: 'vanity',
+          calculator_stairs: 'stairs',
+          calculator_window: 'window-sill',
+          calculator_labor: 'labor_quote',
+        };
+        const navCalcType = calcTypeForRoute[routeKey];
+        if (navCalcType) {
+          const m = resolved.url.match(/^\/order\/([^/?]+)/);
+          if (m) {
+            requestOpenCalculatorRef.current(
+              navCalcType as RequirementType,
+              decodeURIComponent(m[1])
+            );
+          }
+        }
         return { navigated: true, url: resolved.url, pageUrdu: resolved.labelUr, pageEnglish: resolved.labelEn };
       }
 
@@ -1441,6 +1469,18 @@ export function GeminiLiveConcierge() {
         const steps = typeof args.steps === 'number' ? args.steps : undefined;
         const prevDetails = ((req as any).details || {}) as Record<string, any>;
         const voiceFillAt = Date.now();
+        // Which fields this fill just changed — the order page flashes
+        // exactly these (data-voice-field) so the customer sees which
+        // button/field the told measurement went into.
+        const voiceFilledFields: string[] = [];
+        if (lengthFt !== undefined) voiceFilledFields.push('length');
+        if (widthFt !== undefined) voiceFilledFields.push('width');
+        if (areaSqFt !== undefined && lengthFt === undefined && widthFt === undefined) {
+          voiceFilledFields.push('length', 'width');
+        }
+        if (steps !== undefined) voiceFilledFields.push('steps');
+        if (sides.length > 0) voiceFilledFields.push('sides');
+        if (backsplash) voiceFilledFields.push('backsplash');
 
         // PER-PIECE VANITY GUARD: a ready-made fixed-price vanity must never be
         // multiplied by an area, and it cannot be re-sized in the calculator.
@@ -1534,6 +1574,7 @@ export function GeminiLiveConcierge() {
           ...(sides.length > 0 ? { sides } : {}),
           ...(backsplash ? { backsplash: true, backsplashSides } : {}),
           voiceFillAt,
+          voiceFilledFields,
           variantLabel: variantLabelText,
           pricingUnit: 'per_sqft',
         };
@@ -1669,6 +1710,16 @@ export function GeminiLiveConcierge() {
         details.grandTotal = total;
         details.total = total;
         updateRequirementRef.current(req.id, { details, total });
+        // Keep the calculator itself on screen while the size lands: if
+        // its dialog was closed (or never opened), the fill above only
+        // changes hidden data and the customer sees nothing change. Ask
+        // the order page to (re-)open this calculator on this marble.
+        if (reqAny.marbleId) {
+          requestOpenCalculatorRef.current(
+            calcType as RequirementType,
+            String(reqAny.marbleId)
+          );
+        }
         const quotationTotalPKR = requirementsRef.current.reduce(
           (sum, r) => sum + (r.id === req.id ? total : Number(r.total || 0)),
           0
@@ -1688,7 +1739,7 @@ export function GeminiLiveConcierge() {
           note:
             calcType === 'stairs'
               ? 'Size drawn on the stair diagram (treads only — riser/latak/edge extras are added by the stair calculator itself).'
-              : 'Filled into the open calculator quotation — the customer can see the running total on screen, and the size is drawn on the calculator diagram.',
+              : 'Filled into the calculator — it is open in front of the customer, the size is written in its fields and drawn on its diagram, and the running total is on screen.',
         };
       }
 

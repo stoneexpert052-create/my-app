@@ -2193,7 +2193,7 @@ export function StairDesigner({
             <div data-guide-step="2" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               {activeSegment.kind === 'steps' ? (
                 <>
-                  <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+                  <label data-voice-field="width" className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                     <span>{isUr ? 'چوڑائی' : 'Tread'}</span>
                     <Input
                       value={activeSegment.width}
@@ -2208,7 +2208,7 @@ export function StairDesigner({
                     />
                   </label>
 
-                  <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+                  <label data-voice-field="length" className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                     <span>{isUr ? 'لمبائی' : 'Len'}</span>
                     <Input
                       value={activeSegment.length}
@@ -2224,7 +2224,7 @@ export function StairDesigner({
                     <span className="text-[10px] text-slate-500">{unitText}</span>
                   </label>
 
-                  <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+                  <label data-voice-field="steps" className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                     <span>{isUr ? 'تعداد' : 'Qty'}</span>
                     <Input
                       value={activeSegment.quantity}

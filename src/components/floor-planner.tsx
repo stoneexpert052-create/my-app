@@ -222,6 +222,7 @@ export function FloorPlanner({
                   <div key={room.id} className="flex items-center gap-2">
                     <span className="text-sm font-medium w-20">Room {index + 1}:</span>
                     <Input
+                      data-voice-field="length"
                       value={room.length}
                       onChange={(e) => handleRoomChange(room.id, 'length', e.target.value)}
                       className="text-sm font-bold h-10"
@@ -230,6 +231,7 @@ export function FloorPlanner({
                     />
                     <span className="text-muted-foreground">x</span>
                     <Input
+                      data-voice-field="width"
                       value={room.width}
                       onChange={(e) => handleRoomChange(room.id, 'width', e.target.value)}
                       className="text-sm font-bold h-10"

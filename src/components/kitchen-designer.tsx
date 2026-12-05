@@ -634,7 +634,7 @@ export function KitchenDesigner({
           </div>
 
           {/* THE MAXIMIZED LIVE SVG BLUEPRINT */}
-          <div className="absolute inset-0 flex items-center justify-center px-[78px] sm:px-[104px] pt-6 pb-12">
+          <div data-voice-field="sides" className="absolute inset-0 flex items-center justify-center px-[78px] sm:px-[104px] pt-6 pb-12">
             <KitchenLayout
               layout={layout}
               dimensions={{ top: topPiece, left: leftPiece, right: rightPiece, islands }}
@@ -1012,7 +1012,7 @@ export function KitchenDesigner({
               {activePieceLabel}
             </span>
 
-            <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+            <label data-voice-field="length" className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
               <span>{isUr ? 'لمبائی' : 'L'}</span>
               <Input
                 value={activePiece?.length || ''}
@@ -1024,7 +1024,7 @@ export function KitchenDesigner({
               <span className="text-[10px] text-slate-500">{unitText}</span>
             </label>
 
-            <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+            <label data-voice-field="width" className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
               <span>{isUr ? 'چوڑائی' : 'W'}</span>
               <Input
                 value={activePiece?.width || ''}

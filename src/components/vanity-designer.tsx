@@ -987,6 +987,7 @@ export function VanityDesigner({
 
               {/* Backsplash (Wall Patti) Toggle */}
               <button
+                data-voice-field="backsplash"
                 type="button"
                 onClick={() =>
                   setActivePanel((p) => (p === 'backsplash' ? null : 'backsplash'))
@@ -1018,6 +1019,7 @@ export function VanityDesigner({
 
               {/* Lutak (Front/Side Apron) Toggle */}
               <button
+                data-voice-field="sides"
                 type="button"
                 onClick={() => setActivePanel((p) => (p === 'lutak' ? null : 'lutak'))}
                 className={cn(
@@ -1490,6 +1492,7 @@ export function VanityDesigner({
                   <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                     <span>{isUr ? 'لمبائی' : 'L'}</span>
                     <Input
+                      data-voice-field="length"
                       value={activeVanity.length}
                       onChange={(e) =>
                         updateVanity(activeVanity.id, {
@@ -1506,6 +1509,7 @@ export function VanityDesigner({
                   <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                     <span>{isUr ? 'چوڑائی' : 'W'}</span>
                     <Input
+                      data-voice-field="width"
                       value={activeVanity.width}
                       onChange={(e) =>
                         updateVanity(activeVanity.id, {
@@ -1526,6 +1530,7 @@ export function VanityDesigner({
                   <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                     <span>{isUr ? 'سائیڈ A' : 'Side A'}</span>
                     <Input
+                      data-voice-field="length"
                       value={activeVanity.lShapeSideA}
                       onChange={(e) =>
                         updateVanity(activeVanity.id, {
@@ -1552,6 +1557,7 @@ export function VanityDesigner({
                   <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                     <span>{isUr ? 'چوڑائی' : 'W'}</span>
                     <Input
+                      data-voice-field="width"
                       value={activeVanity.width}
                       onChange={(e) =>
                         updateVanity(activeVanity.id, {
@@ -1571,6 +1577,7 @@ export function VanityDesigner({
                   <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                     <span>{isUr ? 'لمبائی' : 'L'}</span>
                     <Input
+                      data-voice-field="length"
                       value={activeVanity.length}
                       onChange={(e) =>
                         updateVanity(activeVanity.id, {
@@ -1584,6 +1591,7 @@ export function VanityDesigner({
                   <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                     <span>{isUr ? 'چوڑائی' : 'W'}</span>
                     <Input
+                      data-voice-field="width"
                       value={activeVanity.width}
                       onChange={(e) =>
                         updateVanity(activeVanity.id, {

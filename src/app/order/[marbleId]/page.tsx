@@ -160,6 +160,11 @@ export default function OrderPage() {
   const directFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const directMobileCameraInputRef = React.useRef<HTMLInputElement | null>(null);
   const autoOpenedCalcKeyRef = React.useRef<string | null>(null);
+  // Last voice-fill flash, so a requirement update only flashes once.
+  const lastVoiceFlashAtRef = React.useRef<number>(0);
+  // Scrollable body of the open calculator dialog (the voice-fill
+  // highlight below searches inside it).
+  const calculatorBodyRef = React.useRef<HTMLDivElement | null>(null);
 
   const stopDirectCamera = useCallback(() => {
     if (directStreamRef.current) {
@@ -291,6 +296,8 @@ export default function OrderPage() {
     setSelectedMarble,
     selectedMarble,
     deliveryCost,
+    calculatorOpenRequest,
+    clearCalculatorOpenRequest,
   } = useCalculation();
 
   const { language } = useLanguage();
@@ -513,21 +520,113 @@ export default function OrderPage() {
     }
   }, [selectedMarble, currentVariant]);
 
+  // AUTO-OPEN (?calc=…): open the calculator itself — not just the order
+  // page — when the assistant navigates here. Two old faults are fixed
+  // here: (1) the once-only guard (autoOpenedCalcKeyRef) never reset, so
+  // after the first auto-open the same calculator could never auto-open
+  // again in this session and the customer only ever saw the order page
+  // with its calculator buttons; (2) re-running the effect created a
+  // DUPLICATE requirement. Now an existing requirement of this type on
+  // this marble is re-opened instead of duplicated, and the guard resets
+  // when the ?calc= param goes away.
   useEffect(() => {
     const calcType = searchParams.get('calc');
+    if (!calcType) {
+      autoOpenedCalcKeyRef.current = null;
+      return;
+    }
     if (calcType && selectedMarble && selectedMarble.id !== 'general-supplies-order' && currentVariant) {
       const autoKey = `${selectedMarble.id}:${calcType}`;
-      if (autoOpenedCalcKeyRef.current === autoKey) return;
       const validTypes: RequirementType[] = ['simple', 'floor', 'stairs', 'window-sill', 'kitchen', 'vanity', 'labor_quote'];
-      if (validTypes.includes(calcType as RequirementType)) {
+      if (!validTypes.includes(calcType as RequirementType)) return;
+      // Already have this calculator on this marble: open it on screen
+      // instead of adding a second blank one.
+      const existing = requirements.find(
+        (r) => r.type === (calcType as RequirementType) && r.marbleId === selectedMarble.id
+      );
+      if (existing) {
         autoOpenedCalcKeyRef.current = autoKey;
         const timer = setTimeout(() => {
-          handleAddNewRequirement(calcType as RequirementType);
+          setEditingRequirementId(existing.id);
         }, 150);
         return () => clearTimeout(timer);
       }
+      if (autoOpenedCalcKeyRef.current === autoKey) return;
+      autoOpenedCalcKeyRef.current = autoKey;
+      const timer = setTimeout(() => {
+        handleAddNewRequirement(calcType as RequirementType);
+      }, 150);
+      return () => clearTimeout(timer);
     }
   }, [searchParams, selectedMarble, currentVariant]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ASSISTANT OPEN REQUEST (calculatorOpenRequest): the voice assistant
+  // asked for a calculator while the customer is already on this order
+  // page — a same-URL router.push is a no-op there, so no page effect
+  // fires and the dialog stays shut. Honour the request here: open the
+  // matching requirement, or create it when this page's marble is ready.
+  // The request is cleared after handling so a later visit to another
+  // marble's page cannot re-fire it.
+  useEffect(() => {
+    if (!calculatorOpenRequest) return;
+    if (calculatorOpenRequest.marbleId !== marbleIdFromUrl) return;
+    const validTypes: RequirementType[] = ['simple', 'floor', 'stairs', 'window-sill', 'kitchen', 'vanity', 'labor_quote'];
+    if (!validTypes.includes(calculatorOpenRequest.type)) {
+      clearCalculatorOpenRequest();
+      return;
+    }
+    const existing = [...requirements]
+      .reverse()
+      .find((r) => r.type === calculatorOpenRequest.type && r.marbleId === calculatorOpenRequest.marbleId);
+    if (existing) {
+      setEditingRequirementId(existing.id);
+      clearCalculatorOpenRequest();
+      return;
+    }
+    if (selectedMarble && selectedMarble.id === calculatorOpenRequest.marbleId && currentVariant) {
+      autoOpenedCalcKeyRef.current = `${selectedMarble.id}:${calculatorOpenRequest.type}`;
+      handleAddNewRequirement(calculatorOpenRequest.type);
+      clearCalculatorOpenRequest();
+    }
+    // Otherwise the marble is still loading: the ?calc= auto-open effect
+    // above creates and opens it as soon as the marble arrives.
+  }, [calculatorOpenRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // VOICE-FILL HIGHLIGHT: when the assistant fills a told size, the
+  // calculator remounts with the new values — and the field that just
+  // changed flashes amber and scrolls into view, so the customer sees
+  // WHICH button/field the measurement went into and can do it
+  // themselves next time. The changed fields come from
+  // details.voiceFilledFields (set by fill_calculator); the matching
+  // inputs carry data-voice-field="length|width|steps|sides|backsplash".
+  useEffect(() => {
+    if (!editingRequirementId) return;
+    const req = requirements.find((r) => r.id === editingRequirementId);
+    const at = Number((req?.details as any)?.voiceFillAt || 0);
+    const fields = Array.isArray((req?.details as any)?.voiceFilledFields)
+      ? ((req?.details as any).voiceFilledFields as string[])
+      : [];
+    if (!at || at === lastVoiceFlashAtRef.current || fields.length === 0) return;
+    lastVoiceFlashAtRef.current = at;
+    const root = calculatorBodyRef.current;
+    if (!root) return;
+    const timer = window.setTimeout(() => {
+      const targets = fields
+        .map((f) => root.querySelector<HTMLElement>(`[data-voice-field~="${f}"]`))
+        .filter((el): el is HTMLElement => !!el);
+      if (targets.length === 0) return;
+      targets[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+      targets.forEach((el) => {
+        el.classList.add('ring-2', 'ring-amber-500', 'ring-offset-2', 'bg-amber-500/10');
+      });
+      window.setTimeout(() => {
+        targets.forEach((el) => {
+          el.classList.remove('ring-2', 'ring-amber-500', 'ring-offset-2', 'bg-amber-500/10');
+        });
+      }, 3000);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [requirements, editingRequirementId]);
 
   // BILL (voice assistant show_bill): when the URL carries ?showBill=1,
   // open the detailed Stone Expert bill in front and close any open
@@ -2177,7 +2276,7 @@ export default function OrderPage() {
                             stair / simple / floor / window-sill designers
                             only read initialState once at mount, and the
                             vanity / kitchen sync effects re-apply cleanly. */}
-                        <div key={`${editingRequirement.id}:${String(editingRequirement.details?.voiceFillAt || 0)}`} className={cn(
+                        <div ref={calculatorBodyRef} key={`${editingRequirement.id}:${String(editingRequirement.details?.voiceFillAt || 0)}`} className={cn(
                           "overflow-y-auto flex-grow space-y-4",
                           editingRequirement.type === 'cutting-optimizer' ? "p-0 bg-slate-950" : "px-4 sm:px-6 py-4"
                         )}>
