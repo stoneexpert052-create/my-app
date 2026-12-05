@@ -565,6 +565,43 @@ async function loadLiveAppSnapshot(
   return liveSnapshotInFlight;
 }
 
+// Products whose price is a FIXED per-piece price, never a per-sqft rate.
+// (Same list the order page already uses in src/app/order/[marbleId]/page.tsx.)
+const PER_PIECE_MATERIAL_TYPES = ['Vanity', 'Inlay', 'Antique'];
+
+function isPerPieceProduct(m: {
+  materialType?: string | null;
+  category?: string | null;
+}): boolean {
+  const t = (m?.materialType || '').trim();
+  const c = (m?.category || '').trim();
+  return PER_PIECE_MATERIAL_TYPES.includes(t) || PER_PIECE_MATERIAL_TYPES.includes(c);
+}
+
+// "Counters (24\" x 96\") (6-Sutar)" — the size + type that must travel with every rate.
+function variantLabel(v: {
+  size?: string | null;
+  thickness?: string | null;
+} | null | undefined): string {
+  if (!v) return 'Standard';
+  const size = (v.size || '').trim();
+  const thick = (v.thickness || '').trim();
+  if (size && thick) return `${size} (${thick})`;
+  return size || thick || 'Standard';
+}
+
+// One-line price text for one variant, always with its size + type + unit.
+function variantPriceLabel(
+  v: { size?: string | null; thickness?: string | null; price?: number | null } | null | undefined,
+  perPiece: boolean
+): string {
+  const price = Number(v?.price) || 0;
+  if (price <= 0) return `${variantLabel(v)} — price not listed`;
+  return perPiece
+    ? `Rs. ${price} per piece (fixed) — ${variantLabel(v)}`
+    : `Rs. ${price}/sqft — ${variantLabel(v)}`;
+}
+
 function buildFullAppSummary(snapshot: FullAppSnapshot): string {
   const visibleMarbles = (snapshot.marbles || []).filter((m) => !m.isHidden);
   const visibleFixings = (snapshot.fixingMaterials || []).filter((f) => !f.isHidden);
@@ -581,11 +618,28 @@ function buildFullAppSummary(snapshot: FullAppSnapshot): string {
     const prices = (m.variants || []).map((v) => Number(v.price) || 0).filter((p) => p > 0);
     const minP = prices.length ? Math.min(...prices) : 0;
     const maxP = prices.length ? Math.max(...prices) : 0;
-    const priceLabel = minP === maxP ? `Rs.${minP}` : `Rs.${minP}-${maxP}`;
+    // A rate is never quoted bare: per-piece items are fixed per piece (never
+    // per sqft), per-sqft items carry their size/type variant labels.
+    const perPiece = isPerPieceProduct(m);
+    const priceLabel =
+      minP <= 0
+        ? 'price not listed'
+        : perPiece
+          ? `Rs.${minP}${minP === maxP ? '' : `-${maxP}`} per piece (FIXED, never per sqft)`
+          : `Rs.${minP}${minP === maxP ? '' : `-${maxP}`}/sqft`;
+    const variantLabels = [
+      ...new Set(
+        (m.variants || [])
+          .map((v) => variantLabel(v))
+          .filter((l) => l && l !== 'Standard')
+      ),
+    ].join(', ');
     const saleTag = m.onSale ? ` [SALE ${m.discount || 0}%]` : '';
     const stockTag =
       m.stockStatus && m.stockStatus !== 'in_stock' ? ` [${m.stockStatus}]` : '';
-    byCategory[catKey].push(`${m.name}(id:${m.id},${m.origin || 'Local'},${priceLabel}${saleTag}${stockTag})`);
+    byCategory[catKey].push(
+      `${m.name}(id:${m.id},${m.origin || 'Local'},${priceLabel}${variantLabels ? ` [${variantLabels}]` : ''}${saleTag}${stockTag})`
+    );
   }
 
   const categoryLines = Object.entries(byCategory)
@@ -830,6 +884,11 @@ function searchCatalog(snapshot: FullAppSnapshot, query?: string, category?: str
       const prices = (m.variants || []).map((v) => Number(v.price) || 0).filter((p) => p > 0);
       const minPrice = prices.length ? Math.min(...prices) : 0;
       const maxPrice = prices.length ? Math.max(...prices) : 0;
+      // Fixed-price products (Vanity / Inlay / Antique) must never be labelled
+      // per sqft — their price is per piece. Every price carries its variant's
+      // size + type (counter vs slab, and which size) so a rate is never quoted alone.
+      const perPiece = isPerPieceProduct(m);
+      const firstPriced = (m.variants || []).find((v) => Number(v.price) > 0);
       return {
         id: m.id,
         name: m.name,
@@ -842,13 +901,21 @@ function searchCatalog(snapshot: FullAppSnapshot, query?: string, category?: str
         stockStatus: m.stockStatus || 'in_stock',
         onSale: Boolean(m.onSale),
         discountPercent: m.discount || 0,
-        priceRangePKR:
-          minPrice === maxPrice ? `Rs. ${minPrice}/sqft` : `Rs. ${minPrice}-${maxPrice}/sqft`,
+        isPerPiece: perPiece,
+        pricingUnit: perPiece ? 'per_piece' : 'per_sqft',
+        priceRangePKR: perPiece
+          ? `Rs. ${minPrice}${minPrice === maxPrice ? '' : `-${maxPrice}`} per piece (fixed price, NOT per sqft)`
+          : minPrice === maxPrice
+            ? `Rs. ${minPrice}/sqft`
+            : `Rs. ${minPrice}-${maxPrice}/sqft`,
+        priceLabel: firstPriced ? variantPriceLabel(firstPriced, perPiece) : 'price not listed',
         variants: (m.variants || []).slice(0, 6).map((v) => ({
           id: v.id,
           size: v.size,
           thickness: v.thickness,
           pricePerSqFt: v.price,
+          pricingUnit: perPiece ? 'per_piece' : 'per_sqft',
+          priceLabel: variantPriceLabel(v, perPiece),
         })),
       };
     });
@@ -1098,6 +1165,8 @@ function compareCatalogMaterials(
     variantLabel: string;
     estimatedTotalPKR: number;
     uses: string;
+    pricingUnit: 'per_sqft' | 'per_piece';
+    isPerPiece: boolean;
   }> = [];
 
   for (const rawQuery of materialNames || []) {
@@ -1116,6 +1185,8 @@ function compareCatalogMaterials(
     if (found && !items.some((x) => x.id === found.id)) {
       const firstVariant = (found.variants || [])[0];
       const rate = Number(firstVariant?.price) || 0;
+      // Fixed-price products are NEVER multiplied by area — the fixed price IS the total.
+      const perPiece = isPerPieceProduct(found);
       items.push({
         id: found.id,
         name: found.name,
@@ -1123,8 +1194,10 @@ function compareCatalogMaterials(
         origin: found.origin || 'Local',
         ratePerSqFt: rate,
         variantLabel: firstVariant ? `${firstVariant.size} (${firstVariant.thickness})` : 'Standard',
-        estimatedTotalPKR: Math.round(rate * effectiveArea),
+        estimatedTotalPKR: perPiece ? Math.round(rate) : Math.round(rate * effectiveArea),
         uses: found.uses || 'Flooring, Stairs & Counters',
+        pricingUnit: perPiece ? 'per_piece' : 'per_sqft',
+        isPerPiece: perPiece,
       });
     }
   }
@@ -1133,15 +1206,19 @@ function compareCatalogMaterials(
     const alt = visibleMarbles.find((m) => m.id !== items[0].id && (m.variants || []).length > 0);
     if (alt) {
       const v = alt.variants![0];
+      const altPerPiece = isPerPieceProduct(alt);
+      const altRate = Number(v.price) || 0;
       items.push({
         id: alt.id,
         name: alt.name,
         materialType: alt.materialType,
         origin: alt.origin || 'Local',
-        ratePerSqFt: Number(v.price) || 0,
+        ratePerSqFt: altRate,
         variantLabel: `${v.size} (${v.thickness})`,
-        estimatedTotalPKR: Math.round((Number(v.price) || 0) * effectiveArea),
+        estimatedTotalPKR: altPerPiece ? Math.round(altRate) : Math.round(altRate * effectiveArea),
         uses: alt.uses || 'Flooring, Stairs & Counters',
+        pricingUnit: altPerPiece ? 'per_piece' : 'per_sqft',
+        isPerPiece: altPerPiece,
       });
     }
   }

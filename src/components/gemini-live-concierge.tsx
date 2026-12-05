@@ -65,6 +65,8 @@ interface ComparisonCardItem {
   variantLabel: string;
   estimatedTotalPKR: number;
   uses: string;
+  pricingUnit?: 'per_sqft' | 'per_piece';
+  isPerPiece?: boolean;
 }
 
 interface ComparisonCardData {
@@ -316,7 +318,7 @@ export function GeminiLiveConcierge() {
   const pathname = usePathname() || '/';
   const router = useRouter();
   const { language, setLanguage } = useLanguage();
-  const { requirements, customerInfo, setCustomerInfo, updateRequirement, selectedMarble } =
+  const { requirements, customerInfo, setCustomerInfo, updateRequirement, selectedMarble, costs } =
     useCalculation();
 
   const isInternalPortal = HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
@@ -400,6 +402,7 @@ export function GeminiLiveConcierge() {
   const selectedMarbleRef = useRef(selectedMarble);
   const updateRequirementRef = useRef(updateRequirement);
   const setCustomerInfoRef = useRef(setCustomerInfo);
+  const costsRef = useRef(costs);
 
   useEffect(() => {
     transcriptsRef.current = transcripts;
@@ -430,6 +433,10 @@ export function GeminiLiveConcierge() {
     updateRequirementRef.current = updateRequirement;
     setCustomerInfoRef.current = setCustomerInfo;
   }, [updateRequirement, setCustomerInfo]);
+
+  useEffect(() => {
+    costsRef.current = costs;
+  }, [costs]);
 
   useEffect(() => {
     isMutedRef.current = isMuted;
@@ -1259,15 +1266,87 @@ export function GeminiLiveConcierge() {
             message: 'The calculator is not open yet — navigate to it first with navigate_to_page, then fill it.',
           };
         }
-        const rate = Number(
-          (req as any).variant?.price || (req as any).marble?.variants?.[0]?.price || 0
-        );
+        const reqAny = req as any;
+        const marble = reqAny.marble;
+        const variant = reqAny.variant || marble?.variants?.[0] || null;
+        const variantLabelText = variant
+          ? `${variant.size || ''}${variant.thickness ? ` (${variant.thickness})` : ''}`.trim() || 'Standard'
+          : 'Standard';
+        const rate = Number(variant?.price || marble?.variants?.[0]?.price || 0);
+        // Fixed-price products (Vanity / Inlay / Antique) are per piece, never per sqft.
+        const perPiece =
+          ['Vanity', 'Inlay', 'Antique'].includes((marble?.materialType || '').trim()) ||
+          Boolean(reqAny.details?.isPerPiece);
+        // The material the customer named must be the material in the calculator.
+        const askedMarbleId = typeof args.marbleId === 'string' ? args.marbleId.trim() : '';
+        if (askedMarbleId && reqAny.marbleId && askedMarbleId !== reqAny.marbleId) {
+          return {
+            ok: false,
+            error: 'WRONG_MATERIAL',
+            message: `The open calculator is on ${marble?.name || 'another marble'} (${variantLabelText}, Rs. ${rate}). The customer asked for a different material — navigate to that material's calculator first with navigate_to_page (calculator_${calcType} + that marbleId), then fill it. Never calculate with the wrong material.`,
+          };
+        }
+        // Sides / backsplash the customer named — these go INTO the calculator, not just into words.
+        const sides: string[] = Array.isArray(args.sides)
+          ? args.sides.map((s: any) => String(s).toLowerCase()).filter((s: string) => ['front', 'left', 'right'].includes(s))
+          : [];
+        const backsplash = args.backsplash === true;
+        const backsplashSides: string[] = Array.isArray(args.backsplashSides)
+          ? args.backsplashSides.map((s: any) => String(s).toLowerCase()).filter((s: string) => ['back', 'left', 'right'].includes(s))
+          : backsplash
+            ? ['back']
+            : [];
         const lengthFt = typeof args.lengthFt === 'number' ? args.lengthFt : undefined;
         const widthFt = typeof args.widthFt === 'number' ? args.widthFt : undefined;
         const areaSqFt = typeof args.areaSqFt === 'number' ? args.areaSqFt : undefined;
         const steps = typeof args.steps === 'number' ? args.steps : undefined;
         const prevDetails = ((req as any).details || {}) as Record<string, any>;
-        const finalSqFt =
+        const voiceFillAt = Date.now();
+
+        // PER-PIECE VANITY GUARD: a ready-made fixed-price vanity must never be
+        // multiplied by an area, and it cannot be re-sized in the calculator.
+        if (calcType === 'vanity' && perPiece) {
+          if ((lengthFt && lengthFt > 0) || (widthFt && widthFt > 0) || (areaSqFt && areaSqFt > 0)) {
+            return {
+              ok: false,
+              error: 'PER_PIECE_NOT_SIZED',
+              message: `This is a ready-made fixed-price vanity: ${marble?.name || 'Vanity'} — ${variantLabelText} — Rs. ${rate} per piece (fixed). A fixed-price vanity cannot be re-sized in the calculator and its price must never be multiplied by an area. Ask the customer which MARBLE the vanity should be made from, then open calculator_vanity on THAT marble and fill the size there.`,
+            };
+          }
+          const fixedTotal = Math.round(rate);
+          const fr = (costsRef.current as any)?.fixingRates?.counterSillCopingStairs;
+          const fixingRange = fr
+            ? `Rs. ${fr.min || 150}-${fr.max || 200}/sqft`
+            : 'Rs. 150-200/sqft';
+          const details = {
+            ...prevDetails,
+            isPerPiece: true,
+            quantity: 1,
+            pricePerPiece: rate,
+            finalSqFt: 0,
+            rate: 0,
+            materialCost: fixedTotal,
+            grandTotal: fixedTotal,
+            total: fixedTotal,
+            variantLabel: variantLabelText,
+            pricingUnit: 'per_piece',
+          };
+          updateRequirementRef.current(req.id, { details, total: fixedTotal });
+          return {
+            ok: true,
+            calculator: calcType,
+            perPiece: true,
+            pricingUnit: 'per_piece',
+            material: marble?.name,
+            variantLabel: variantLabelText,
+            fixedPricePKR: rate,
+            totalPKR: fixedTotal,
+            fixingLabourRangePKR: `${fixingRange} (counter/sill/stairs fixing labour, separate from the fixed price)`,
+            note: 'Fixed per-piece price shown as-is — NOT multiplied by any area. Fixing labour is a separate range.',
+          };
+        }
+
+        let finalSqFt =
           areaSqFt && areaSqFt > 0
             ? areaSqFt
             : lengthFt && lengthFt > 0 && widthFt && widthFt > 0
@@ -1285,20 +1364,95 @@ export function GeminiLiveConcierge() {
                 0
               )
             : 0);
-        const materialCost = Math.round(finalSqFt * rate);
-        const total = Math.round(materialCost + extras);
-        const details = {
+        const details: Record<string, any> = {
           ...prevDetails,
           ...(lengthFt !== undefined ? { lengthFt } : {}),
           ...(widthFt !== undefined ? { widthFt } : {}),
           ...(areaSqFt !== undefined ? { areaSqFt } : {}),
           ...(steps !== undefined ? { steps } : {}),
-          finalSqFt,
-          rate,
-          materialCost,
-          grandTotal: total,
-          total,
+          ...(sides.length > 0 ? { sides } : {}),
+          ...(backsplash ? { backsplash: true, backsplashSides } : {}),
+          voiceFillAt,
+          variantLabel: variantLabelText,
+          pricingUnit: 'per_sqft',
         };
+        // STAIRS: write the flight as a stair segment so the calculator's diagram
+        // draws the exact size the customer gave (length = step length / stair
+        // width, width = tread depth, quantity = steps). Provisional total is
+        // treads only — riser/latak/edge extras are added by the stair calculator.
+        if (calcType === 'stairs') {
+          const prevSeg = Array.isArray(prevDetails.stairSegments)
+            ? prevDetails.stairSegments.find((s: any) => s?.kind === 'steps')
+            : null;
+          const segLen = lengthFt ? String(Math.round(lengthFt * 12)) : prevSeg?.length || '42';
+          const segWid = widthFt ? String(Math.round(widthFt * 12)) : prevSeg?.width || '12';
+          const segQty = steps ? String(Math.round(steps)) : prevSeg?.quantity || '8';
+          const onSide = (side: string) => sides.includes(side);
+          details.stairSegments = [
+            {
+              id: Date.now(),
+              kind: 'steps',
+              length: segLen,
+              width: segWid,
+              quantity: segQty,
+              edges: { front: true, back: false, left: onSide('left'), right: onSide('right') },
+              latak: {
+                front: onSide('front'),
+                back: false,
+                left: onSide('left'),
+                right: onSide('right'),
+                height: '2',
+              },
+              riser: {
+                enabled: true,
+                height: '6.125',
+                length: '',
+                quantity: '',
+                hasSkirting: false,
+                skirtingType: 'one-sided',
+                skirtingLength: '',
+              },
+            },
+          ];
+          details.selectedUnit = 'inches';
+          const treadSqFt = (Number(segLen) * Number(segWid) * Number(segQty)) / 144;
+          const wastagePct = Number((costsRef.current as any)?.wastagePercentage || 15) / 100;
+          finalSqFt = Math.round((treadSqFt * (1 + wastagePct)) * 100) / 100;
+        }
+        // KITCHEN: write the top piece so the calculator's diagram draws the exact
+        // size the customer gave, and put the named sides on as edges.
+        if (calcType === 'kitchen') {
+          const unit = prevDetails.selectedUnit || 'inches';
+          const toUnit = (ft: number) => {
+            const inches = ft * 12;
+            if (unit === 'feet') return Number(ft.toFixed(1)).toString();
+            if (unit === 'cm') return Number((inches * 2.54).toFixed(1)).toString();
+            if (unit === 'mm') return Number((inches * 25.4).toFixed(1)).toString();
+            return String(Math.round(inches));
+          };
+          const prevTop = prevDetails.topPiece || { length: '120', width: '24', cutouts: [] };
+          details.topPiece = {
+            ...prevTop,
+            ...(lengthFt !== undefined ? { length: toUnit(lengthFt) } : {}),
+            ...(widthFt !== undefined ? { width: toUnit(widthFt) } : {}),
+          };
+          details.selectedUnit = unit;
+          if (sides.length > 0) {
+            details.selectedEdges = {
+              ...(prevDetails.selectedEdges || {}),
+              ...(sides.includes('front') ? { top_front: true } : {}),
+              ...(sides.includes('left') ? { top_left: true } : {}),
+              ...(sides.includes('right') ? { top_right: true } : {}),
+            };
+          }
+        }
+        const materialCost = Math.round(finalSqFt * rate);
+        const total = Math.round(materialCost + extras);
+        details.finalSqFt = finalSqFt;
+        details.rate = rate;
+        details.materialCost = materialCost;
+        details.grandTotal = total;
+        details.total = total;
         updateRequirementRef.current(req.id, { details, total });
         const quotationTotalPKR = requirementsRef.current.reduce(
           (sum, r) => sum + (r.id === req.id ? total : Number(r.total || 0)),
@@ -1309,9 +1463,17 @@ export function GeminiLiveConcierge() {
           calculator: calcType,
           filled: { lengthFt, widthFt, areaSqFt, steps, finalSqFt },
           ratePKR: rate,
+          variantLabel: variantLabelText,
+          pricingUnit: 'per_sqft',
+          material: marble?.name,
+          sidesApplied: sides,
+          backsplashApplied: backsplash ? backsplashSides : [],
           totalPKR: total,
           quotationTotalPKR,
-          note: 'Filled into the open calculator quotation — the customer can see the running total on screen.',
+          note:
+            calcType === 'stairs'
+              ? 'Size drawn on the stair diagram (treads only — riser/latak/edge extras are added by the stair calculator itself).'
+              : 'Filled into the open calculator quotation — the customer can see the running total on screen, and the size is drawn on the calculator diagram.',
         };
       }
 
@@ -2411,9 +2573,13 @@ export function GeminiLiveConcierge() {
                     <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-400">
                       <Scale className="h-3.5 w-3.5" />
                       <span>
-                        {isUr
-                          ? `قیمتوں کا موازنہ (${activeComparison.areaSqFt} Sq.Ft)`
-                          : `Price Comparison (${activeComparison.areaSqFt} Sq.Ft)`}
+                        {activeComparison.items.every((i) => i.isPerPiece)
+                          ? isUr
+                            ? 'قیمتوں کا موازنہ (فی پیس — فکسڈ)'
+                            : 'Price Comparison (per piece — fixed)'
+                          : isUr
+                            ? `قیمتوں کا موازنہ (${activeComparison.areaSqFt} Sq.Ft)`
+                            : `Price Comparison (${activeComparison.areaSqFt} Sq.Ft)`}
                       </span>
                     </div>
                     <button
@@ -2433,7 +2599,10 @@ export function GeminiLiveConcierge() {
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white truncate">{item.name}</div>
                           <div className="text-[10px] text-slate-400 truncate">
-                            {item.origin} • {item.materialType} • Rs. {item.ratePerSqFt}/sqft
+                            {item.origin} • {item.materialType} • {item.variantLabel} •{' '}
+                            {item.isPerPiece
+                              ? `Rs. ${item.ratePerSqFt}/pc (fixed)`
+                              : `Rs. ${item.ratePerSqFt}/sqft`}
                           </div>
                         </div>
                         <div className="text-right shrink-0 flex flex-col items-end gap-0.5">

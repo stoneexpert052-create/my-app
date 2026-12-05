@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import type { Marble, MarbleVariant } from '@/lib/types';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
@@ -413,6 +413,12 @@ export function VanityDesigner({
     });
   };
 
+  // A ready-made Vanity / Inlay / Antique product has a FIXED per-piece price —
+  // its price must never be multiplied by an area, whatever size is typed in.
+  const isPerPieceMarble = ['Vanity', 'Inlay', 'Antique'].includes(
+    (marble?.materialType || '').trim()
+  );
+
   const calculations = useMemo(() => {
     let grandTotal = 0;
     let totalFinalSqFt = 0;
@@ -583,7 +589,10 @@ export function VanityDesigner({
 
       const wastage = totalSqFt * ((costs.wastagePercentage || 15) / 100);
       const finalSqFt = totalSqFt + wastage;
-      const materialCost = finalSqFt * (selectedVariant.price ?? 0);
+      // Fixed per-piece price: one vanity = one fixed price, never × area.
+      const materialCost = isPerPieceMarble
+        ? (selectedVariant.price ?? 0)
+        : finalSqFt * (selectedVariant.price ?? 0);
       const edgeCost = (edgeLengthIn / 12) * profile.price;
       const sinkCost = sinks.length * (costs.sinkCutCost || 3000);
       const jointProfile = edgeProfiles[jointType];
@@ -625,7 +634,73 @@ export function VanityDesigner({
     costs.sinkCutCost,
     selectedUnit,
     getInches,
+    isPerPieceMarble,
   ]);
+
+  // VOICE FILL: when the voice assistant fills a size / sides / backsplash into
+  // this calculator (via fill_calculator), apply it to the first vanity row so
+  // the customer sees it in the designer and the diagram — the designer
+  // otherwise only reads initialState once and would ignore the voice fill.
+  // Guarded by a signature so each voice fill applies once and a later manual
+  // edit (or a re-open after save) is never overwritten.
+  const voiceFillSigRef = useRef('');
+  useEffect(() => {
+    const s = (initialState || {}) as Record<string, any>;
+    const lf = s.lengthFt;
+    const wf = s.widthFt;
+    const sides: string[] | undefined = s.sides;
+    const backsplash: boolean | undefined = s.backsplash;
+    const backsplashSides: string[] | undefined = s.backsplashSides;
+    const vAt = s.voiceFillAt;
+    if (
+      lf === undefined &&
+      wf === undefined &&
+      !sides &&
+      backsplash === undefined &&
+      vAt === undefined
+    ) {
+      return;
+    }
+    const sig = JSON.stringify({ lf, wf, sides, backsplash, backsplashSides, vAt });
+    if (sig === voiceFillSigRef.current) return;
+    voiceFillSigRef.current = sig;
+    setVanities((prev) => {
+      const toStr = (ft: number) =>
+        Number(convertUnitValue(ft * 12, 'inches', selectedUnit).toFixed(1)).toString();
+      const base = prev[0] ?? createNewVanity('Vanity 1');
+      const next: VanityState = { ...base };
+      if (typeof lf === 'number' && lf > 0) next.length = toStr(lf);
+      if (typeof wf === 'number' && wf > 0) next.width = toStr(wf);
+      if (Array.isArray(sides) && sides.length > 0) {
+        const lutak = { ...next.lutak };
+        const edges = { ...next.selectedEdges };
+        if (sides.includes('front')) {
+          lutak.front = true;
+          edges.straight_front = true;
+        }
+        if (sides.includes('left')) {
+          lutak.left = true;
+          edges.straight_left = true;
+        }
+        if (sides.includes('right')) {
+          lutak.right = true;
+          edges.straight_right = true;
+        }
+        next.lutak = lutak;
+        next.selectedEdges = edges;
+      }
+      if (backsplash === true) {
+        const bs = { ...next.backsplash, back: true };
+        (backsplashSides || ['back']).forEach((sd) => {
+          if (sd === 'left') bs.left = true;
+          if (sd === 'right') bs.right = true;
+          if (sd === 'back') bs.back = true;
+        });
+        next.backsplash = bs;
+      }
+      return prev.length === 0 ? [next] : [next, ...prev.slice(1)];
+    });
+  }, [initialState, selectedUnit, convertUnitValue]);
 
   const handleSave = () => {
     const vanitiesWithCalculations = calculations.vanityCalculations.map((vc) => ({ ...vc }));

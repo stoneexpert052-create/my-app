@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import type { Marble, MarbleVariant } from '@/lib/types';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -142,6 +142,39 @@ export function KitchenDesigner({
   const [activePieceId, setActivePieceId] = useState<'top' | 'left' | 'right' | number>('top');
   const [activeCutoutId, setActiveCutoutId] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState(1);
+
+  // VOICE FILL: when the voice assistant fills a size / sides into this
+  // calculator (via fill_calculator), apply the top piece + edges so the
+  // customer sees the told size drawn on the diagram — the designer otherwise
+  // only reads initialState once and would ignore the voice fill. Guarded by
+  // a signature so each voice fill applies once and a later manual edit (or a
+  // re-open after save) is never overwritten.
+  const voiceFillSigRef = useRef('');
+  useEffect(() => {
+    const s = (initialState || {}) as Record<string, any>;
+    const tp = s.topPiece as { length?: string; width?: string; cutouts?: any[] } | undefined;
+    const edges = s.selectedEdges as Record<string, boolean> | undefined;
+    const vAt = s.voiceFillAt;
+    if (!tp && !edges && vAt === undefined) return;
+    const sig = JSON.stringify({
+      tp: tp ? { l: tp.length, w: tp.width } : null,
+      edges,
+      vAt,
+    });
+    if (sig === voiceFillSigRef.current) return;
+    voiceFillSigRef.current = sig;
+    if (tp) {
+      setTopPiece((prev) => ({
+        ...prev,
+        ...(tp.length !== undefined ? { length: tp.length } : {}),
+        ...(tp.width !== undefined ? { width: tp.width } : {}),
+        ...(Array.isArray(tp.cutouts) ? { cutouts: tp.cutouts } : {}),
+      }));
+    }
+    if (edges) {
+      setSelectedEdges((prev) => ({ ...prev, ...edges }));
+    }
+  }, [initialState]);
 
   const handleUnitChange = useCallback(
     (toUnit: 'inches' | 'feet' | 'cm' | 'mm') => {

@@ -124,6 +124,43 @@ export function toSeoThumbUrl(rawUrl: string | undefined, name: string, id: stri
   return `/api/stone-image/stone-expert-${slug}.jpg?${params.toString()}`;
 }
 
+// Products whose price is a FIXED per-piece price, never a per-sqft rate.
+// (Same list the order page already uses in src/app/order/[marbleId]/page.tsx.)
+export const PER_PIECE_MATERIAL_TYPES = ['Vanity', 'Inlay', 'Antique'];
+
+export function isPerPieceProduct(m: {
+  materialType?: string | null;
+  category?: string | null;
+}): boolean {
+  const t = (m?.materialType || '').trim();
+  const c = (m?.category || '').trim();
+  return PER_PIECE_MATERIAL_TYPES.includes(t) || PER_PIECE_MATERIAL_TYPES.includes(c);
+}
+
+// "Counters (24\" x 96\") (6-Sutar)" — the size + type that must travel with every rate.
+export function variantLabel(v: {
+  size?: string | null;
+  thickness?: string | null;
+} | null | undefined): string {
+  if (!v) return 'Standard';
+  const size = (v.size || '').trim();
+  const thick = (v.thickness || '').trim();
+  if (size && thick) return `${size} (${thick})`;
+  return size || thick || 'Standard';
+}
+
+// One-line price text for one variant, always with its size + type + unit.
+export function variantPriceLabel(
+  v: { size?: string | null; thickness?: string | null; price?: number | null } | null | undefined,
+  perPiece: boolean
+): string {
+  const price = Number(v?.price) || 0;
+  if (price <= 0) return `${variantLabel(v)} — price not listed`;
+  return perPiece
+    ? `Rs. ${price} per piece (fixed) — ${variantLabel(v)}`
+    : `Rs. ${price}/sqft — ${variantLabel(v)}`;
+}
+
 export function buildFullAppSummary(snapshot: FullAppSnapshot): string {
   const visibleMarbles = (snapshot.marbles || []).filter((m) => !m.isHidden);
   const visibleFixings = (snapshot.fixingMaterials || []).filter((f) => !f.isHidden);
@@ -140,11 +177,28 @@ export function buildFullAppSummary(snapshot: FullAppSnapshot): string {
     const prices = (m.variants || []).map((v) => Number(v.price) || 0).filter((p) => p > 0);
     const minP = prices.length ? Math.min(...prices) : 0;
     const maxP = prices.length ? Math.max(...prices) : 0;
-    const priceLabel = minP === maxP ? `Rs.${minP}` : `Rs.${minP}-${maxP}`;
+    // A rate is never quoted bare: per-piece items are fixed per piece (never
+    // per sqft), per-sqft items carry their size/type variant labels.
+    const perPiece = isPerPieceProduct(m);
+    const priceLabel =
+      minP <= 0
+        ? 'price not listed'
+        : perPiece
+          ? `Rs.${minP}${minP === maxP ? '' : `-${maxP}`} per piece (FIXED, never per sqft)`
+          : `Rs.${minP}${minP === maxP ? '' : `-${maxP}`}/sqft`;
+    const variantLabels = [
+      ...new Set(
+        (m.variants || [])
+          .map((v) => variantLabel(v))
+          .filter((l) => l && l !== 'Standard')
+      ),
+    ].join(', ');
     const saleTag = m.onSale ? ` [SALE ${m.discount || 0}%]` : '';
     const stockTag =
       m.stockStatus && m.stockStatus !== 'in_stock' ? ` [${m.stockStatus}]` : '';
-    byCategory[catKey].push(`${m.name}(id:${m.id},${m.origin || 'Local'},${priceLabel}${saleTag}${stockTag})`);
+    byCategory[catKey].push(
+      `${m.name}(id:${m.id},${m.origin || 'Local'},${priceLabel}${variantLabels ? ` [${variantLabels}]` : ''}${saleTag}${stockTag})`
+    );
   }
 
   const categoryLines = Object.entries(byCategory)
@@ -268,6 +322,11 @@ export function searchCatalog(snapshot: FullAppSnapshot, query?: string, categor
       const prices = (m.variants || []).map((v) => Number(v.price) || 0).filter((p) => p > 0);
       const minPrice = prices.length ? Math.min(...prices) : 0;
       const maxPrice = prices.length ? Math.max(...prices) : 0;
+      // Fixed-price products (Vanity / Inlay / Antique) must never be labelled
+      // per sqft — their price is per piece. Every price carries its variant's
+      // size + type (counter vs slab, and which size) so a rate is never quoted alone.
+      const perPiece = isPerPieceProduct(m);
+      const firstPriced = (m.variants || []).find((v) => Number(v.price) > 0);
       return {
         id: m.id,
         name: m.name,
@@ -280,13 +339,21 @@ export function searchCatalog(snapshot: FullAppSnapshot, query?: string, categor
         stockStatus: m.stockStatus || 'in_stock',
         onSale: Boolean(m.onSale),
         discountPercent: m.discount || 0,
-        priceRangePKR:
-          minPrice === maxPrice ? `Rs. ${minPrice}/sqft` : `Rs. ${minPrice}-${maxPrice}/sqft`,
+        isPerPiece: perPiece,
+        pricingUnit: perPiece ? 'per_piece' : 'per_sqft',
+        priceRangePKR: perPiece
+          ? `Rs. ${minPrice}${minPrice === maxPrice ? '' : `-${maxPrice}`} per piece (fixed price, NOT per sqft)`
+          : minPrice === maxPrice
+            ? `Rs. ${minPrice}/sqft`
+            : `Rs. ${minPrice}-${maxPrice}/sqft`,
+        priceLabel: firstPriced ? variantPriceLabel(firstPriced, perPiece) : 'price not listed',
         variants: (m.variants || []).slice(0, 6).map((v) => ({
           id: v.id,
           size: v.size,
           thickness: v.thickness,
           pricePerSqFt: v.price,
+          pricingUnit: perPiece ? 'per_piece' : 'per_sqft',
+          priceLabel: variantPriceLabel(v, perPiece),
         })),
       };
     });
@@ -522,6 +589,8 @@ export function compareCatalogMaterials(
     variantLabel: string;
     estimatedTotalPKR: number;
     uses: string;
+    pricingUnit: 'per_sqft' | 'per_piece';
+    isPerPiece: boolean;
   }> = [];
 
   for (const rawQuery of materialNames || []) {
@@ -540,6 +609,8 @@ export function compareCatalogMaterials(
     if (found && !items.some((x) => x.id === found.id)) {
       const firstVariant = (found.variants || [])[0];
       const rate = Number(firstVariant?.price) || 0;
+      // Fixed-price products are NEVER multiplied by area — the fixed price IS the total.
+      const perPiece = isPerPieceProduct(found);
       items.push({
         id: found.id,
         name: found.name,
@@ -547,8 +618,10 @@ export function compareCatalogMaterials(
         origin: found.origin || 'Local',
         ratePerSqFt: rate,
         variantLabel: firstVariant ? `${firstVariant.size} (${firstVariant.thickness})` : 'Standard',
-        estimatedTotalPKR: Math.round(rate * effectiveArea),
+        estimatedTotalPKR: perPiece ? Math.round(rate) : Math.round(rate * effectiveArea),
         uses: found.uses || 'Flooring, Stairs & Counters',
+        pricingUnit: perPiece ? 'per_piece' : 'per_sqft',
+        isPerPiece: perPiece,
       });
     }
   }
@@ -557,15 +630,19 @@ export function compareCatalogMaterials(
     const alt = visibleMarbles.find((m) => m.id !== items[0].id && (m.variants || []).length > 0);
     if (alt) {
       const v = alt.variants![0];
+      const altPerPiece = isPerPieceProduct(alt);
+      const altRate = Number(v.price) || 0;
       items.push({
         id: alt.id,
         name: alt.name,
         materialType: alt.materialType,
         origin: alt.origin || 'Local',
-        ratePerSqFt: Number(v.price) || 0,
+        ratePerSqFt: altRate,
         variantLabel: `${v.size} (${v.thickness})`,
-        estimatedTotalPKR: Math.round((Number(v.price) || 0) * effectiveArea),
+        estimatedTotalPKR: altPerPiece ? Math.round(altRate) : Math.round(altRate * effectiveArea),
         uses: alt.uses || 'Flooring, Stairs & Counters',
+        pricingUnit: altPerPiece ? 'per_piece' : 'per_sqft',
+        isPerPiece: altPerPiece,
       });
     }
   }
@@ -1050,7 +1127,7 @@ export const trackOrderTool: FunctionDeclaration = {
 export const fillCalculatorTool: FunctionDeclaration = {
   name: 'fill_calculator',
   description:
-    'Fills the calculator the customer is looking at with a measurement they just answered (length, width, area, or number of steps), so the quotation and running total update visibly on screen in front of them. Call AFTER navigating to the matching calculator, once per answered question — never before the calculator is open.',
+    'Fills the calculator the customer is looking at with a measurement they just answered (length, width, area, or number of steps), so the quotation and running total update visibly on screen in front of them — and the size is drawn on the calculator diagram. Call AFTER navigating to the matching calculator, once per answered question — never before the calculator is open.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -1061,11 +1138,13 @@ export const fillCalculatorTool: FunctionDeclaration = {
       },
       lengthFt: {
         type: Type.NUMBER,
-        description: 'Length the customer gave, in feet.',
+        description:
+          'Length the customer gave, in feet. For stairs this is the step length (stair width); for kitchen/vanity it is the counter length.',
       },
       widthFt: {
         type: Type.NUMBER,
-        description: 'Width the customer gave, in feet.',
+        description:
+          'Width the customer gave, in feet. For stairs this is the tread depth; for kitchen/vanity it is the counter depth.',
       },
       areaSqFt: {
         type: Type.NUMBER,
@@ -1074,6 +1153,28 @@ export const fillCalculatorTool: FunctionDeclaration = {
       steps: {
         type: Type.NUMBER,
         description: 'Number of stair steps (stairs calculator only).',
+      },
+      marbleId: {
+        type: Type.STRING,
+        description:
+          'Id of the material the customer named. Pass it whenever the customer named a material, so the calculator is checked against it — if the open calculator is on a different material, fill is refused and you must navigate to the right material first.',
+      },
+      sides: {
+        type: Type.ARRAY,
+        description:
+          'Sides the customer named, as an array like ["front"] or ["front", "left"]. The calculator itself puts the lutak/edge on exactly those sides. Values: front, left, right.',
+        items: { type: Type.STRING },
+      },
+      backsplash: {
+        type: Type.BOOLEAN,
+        description:
+          'True when the customer asked for a backsplash (vanity only). The calculator itself adds the backsplash — never just say it in words.',
+      },
+      backsplashSides: {
+        type: Type.ARRAY,
+        description:
+          'Which sides the backsplash goes on, e.g. ["back"] or ["back", "left"]. Defaults to ["back"] when backsplash is true and no side was named. Values: back, left, right.',
+        items: { type: Type.STRING },
       },
     },
     required: ['calculator'],
@@ -1149,6 +1250,20 @@ GUIDED CALCULATOR MODE (kitchen, stairs, pantry, flooring):
 - After EACH answer, call \`fill_calculator\` with that measurement so the quotation and running total fill visibly on screen in front of the customer. The calculator keeps working in the background while the customer watches it.
 - Keep the calculator on screen the whole time — do NOT navigate away in the middle of a calculation. After each answer, read the running total aloud (e.g. "اب تک آپ کا حساب PKR ... بن رہا ہے").
 - Measurements may come in feet or inches (1 foot = 12 inches) — convert carefully and confirm the number back to the customer before filling it.
+
+RATE RULE — NEVER QUOTE A RATE ALONE (size + type + unit, every time):
+- Every rate you speak must carry its variant: size + thickness + unit. Say e.g. "Ziarat Whait — Counter 24 inch (6-Sutar) — Rs. 1,200 per sqft" or "Gangsaw Slab (6-Sutar) — Rs. 1,800 per sqft". Counter and slab are DIFFERENT sizes with DIFFERENT rates — always say which one the rate is for (counter ke andar se ya slab ke andar se). One material has 3–4 variants; never give a bare number.
+- A ready-made Vanity / Inlay / Antique item is a FIXED per-piece price (e.g. "Rs. 70,000 per piece") — never call it a per-sqft rate and never multiply it by an area.
+- If a variant has no size/thickness in the data, say "size not listed" and ask — never invent a size or a rate.
+
+VANITY PRICING RULE:
+- Ready-made fixed-price vanity: quote its fixed price as-is. It must NOT go through the per-sqft calculator.
+- Custom-size vanity: open calculator_vanity on the MARBLE the vanity will be made from (not on the vanity product), fill length/width, total = marble rate × area + edge/sink/lutak extras. Counter-slab fixing labour (6-sutar) is Rs. 150–200/sqft — quote it as its own separate range. There is NO separate vanity-making rate in the app — never invent one; if the customer asks, say the shop will confirm the making charges on WhatsApp.
+
+SIDES, BACKSPLASH & MATERIAL — PUT THEM IN THE CALCULATOR, NOT JUST IN WORDS:
+- When the customer names a side (front / left / right), pass sides: ["front"] (etc.) to fill_calculator so the calculator itself puts the lutak/edge on that side. When they say backsplash, pass backsplash: true (and backsplashSides if they name a side) so the calculator itself adds the backsplash. Never only say it — it must be visible in the calculator.
+- Whatever size the customer gives, fill it (lengthFt/widthFt/steps) so the calculator's diagram draws that exact size. For stairs: length = step length (stair width), width = tread depth, steps = number of steps — confirm the numbers back before filling.
+- Whatever material the customer names, use THAT material: if the open calculator is on a different marble, navigate to that marble's calculator first (navigate_to_page calculator_* with that marbleId), then fill. Pass marbleId to fill_calculator whenever the customer named a material. Never calculate with a different material than the one the customer named.
 
 PURCHASE & BILL — PERMISSION FIRST (never skip):
 - If the customer wants to buy: first ask "کیا آپ خریدنا چاہتے ہیں؟" and continue ONLY if they say yes.

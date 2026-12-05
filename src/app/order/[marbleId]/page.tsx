@@ -2087,7 +2087,18 @@ export default function OrderPage() {
                                   )}
                                   <div>
                                       <DialogTitle className="text-base">{requirementOptions.find(o => o.value === editingRequirement.type)?.label}</DialogTitle>
-                                      <DialogDescription className="text-xs">{(editingRequirement.marble as any)?.nameWithNum || editingRequirement.marble!.name}</DialogDescription>
+                                      <DialogDescription className="text-xs">
+                                        {(editingRequirement.marble as any)?.nameWithNum || editingRequirement.marble!.name}
+                                        {editingRequirement.variant
+                                          ? ` — ${editingRequirement.variant.size || ''}${editingRequirement.variant.thickness ? ` (${editingRequirement.variant.thickness})` : ''} · ${
+                                              ['Vanity', 'Inlay', 'Antique'].includes(
+                                                (editingRequirement.marble?.materialType || '').trim()
+                                              ) || editingRequirement.details?.isPerPiece
+                                                ? `Rs. ${editingRequirement.variant.price ?? ''} per piece (fixed)`
+                                                : `Rs. ${editingRequirement.variant.price ?? ''}/sqft`
+                                            }`
+                                          : ''}
+                                      </DialogDescription>
                                   </div>
                               </div>
                               <Button
