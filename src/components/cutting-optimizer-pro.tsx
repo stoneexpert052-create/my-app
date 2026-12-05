@@ -2540,6 +2540,17 @@ export function CuttingOptimizerPro({
   const [wizardJobForm, setWizardJobForm] = useState<
     'stairs' | 'kitchen' | 'vanity' | 'window_sill' | 'floor' | null
   >(null);
+  // Sir's spec (2026-12-05 evening): STOCK FIRST — the first portion is
+  // stock, before cutting. 'new' = add a new stock lot, 'old' = pick from
+  // stock already added / available. Null = not chosen yet.
+  const [stockChoice, setStockChoice] = useState<'new' | 'old' | null>(null);
+  // Which saved stock lot is currently loaded in the optimizer — shown as
+  // a chip in Step 2, and changing it swaps the side slab too.
+  const [activeStockId, setActiveStockId] = useState<string | null>(null);
+  // Sir's spec (2026-12-05 evening): PIECES-ONLY MODE — make pieces
+  // without putting any slab in; only piece diagrams appear, one after
+  // another, with size and count for each piece.
+  const [piecesOnlyMode, setPiecesOnlyMode] = useState<boolean>(false);
   const [wizardShowAdvanced, setWizardShowAdvanced] = useState<boolean>(false);
   // Sir's spec (2026-12-05): photo mode — one photo for all slabs, or a
   // separate photo per slab. Default 'one' = today's behaviour (the master
@@ -2652,6 +2663,24 @@ export function CuttingOptimizerPro({
     }
     return { slabs, sqft };
   }, [savedStockList]);
+  // The stock lot currently in use — by id when loaded/saved through
+  // this screen, otherwise matched by lot + material name.
+  const activeStock = useMemo(
+    () =>
+      savedStockList.find((st) => st.id === activeStockId) ||
+      savedStockList.find(
+        (st) =>
+          !!st.lotId &&
+          !!slabConfig.lotId &&
+          st.lotId === slabConfig.lotId &&
+          st.materialName === slabConfig.materialName
+      ) ||
+      null,
+    [savedStockList, activeStockId, slabConfig.lotId, slabConfig.materialName]
+  );
+  // "Next" gate: normally a real slab + pieces are needed; in pieces-only
+  // mode only pieces are needed — no slab is required.
+  const canContinue = piecesReady && (piecesOnlyMode || slabReady);
   const [isStockManagerOpen, setIsStockManagerOpen] = useState<boolean>(false);
   const [stockFilterType, setStockFilterType] = useState<'all' | 'full_slab_lot' | 'usable_offcut'>('all');
   const [stockSearchQuery, setStockSearchQuery] = useState<string>('');
@@ -3396,6 +3425,9 @@ export function CuttingOptimizerPro({
       savedAt: nowStr,
     };
 
+    // Sir's spec (2026-12-05): this saved lot is now the stock in use.
+    setActiveStockId(newItem.id);
+    setStockChoice('new');
     setSavedStockList((prev) => {
       if (existingIdx >= 0) {
         const updated = [...prev];
@@ -3469,6 +3501,10 @@ export function CuttingOptimizerPro({
     if (item.notes) setStockNotesInput(item.notes);
     setActiveSlabIndex(0);
     setIsStockManagerOpen(false);
+    // Sir's spec (2026-12-05): this loaded lot is now the stock in use —
+    // the side slab (photo + size) changes with it.
+    setActiveStockId(item.id);
+    setStockChoice('old');
     toast({
       title: tr(
         `Loaded Stock into Optimizer: ${item.materialName} (${item.width}×${item.length} ${item.unit})`,
@@ -5887,7 +5923,7 @@ export function CuttingOptimizerPro({
                 <button
                   key={s.n}
                   type="button"
-                  disabled={s.n > 1 && !(slabReady && piecesReady)}
+                  disabled={s.n > 1 && !canContinue}
                   onClick={() => setWizardStep(s.n)}
                   className={`px-3 py-1.5 rounded-lg border text-xs font-extrabold transition-all cursor-pointer ${
                     wizardStep === s.n
@@ -5934,7 +5970,7 @@ export function CuttingOptimizerPro({
                 {wizardStep < 3 && (
                   <button
                     type="button"
-                    disabled={!(slabReady && piecesReady)}
+                    disabled={!canContinue}
                     onClick={() => setWizardStep((wizardStep + 1) as 1 | 2 | 3)}
                     className="px-4 py-1.5 rounded-lg border border-emerald-300 bg-emerald-600 text-xs font-extrabold text-white shadow cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
@@ -6068,16 +6104,189 @@ export function CuttingOptimizerPro({
                 <span>{tr('PKR / R.Ft', 'روپے / فٹ')}</span>
               </label>
             </div>
-            {wizardStep === 1 && !(slabReady && piecesReady) && (
+            {wizardStep === 1 && !canContinue && (
               <div className="px-3 pb-2 text-[11px] text-amber-300">
                 {tr(
-                  'Fill in the slab material, size and rate, and add at least one cut piece to continue.',
-                  'آگے بڑھنے کے لیے سلیب کا مٹیریل، سائز اور ریٹ لکھیں اور کم از کم ایک کٹ پیس شامل کریں۔'
+                  piecesOnlyMode
+                    ? 'Add at least one cut piece to continue — no slab is needed in pieces-only mode.'
+                    : 'Fill in the slab material, size and rate, and add at least one cut piece to continue.',
+                  piecesOnlyMode
+                    ? 'آگے بڑھنے کے لیے کم از کم ایک کٹ پیس شامل کریں — صرف پیس والے موڈ میں سلیب کی ضرورت نہیں۔'
+                    : 'آگے بڑھنے کے لیے سلیب کا مٹیریل، سائز اور ریٹ لکھیں اور کم از کم ایک کٹ پیس شامل کریں۔'
                 )}
               </div>
             )}
           </div>
         )}
+
+      {/* Sir's spec (2026-12-05 evening): STOCK FIRST — the first portion
+          is stock, before cutting. Two clear choices: add a NEW stock lot,
+          or pick from the OLD / AVAILABLE stock already added. After
+          adding or picking, go down into the cutting optimizer below. */}
+      {wizardMode && wizardStep === 1 && (
+        <div className="mb-3 rounded-xl border-2 border-amber-500/60 bg-slate-900 text-white shadow-lg overflow-hidden print:hidden">
+          <div className="px-3 py-2 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-extrabold text-amber-300">
+              {tr('📦 1. First — choose the stock:', '📦 1۔ پہلے اسٹاک چنیں:')}
+            </span>
+            <span className="text-[11px] font-bold text-emerald-200">
+              {tr(
+                `Stock on hand: ${stockTotals.slabs} slabs · ${stockTotals.sqft.toFixed(1)} sq.ft`,
+                `دستیاب اسٹاک: ${stockTotals.slabs} سلیبیں · ${stockTotals.sqft.toFixed(1)} مربع فٹ`
+              )}
+            </span>
+            {activeStock && (
+              <span className="text-[11px] font-extrabold text-white bg-emerald-600/40 border border-emerald-400/60 rounded px-2 py-0.5">
+                {tr(
+                  `In use: ${activeStock.materialName} (${activeStock.width}"×${activeStock.length}" · ${activeStock.quantity} slabs)`,
+                  `اس وقت چنا ہوا: ${activeStock.materialName} (${activeStock.width}″×${activeStock.length}″ · ${activeStock.quantity} سلیب)`
+                )}
+              </span>
+            )}
+          </div>
+          <div className="p-2.5 space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setStockChoice('new')}
+                className={`rounded-lg border-2 p-3 text-start cursor-pointer transition-all ${
+                  stockChoice === 'new'
+                    ? 'bg-emerald-600 border-emerald-300 shadow'
+                    : 'bg-slate-950 border-slate-700 hover:border-emerald-500/60'
+                }`}
+              >
+                <span className="text-sm font-extrabold block">
+                  {tr('➕ Add New Stock', '➕ نیا اسٹاک شامل کریں')}
+                </span>
+                <span className="text-[11px] font-bold text-slate-300 block mt-0.5">
+                  {tr(
+                    'Photo + material name + slab size + how many slabs',
+                    'فوٹو + مٹیریل کا نام + سلیب کا سائز + کتنی سلیبیں'
+                  )}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStockChoice('old')}
+                className={`rounded-lg border-2 p-3 text-start cursor-pointer transition-all ${
+                  stockChoice === 'old'
+                    ? 'bg-sky-600 border-sky-300 shadow'
+                    : 'bg-slate-950 border-slate-700 hover:border-sky-500/60'
+                }`}
+              >
+                <span className="text-sm font-extrabold block">
+                  {tr('📦 Old / Available Stock', '📦 پرانا / دستیاب اسٹاک')}
+                </span>
+                <span className="text-[11px] font-bold text-slate-300 block mt-0.5">
+                  {tr(
+                    `Use the stock already added — ${savedStockList.length} lots available`,
+                    `پہلے سے شامل اسٹاک استعمال کریں — ${savedStockList.length} لاٹیں دستیاب ہیں`
+                  )}
+                </span>
+              </button>
+            </div>
+
+            {stockChoice === 'new' && (
+              <div className="rounded-lg border border-emerald-500/50 bg-emerald-950/30 px-3 py-2 space-y-1.5">
+                <div className="text-[11px] font-bold text-emerald-200">
+                  {tr(
+                    'Write the slab photo, material name, size, quantity and rate in the sidebar below, then save it here:',
+                    'نیچے سائیڈ بار میں سلیب کی فوٹو، مٹیریل کا نام، سائز، تعداد اور ریٹ لکھیں، پھر یہاں سے محفوظ کریں:'
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSaveCurrentSlabToStock(false)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  {tr('💾 Save this new stock', '💾 یہ نیا اسٹاک محفوظ کریں')}
+                </button>
+              </div>
+            )}
+
+            {stockChoice === 'old' && (
+              <div className="space-y-1.5 max-h-56 overflow-y-auto pe-1">
+                {savedStockList.length === 0 && (
+                  <div className="text-[11px] font-bold text-amber-300">
+                    {tr(
+                      'No old stock yet — add a new stock first.',
+                      'ابھی کوئی پرانا اسٹاک نہیں ہے — پہلے نیا اسٹاک شامل کریں۔'
+                    )}
+                  </div>
+                )}
+                {savedStockList.map((st) => (
+                  <div
+                    key={st.id}
+                    className={`rounded-lg border px-2.5 py-2 flex flex-wrap items-center gap-2 ${
+                      activeStock?.id === st.id
+                        ? 'border-emerald-400 bg-emerald-950/40'
+                        : 'border-slate-700 bg-slate-950'
+                    }`}
+                  >
+                    <span className="text-[11px] font-extrabold text-white">
+                      {st.category === 'usable_offcut' ? '♻ ' : '🪨 '}
+                      {st.materialName}
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-300 font-mono">
+                      {st.width}&quot;×{st.length}&quot; · {st.quantity}{' '}
+                      {tr('slabs', 'سلیب')} ·{' '}
+                      {(((st.width || 0) * (st.length || 0) * (st.quantity || 0)) / 144).toFixed(1)}{' '}
+                      {tr('sq.ft', 'مربع فٹ')}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-400">{st.locationRack}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleLoadStockItemIntoOptimizer(st)}
+                      className={`ms-auto px-2.5 py-1 rounded text-[11px] font-extrabold cursor-pointer ${
+                        activeStock?.id === st.id
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-sky-600 hover:bg-sky-500 text-white'
+                      }`}
+                    >
+                      {activeStock?.id === st.id
+                        ? tr('✅ In use', '✅ استعمال میں ہے')
+                        : tr('Use this stock', 'یہ اسٹاک چنیں')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPiecesOnlyMode((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs font-extrabold cursor-pointer ${
+                  piecesOnlyMode
+                    ? 'bg-purple-600 border-purple-300 text-white shadow'
+                    : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-purple-500/60'
+                }`}
+              >
+                {piecesOnlyMode
+                  ? tr('🧩 Pieces only: ON — tap for slab mode', '🧩 صرف پیس: آن — سلیب والا موڈ کھولیں')
+                  : tr('🧩 Make pieces only (no slab)', '🧩 صرف پیس بنائیں (بغیر سلیب)')}
+              </button>
+              {piecesOnlyMode && (
+                <span className="text-[11px] font-bold text-purple-300">
+                  {tr(
+                    'No slab needed — only piece diagrams will be made. Add at least one cut piece to continue.',
+                    'سلیب کی ضرورت نہیں — صرف پیس کے ڈایاگرام بنیں گے۔ آگے بڑھنے کے لیے کم از کم ایک کٹ پیس شامل کریں۔'
+                  )}
+                </span>
+              )}
+              {activeStock && (
+                <button
+                  type="button"
+                  onClick={() => setStockChoice('old')}
+                  className="px-2.5 py-1.5 rounded-lg border border-amber-500/60 bg-amber-500/15 text-amber-300 text-xs font-extrabold cursor-pointer"
+                >
+                  {tr('🔄 Change Stock', '🔄 اسٹاک بدلیں')}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Dedicated Top Fullscreen Control Bar when Fullscreen Mode is Active */}
       {isFullscreen && (
@@ -8449,6 +8658,66 @@ export function CuttingOptimizerPro({
                 </div>
               </div>
               <div className="p-2.5 space-y-2.5">
+                {/* Sir's spec (2026-12-05): WHICH STOCK IS IN USE + CHANGE
+                    STOCK, inside the optimizer. Changing it loads that
+                    stock's photo + size, so the slab on the side changes
+                    too — it is clear we are switching between stocks. */}
+                <div className="rounded-lg border border-amber-500/50 bg-slate-950 px-2.5 py-2 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-extrabold text-amber-300">
+                    {tr('🪨 Stock in use:', '🪨 اس وقت کا اسٹاک:')}
+                  </span>
+                  <span className="text-[11px] font-bold text-white">
+                    {piecesOnlyMode
+                      ? tr('Pieces only — no slab', 'صرف پیس — کوئی سلیب نہیں')
+                      : activeStock
+                      ? `${activeStock.materialName} (${activeStock.width}"×${activeStock.length}" · ${activeStock.quantity} ${tr('slabs', 'سلیب')})`
+                      : slabConfig.materialName
+                      ? `${slabConfig.materialName} (${slabConfig.width}"×${slabConfig.length}")`
+                      : tr('No stock chosen yet', 'ابھی کوئی اسٹاک نہیں چنا')}
+                  </span>
+                  <select
+                    value={activeStock?.id || ''}
+                    onChange={(e) => {
+                      const found = savedStockList.find((st) => st.id === e.target.value);
+                      if (found) handleLoadStockItemIntoOptimizer(found);
+                    }}
+                    className="h-7 rounded bg-slate-900 border border-amber-500/50 text-white text-[11px] font-bold px-2 cursor-pointer"
+                    title={tr('Pick another stock — the side slab changes with it', 'دوسرا اسٹاک چنیں — سائیڈ والی سلیب بھی بدل جائے گی')}
+                  >
+                    <option value="">
+                      {tr('Change stock…', 'اسٹاک بدلیں…')}
+                    </option>
+                    {savedStockList.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.materialName} ({st.width}×{st.length} · {st.quantity})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStockChoice('old');
+                      setWizardStep(1);
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-amber-500/60 bg-amber-500/15 text-amber-300 text-[11px] font-extrabold cursor-pointer"
+                  >
+                    {tr('🔄 Change Stock', '🔄 اسٹاک بدلیں')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPiecesOnlyMode((v) => !v)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
+                      piecesOnlyMode
+                        ? 'bg-purple-600 border-purple-300 text-white shadow'
+                        : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-purple-500/60'
+                    }`}
+                  >
+                    {piecesOnlyMode
+                      ? tr('🧩 Pieces only: ON', '🧩 صرف پیس: آن')
+                      : tr('🧩 Pieces only (no slab)', '🧩 صرف پیس بنائیں (بغیر سلیب)')}
+                  </button>
+                </div>
+
                 {/* Job buttons — one job at a time, like the app calculators. */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
@@ -8710,6 +8979,17 @@ export function CuttingOptimizerPro({
                     once, showing where each piece is cut from. ---- */}
                 {wizardJobForm && wizardJobForm !== 'stairs' && (
                   <div className="space-y-2">
+                    {/* Sir's spec (2026-12-05): flooring shows the ROOM —
+                        the room planner above opens with the job, book-match
+                        or without book-match, like the app's own calculators. */}
+                    {wizardJobForm === 'floor' && (
+                      <div className="rounded-lg border border-sky-500/50 bg-sky-950/30 px-3 py-2 text-[11px] font-bold text-sky-200">
+                        {tr(
+                          '🗺️ Flooring: the room planner is open above — write the room size, choose book-match or without book-match, and the cut pieces appear live in the diagram below.',
+                          '🗺️ فرش: اوپر کمرے کا پلانر کھلا ہے — کمرے کا سائز لکھیں، بک میچ یا بغیر بک میچ چنیں، اور کٹے ہوئے پیس نیچے ڈایاگرام میں دکھائی دیں گے۔'
+                        )}
+                      </div>
+                    )}
                     {wizardJobParts.map((pt) => (
                       <div
                         key={pt.id}
@@ -8858,6 +9138,88 @@ export function CuttingOptimizerPro({
                     )}
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* Sir's spec (2026-12-05 evening): PIECES-ONLY MODE — no slab
+              is put in. Only piece diagrams keep appearing, one after
+              another: this size piece, this many pieces. Each card is one
+              piece's own diagram, drawn live from the sizes typed above. */}
+          {wizardMode && wizardStep === 2 && piecesOnlyMode && (
+            <div className="rounded-xl border-2 border-purple-500/60 bg-slate-900 text-white shadow-lg overflow-hidden print:hidden">
+              <div className="px-3 py-2 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-extrabold text-purple-300">
+                  {tr(
+                    '🧩 Pieces only — piece diagrams (no slab):',
+                    '🧩 صرف پیس — پیسوں کے ڈایاگرام (بغیر سلیب):'
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleAddPart}
+                  className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-extrabold cursor-pointer"
+                >
+                  {tr('➕ Add a piece', '➕ پیس شامل کریں')}
+                </button>
+                <span className="text-[11px] font-bold text-slate-300 ms-auto">
+                  {tr(
+                    `Total pieces: ${parts.reduce((n, p) => n + (p.quantity || 0), 0)}`,
+                    `کل پیس: ${parts.reduce((n, p) => n + (p.quantity || 0), 0)}`
+                  )}
+                </span>
+              </div>
+              <div className="p-2.5 space-y-2">
+                {parts.length === 0 && (
+                  <div className="text-[11px] font-bold text-amber-300">
+                    {tr(
+                      'No pieces yet — tap "Add a piece" above, or open a job (stairs / kitchen / vanity) and write the sizes.',
+                      'ابھی کوئی پیس نہیں ہے — اوپر "پیس شامل کریں" دبائیں، یا کوئی کام (سیڑھی / کچن / وینٹی) کھول کر سائز لکھیں۔'
+                    )}
+                  </div>
+                )}
+                {parts.map((pt) => {
+                  const maxLen = Math.max(...parts.map((p) => p.length || 1), 1);
+                  const wPct = Math.max(18, Math.min(100, ((pt.length || 0) / maxLen) * 100));
+                  return (
+                    <div
+                      key={pt.id}
+                      className="rounded-lg border border-slate-700 bg-slate-950 p-2.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold text-white">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: pt.color }}
+                        />
+                        <span>{pt.label}</span>
+                        <span className="text-slate-400 font-mono">
+                          {pt.width}&quot;×{pt.length}&quot;
+                        </span>
+                        <span className="text-purple-300">
+                          × {pt.quantity} {tr('pieces', 'پیس')}
+                        </span>
+                      </div>
+                      <div
+                        className="mt-2 h-11 rounded border-2 flex items-center justify-center overflow-hidden"
+                        style={{
+                          width: `${wPct}%`,
+                          backgroundColor: `${pt.color}33`,
+                          borderColor: pt.color,
+                        }}
+                      >
+                        <span className="text-[11px] font-extrabold text-white drop-shadow px-1 text-center">
+                          {pt.width}&quot; × {pt.length}&quot; × {pt.quantity}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[10px] font-bold text-slate-400">
+                        {tr(
+                          `This size piece: ${pt.width}" wide × ${pt.length}" long — ${pt.quantity} pieces`,
+                          `یہ سائز کا پیس: ${pt.width} انچ چوڑا × ${pt.length} انچ لمبا — ${pt.quantity} پیس`
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -9066,7 +9428,15 @@ export function CuttingOptimizerPro({
           )}
 
           {/* Main Workspace Card */}
-          <div className="rounded-lg border border-slate-800 bg-slate-900 text-white overflow-hidden">
+          {/* Sir's spec (2026-12-05): in pieces-only mode the slab diagram
+              card is hidden — only the piece diagrams above are shown. */}
+          <div
+            className={
+              wizardMode && wizardStep === 2 && piecesOnlyMode
+                ? 'hidden'
+                : 'rounded-lg border border-slate-800 bg-slate-900 text-white overflow-hidden'
+            }
+          >
             {/* CONTEXTUAL VIEW SWITCHER (کوئی ڈبل بٹن نہیں — صرف منتخب موڈ کے ضروری بٹن) */}
             <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 border-b border-slate-800 bg-slate-950 print:hidden">
               <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-lg bg-slate-900 border border-slate-800">
