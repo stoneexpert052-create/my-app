@@ -7,6 +7,7 @@ import {
   deleteServerFixingMaterial,
   isSafeImageUrl,
 } from '@/lib/server-catalog-store';
+import { verifyAdminRequest } from '@/lib/server-admin-auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,6 +28,12 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  // This endpoint rewrites the live server catalog overrides — admin only.
+  // The GET read path stays public (the public site reads the store).
+  const adminEmail = await verifyAdminRequest(req);
+  if (!adminEmail) {
+    return NextResponse.json({ error: 'Unauthorized: admin sign-in required' }, { status: 401 });
+  }
   try {
     const body = await req.json();
     const action = typeof body?.action === 'string' ? body.action : '';

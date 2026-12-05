@@ -1,62 +1,52 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Explicit collection rules for the ERP systems
-    match /marbles/{id} {
-      allow read, write: if true;
-    }
-    
-    match /fixing_materials/{id} {
-      allow read, write: if true;
-    }
-    
-    match /service_providers/{id} {
-      allow read, write: if true;
-    }
-    
-    match /rates/{id} {
-      allow read, write: if true;
-    }
-    
-    match /orders/{id} {
-      allow read, write: if true;
-    }
-    
-    match /searches/{id} {
-      allow read, write: if true;
-    }
-    
-    match /config/{id} {
-      allow read, write: if true;
-    }
-    
-    match /size_formats/{id} {
-      allow read, write: if true;
+
+    // Admin = signed in with Google as stoneexpert052@gmail.com, the Gmail
+    // the Stone Expert app is built on. Only the admin may change data.
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'stoneexpert052@gmail.com';
     }
 
-    match /representatives/{id} {
-      allow read, write: if true;
-    }
+    // Public read everywhere — everyone can still read the catalogue,
+    // prices, orders and settings. (No public write anywhere by default:
+    // the old catch-all `allow read, write: if true` is gone.)
+    match /{document=**} { allow read: if true; }
 
-    match /representative_jobs/{id} {
-      allow read, write: if true;
-    }
+    // ---- Admin-only writes: catalogue, prices, config, people ----
+    match /marbles/{id} { allow write: if isAdmin(); }
+    match /fixing_materials/{id} { allow write: if isAdmin(); }
+    match /config/{id} { allow write: if isAdmin(); }
+    match /settings/{id} { allow write: if isAdmin(); }
+    match /rates/{id} { allow write: if isAdmin(); }
+    match /price_history/{id} { allow write: if isAdmin(); }
+    match /partner_companies/{id} { allow write: if isAdmin(); }
+    match /size_formats/{id} { allow write: if isAdmin(); }
+    match /representatives/{id} { allow write: if isAdmin(); }
+    match /labor_quotations/{id} { allow write: if isAdmin(); }
+    // service_providers: admin-only now that /expert/[id] is gated to the
+    // admin's Google sign-in (provider docs carry no email/PIN of their own).
+    match /service_providers/{id} { allow write: if isAdmin(); }
 
-    match /site_visit_photos/{id} {
-      allow read, write: if true;
-    }
+    // ---- Public create, admin update/delete (unauthenticated flows) ----
+    // Orders, searches, forms and supplier submissions keep working
+    // without sign-in; only the admin may change or delete them afterwards.
+    match /orders/{id} { allow create: if true; allow update, delete: if isAdmin(); }
+    match /searches/{id} { allow create: if true; allow update, delete: if isAdmin(); }
+    match /build_home_requests/{id} { allow create: if true; allow update, delete: if isAdmin(); }
+    match /renovation_inquiries/{id} { allow create: if true; allow update, delete: if isAdmin(); }
+    match /supplier_proposals/{id} { allow create: if true; allow update, delete: if isAdmin(); }
+    match /supplier_rate_requests/{id} { allow create: if true; allow update, delete: if isAdmin(); }
+    match /supplier_applications/{id} { allow create: if true; allow update, delete: if isAdmin(); }
 
-    match /supplier_rate_photos/{id} {
-      allow read, write: if true;
-    }
-
-    match /price_history/{id} {
-      allow read, write: if true;
-    }
-    
-    // Catch-all fallback rule to ensure absolute continuous availability
-    match /{document=**} {
-      allow read, write: if true;
-    }
+    // ---- PIN-gated portals (supplier / representative) ----
+    // These portals are PIN-gated inside the app, not by Firebase Auth
+    // (rules cannot verify a PIN), so their writes stay public by design.
+    // Only the admin may delete them.
+    match /suppliers/{id} { allow create, update: if true; allow delete: if isAdmin(); }
+    match /supplier_rate_photos/{id} { allow create, update, delete: if true; }
+    match /representative_jobs/{id} { allow create, update: if true; allow delete: if isAdmin(); }
+    match /site_visit_photos/{id} { allow create, update, delete: if true; }
   }
 }

@@ -7,7 +7,7 @@ import Image from 'next/image';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { Button } from '@/components/ui/button';
-import { Pencil, PlusCircle, ChevronDown, Save, ArrowLeft, MapPin, Loader2, Send, X, Gem, Truck, Globe, Info, CheckCircle2, Wrench, Package, LayoutGrid, Eye, Calculator, Share2, ArrowRight, Maximize2, Minimize2, ArrowUp, ArrowDown, ArrowUpToLine, ArrowDownToLine, Trash2, Settings, Plus, Scale, Search, Check, Scissors, Upload, Camera, RotateCw } from 'lucide-react';
+import { Pencil, PlusCircle, ChevronDown, Save, ArrowLeft, MapPin, Loader2, Send, X, Gem, Truck, Globe, Info, CheckCircle2, Wrench, Package, LayoutGrid, Eye, Calculator, Share2, ArrowRight, Maximize2, Minimize2, ArrowUp, ArrowDown, ArrowUpToLine, ArrowDownToLine, Trash2, Settings, Plus, Scale, Search, Check, Scissors, Upload, Camera, RotateCw, FileText } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import type { Marble, MarbleVariant, Requirement, RequirementType, Customer, Order, FixingMaterial } from '@/lib/types';
 import { marbles as initialMarbles, materialTypes, fixingMaterialCategories, sizeOptions, thicknessOptions } from '@/lib/data';
@@ -55,6 +55,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useLanguage } from '@/context/language-context';
 import { cn } from '@/lib/utils';
 import RequirementCard from '@/components/requirement-card';
+import { StoneExpertBill } from '@/components/stone-expert-bill';
 import {
   CalculatorVoiceGuide,
   type GuidedCalculatorType,
@@ -295,6 +296,8 @@ export default function OrderPage() {
   const { language } = useLanguage();
   
   const [isCustomerDialogOpen, setIsCustomerDialogOpen] = useState(false);
+  const [isBillDialogOpen, setIsBillDialogOpen] = useState(false);
+  const billAutoOpenedRef = React.useRef(false);
   const [isFixingMaterialDialogOpen, setIsFixingMaterialDialogOpen] = useState(false);
   const [isSuccessDialogOpen, setIsSuccessDialogOpen] = useState(false);
   const [lastPlacedOrder, setLastPlacedOrder] = useState<Order | null>(null);
@@ -525,6 +528,19 @@ export default function OrderPage() {
       }
     }
   }, [searchParams, selectedMarble, currentVariant]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // BILL (voice assistant show_bill): when the URL carries ?showBill=1,
+  // open the detailed Stone Expert bill in front and close any open
+  // calculator, so the bill is what the customer sees. Runs once per page
+  // load so closing the bill does not re-open it.
+  useEffect(() => {
+    if (searchParams.get('showBill') === '1' && requirements.length > 0 && !billAutoOpenedRef.current) {
+      billAutoOpenedRef.current = true;
+      setEditingRequirementId(null);
+      setIsCalculatorFullScreen(false);
+      setIsBillDialogOpen(true);
+    }
+  }, [searchParams, requirements.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
   const handleShareLocation = () => {
@@ -1895,6 +1911,13 @@ export default function OrderPage() {
                           )}
                         
                           {requirements.length > 0 && (
+                            <Button variant="outline" onClick={() => setIsBillDialogOpen(true)} className="w-full" size="lg">
+                                <FileText className="mr-2 h-4 w-4" />
+                                {language === 'ur' ? 'تفصیلی بل دیکھیں' : 'View Detailed Bill'}
+                            </Button>
+                          )}
+
+                          {requirements.length > 0 && (
                             <Button onClick={handlePlaceOrder} className="w-full" size="lg" disabled={isPlacingOrder}>
                                 {isPlacingOrder ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4"/>}
                                 {searchParams.get('orderId') ? `Update Order (PKR ${grandTotal.toLocaleString()})` : `Place Order (PKR ${grandTotal.toLocaleString()})`}
@@ -1906,6 +1929,32 @@ export default function OrderPage() {
           </div>
         </div>
       </main>
+
+        {/* Detailed Stone Expert bill — the same shared design on every calculator */}
+        <Dialog open={isBillDialogOpen} onOpenChange={setIsBillDialogOpen}>
+            <DialogContent className="sm:max-w-3xl max-h-[90vh] flex flex-col p-0">
+                <DialogHeader className="p-6 pb-2 print-hidden">
+                    <DialogTitle className="text-2xl">{language === 'ur' ? 'تفصیلی بل' : 'Detailed Bill'}</DialogTitle>
+                    <DialogDescription>{language === 'ur' ? 'سٹون ایکسپرٹ کا تفصیلی بل — تمام تفصیل، لیبر اور ڈیلیوری کے ساتھ' : 'Stone Expert detailed bill — with full detail, labour and delivery'}</DialogDescription>
+                </DialogHeader>
+                <ScrollArea className="flex-1 px-6 pb-6">
+                    <StoneExpertBill
+                        name={customerInfo.name || ''}
+                        phone={customerInfo.phone || ''}
+                        address={customerInfo.address || ''}
+                        details={quotationNumber}
+                        date={currentDate || new Date().toLocaleDateString('en-GB')}
+                        requirements={requirements}
+                        letterheadUrl={letterheadUrl}
+                        total={grandTotal}
+                        deliveryCost={deliveryCost}
+                        subTotal={requirements.reduce((acc, req) => acc + (req.total || 0), 0)}
+                        loadLocation={customerInfo.loadLocation}
+                        loadSize={customerInfo.loadSize}
+                    />
+                </ScrollArea>
+            </DialogContent>
+        </Dialog>
 
         <Dialog open={isCustomerDialogOpen} onOpenChange={setIsCustomerDialogOpen}>
             <DialogContent className="sm:max-w-lg max-h-[90vh] flex flex-col p-0">
@@ -2122,7 +2171,13 @@ export default function OrderPage() {
                               </Button>
                           </DialogHeader>
                         )}
-                        <div className={cn(
+                        {/* Remount the calculator when a voice fill lands
+                            (details.voiceFillAt changes) so the told size
+                            appears in the fields and the diagram — the
+                            stair / simple / floor / window-sill designers
+                            only read initialState once at mount, and the
+                            vanity / kitchen sync effects re-apply cleanly. */}
+                        <div key={`${editingRequirement.id}:${String(editingRequirement.details?.voiceFillAt || 0)}`} className={cn(
                           "overflow-y-auto flex-grow space-y-4",
                           editingRequirement.type === 'cutting-optimizer' ? "p-0 bg-slate-950" : "px-4 sm:px-6 py-4"
                         )}>

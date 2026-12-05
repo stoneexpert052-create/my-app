@@ -2,7 +2,8 @@
   "sinkCutCost": 3000,
   "stoveCutCost": 3000,
   "wastagePercentage": 15,
-  "deliveryCostPerTrip": 5000,
+  "vanityWastagePercentage": 20,
+  "deliveryCostPerTrip": 6000,
   "sqftPerDeliveryTrip": 200,
   "innerCutRft": 30,
   "edgeProfilePrices": {

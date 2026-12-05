@@ -28,8 +28,15 @@ import {
   ArrowLeft,
   Image as ImageIcon,
   CheckCircle,
-  AlertCircle
+  AlertCircle,
+  ShieldAlert,
+  LogIn,
+  LogOut
 } from 'lucide-react';
+import { useUser } from '@/firebase/auth/use-user';
+import { useAuth } from '@/firebase/provider';
+import { signOut } from 'firebase/auth';
+import { ADMIN_EMAIL, isAdminEmail, signInWithGoogleAdmin } from '@/lib/admin-auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -54,6 +61,26 @@ export default function ExpertPortalPage() {
 function ExpertPortalContent() {
   const params = useParams();
   const id = params?.id as string;
+  const { user, loading: authLoading } = useUser();
+  const auth = useAuth();
+  const [signingIn, setSigningIn] = useState(false);
+  const [signInError, setSignInError] = useState('');
+
+  const handlePortalSignIn = async () => {
+    setSigningIn(true);
+    setSignInError('');
+    try {
+      await signInWithGoogleAdmin();
+    } catch (err: any) {
+      setSignInError(err?.message || 'Sign-in failed. Please try again.');
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handlePortalSignOut = async () => {
+    if (auth) await signOut(auth);
+  };
   
   // Loading & Data States
   const [loading, setLoading] = useState(true);
@@ -294,7 +321,7 @@ function ExpertPortalContent() {
     setGallery(prev => prev.filter(img => img.id !== imgId));
   };
 
-  if (loading) {
+  if (loading || authLoading) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center gap-3">
         <Loader2 className="h-8 w-8 text-indigo-500 animate-spin" />
@@ -312,6 +339,40 @@ function ExpertPortalContent() {
           We could not load this provider profile. The link may have expired or is incorrect. Please contact the administrator.
         </p>
         <Button asChild variant="outline" className="mt-2 text-slate-300 border-slate-700 hover:bg-slate-900">
+          <Link href="/"><ArrowLeft className="mr-2 h-4 w-4" /> Go to Homepage</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  // Locked: only the Stone Expert admin may edit a provider profile.
+  // Provider docs carry no email or PIN of their own, so the admin account
+  // is the only identity we can verify. The Firestore rules enforce this
+  // too — this screen is the clean message before any write is attempted.
+  // (Providers who need changes ask the admin, who edits them from the
+  // dashboard's service-providers page.)
+  if (!user || !isAdminEmail(user.email)) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center gap-4 p-4 text-center">
+        <ShieldAlert className="h-12 w-12 text-amber-400" />
+        <h1 className="text-xl font-bold">Expert Portal — {provider.name}</h1>
+        <p className="text-sm text-slate-400 max-w-md">
+          {user
+            ? `You are signed in as ${user.email}. This portal opens only for the Stone Expert admin (${ADMIN_EMAIL}).`
+            : 'This portal opens only for the Stone Expert admin. Please sign in with Google to edit this profile.'}
+        </p>
+        {signInError && <p className="text-xs text-rose-400">{signInError}</p>}
+        {user ? (
+          <Button variant="outline" className="mt-2 text-slate-300 border-slate-700 hover:bg-slate-900" onClick={handlePortalSignOut}>
+            <LogOut className="mr-2 h-4 w-4" /> Sign out
+          </Button>
+        ) : (
+          <Button className="mt-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold" onClick={handlePortalSignIn} disabled={signingIn}>
+            {signingIn ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <LogIn className="mr-2 h-4 w-4" />}
+            Sign in with Google
+          </Button>
+        )}
+        <Button asChild variant="outline" className="text-slate-300 border-slate-700 hover:bg-slate-900">
           <Link href="/"><ArrowLeft className="mr-2 h-4 w-4" /> Go to Homepage</Link>
         </Button>
       </div>

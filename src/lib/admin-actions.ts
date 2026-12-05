@@ -19,6 +19,7 @@ import {
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { initializeFirebase, handleFirestoreError, OperationType } from '@/firebase/init';
 import { CATALOG_CACHE_VERSION } from './instant-catalog';
+import { getAdminIdToken, isCurrentUserAdmin } from './admin-auth';
 import type {
   Order,
   Marble,
@@ -850,9 +851,15 @@ async function syncServerCatalogStore(payload: {
 }): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   try {
+    // The catalog-sync POST is admin-only (verified server-side). Attach the
+    // signed-in admin's ID token; without it the route answers 401 and the
+    // sync is skipped — the Firestore write above/below still goes through.
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const idToken = await getAdminIdToken();
+    if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
     const res = await fetch('/api/admin/catalog-sync', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     });
     return res.ok;
@@ -3921,6 +3928,13 @@ export async function getServiceProviderById(id: string): Promise<ServiceProvide
 export async function saveServiceProviderDirect(providerData: Partial<ServiceProvider> & { id: string }) {
   const db = getDb();
   if (!db) return { success: false, error: "Database not connected" };
+  // Only the admin may edit service-provider profiles. Provider docs carry
+  // no email or PIN of their own, so the admin account is the only identity
+  // we can verify. The Firestore rules enforce this too — this check is the
+  // clean error message before the write is even attempted.
+  if (!isCurrentUserAdmin()) {
+    return { success: false, error: 'Only the Stone Expert admin can edit service provider profiles. Please sign in with the admin account.' };
+  }
   try {
     const docRef = doc(db, 'service_providers', providerData.id);
     const cleanData = JSON.parse(JSON.stringify({
@@ -5687,7 +5701,10 @@ export async function saveRepresentativeJob(
   try {
     await setDoc(doc(db, 'representative_jobs', job.id), job, { merge: true });
 
-    // Optional sync to Main Admin Orders collection so it also appears in /dashboard/orders
+    // Optional sync to Main Admin Orders collection so it also appears in /dashboard/orders.
+    // Create-only: the representative portal is unauthenticated, and orders are
+    // admin-only for updates under the tightened rules. Once the order exists
+    // the admin owns it — later quote edits update the job doc, not the order.
     if (options?.syncToOrders && linkedOrderId && grandTotalPKR > 0) {
       const materialSummary = Array.from(
         new Set(normalizedSections.map(s => s.materialName).filter(Boolean))
@@ -5712,7 +5729,10 @@ export async function saveRepresentativeJob(
           sections: normalizedSections
         }
       };
-      await setDoc(doc(db, 'orders', linkedOrderId), orderDoc, { merge: true });
+      const existingOrder = await getDoc(doc(db, 'orders', linkedOrderId));
+      if (!existingOrder.exists()) {
+        await setDoc(doc(db, 'orders', linkedOrderId), orderDoc, { merge: true });
+      }
     }
 
     return { success: true, job };

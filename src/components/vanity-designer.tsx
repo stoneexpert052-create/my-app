@@ -587,7 +587,10 @@ export function VanityDesigner({
         });
       }
 
-      const wastage = totalSqFt * ((costs.wastagePercentage || 15) / 100);
+      // Vanity wastage is its own setting (admin: Vanity Wastage %) — about
+      // 20% — while all other materials use the general wastage (15%).
+      const vanityWastagePct = (costs as any).vanityWastagePercentage ?? 20;
+      const wastage = totalSqFt * (vanityWastagePct / 100);
       const finalSqFt = totalSqFt + wastage;
       // Fixed per-piece price: one vanity = one fixed price, never × area.
       const materialCost = isPerPieceMarble
@@ -611,6 +614,7 @@ export function VanityDesigner({
           lutakRft: lutakLengthIn / 12,
           cuttingRft: cuttingRft / 12,
           wastage,
+          wastagePercentage: vanityWastagePct,
           finalSqFt,
           materialCost,
           edgeCost,
@@ -631,6 +635,7 @@ export function VanityDesigner({
     vanities,
     selectedVariant.price,
     costs.wastagePercentage,
+    (costs as any).vanityWastagePercentage,
     costs.sinkCutCost,
     selectedUnit,
     getInches,

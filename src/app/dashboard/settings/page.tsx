@@ -375,6 +375,10 @@ function ManageCosts() {
               <Label htmlFor="wastagePercentage">Wastage (%)</Label>
               <Input id="wastagePercentage" type="number" value={costs.wastagePercentage} onChange={e => handleInputChange('wastagePercentage', e.target.value)} />
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="vanityWastagePercentage">Vanity Wastage (%)</Label>
+              <Input id="vanityWastagePercentage" type="number" value={costs.vanityWastagePercentage ?? costsConfig.vanityWastagePercentage ?? 20} onChange={e => handleInputChange('vanityWastagePercentage', e.target.value)} />
+            </div>
           </div>
         </div>
         <Separator />

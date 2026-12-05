@@ -10,7 +10,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { QuotationPrint } from './quotation-print';
+import { StoneExpertBill } from './stone-expert-bill';
 import { ChallanPrint } from './challan-print';
 import { ProductionChallanPrint } from './production-challan-print';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
@@ -180,7 +180,11 @@ export function PreviewDialog({
     const props = { ...printData };
      switch (activeView) {
         case 'quotation': {
-            const page = <QuotationPrint {...props} />;
+            // The saved bill — the same shared Stone Expert bill design as
+            // the customer-facing quotation (photo, pieces, edge, labour,
+            // delivery ceil(area/200) × 6,000, 70/20/10). Wastage shows
+            // only here; the challans below list the full material net.
+            const page = <StoneExpertBill {...props} />;
             return (
                 <div className="relative">
                     {page}

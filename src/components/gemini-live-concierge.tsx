@@ -343,6 +343,10 @@ export function GeminiLiveConcierge() {
   const [activeGuide, setActiveGuide] = useState<PortalGuidePayload | null>(null);
   const [activeComparison, setActiveComparison] = useState<ComparisonCardData | null>(null);
   const [activeProducts, setActiveProducts] = useState<ProductPreviewItem[]>([]);
+  // Category the drawer cards belong to (when the customer named a category),
+  // so the drawer can offer "View all N in this category" — the full View All
+  // page, not just the few cards shown here.
+  const [activeCategory, setActiveCategory] = useState<{ name: string; total: number } | null>(null);
   const [activeAppInfo, setActiveAppInfo] = useState<ActiveAppInfoState | null>(null);
   const [lastNavLabel, setLastNavLabel] = useState<string | null>(null);
   // Bill the assistant just made (place_order): shown as a card with two
@@ -1127,6 +1131,46 @@ export function GeminiLiveConcierge() {
         return { navigated: true, url: resolved.url, pageUrdu: resolved.labelUr, pageEnglish: resolved.labelEn };
       }
 
+      if (call.name === 'show_bill') {
+        // Open the detailed Stone Expert bill in front of the customer —
+        // same shared design on every calculator (photo, sizes, pieces,
+        // edge profiling, labour, delivery ceil(area/200) × 6,000).
+        const reqs = requirementsRef.current;
+        if (!reqs || reqs.length === 0) {
+          return {
+            ok: false,
+            error: 'EMPTY_QUOTATION',
+            message:
+              'There is nothing in the quotation yet — no size has been filled, so there is no bill to show. Fill the calculator first (length, then width), then offer the bill again.',
+          };
+        }
+        const firstMarbleId =
+          (reqs[0] as any)?.marbleId || activeProductFromPath()?.id || '';
+        if (!firstMarbleId) {
+          return {
+            ok: false,
+            error: 'NEED_MARBLE',
+            message:
+              'The quotation has no material attached, so the bill cannot be opened. Ask the customer which marble this is for first.',
+          };
+        }
+        handleServerUiAction({
+          action: 'navigate',
+          url: `/order/${firstMarbleId}?showBill=1`,
+          labelUr: 'تفصیلی بل',
+          labelEn: 'Detailed Bill',
+          guideTopic: 'catalog',
+          shouldMinimizeDrawer: true,
+        });
+        return {
+          ok: true,
+          billOpened: true,
+          url: `/order/${firstMarbleId}?showBill=1`,
+          message:
+            'The detailed Stone Expert bill is opening in front of the customer now. Read the grand total aloud from the bill and ask if they want to buy.',
+        };
+      }
+
       if (call.name === 'search_catalog') {
         const res = searchCatalog(
           app,
@@ -1135,7 +1179,7 @@ export function GeminiLiveConcierge() {
         );
         if (res.marbles.length > 0) {
           setActiveProducts(
-            res.marbles.slice(0, 6).map((m) => ({
+            res.marbles.slice(0, 12).map((m) => ({
               id: m.id,
               name: m.name,
               materialType: m.materialType,
@@ -1143,6 +1187,16 @@ export function GeminiLiveConcierge() {
               imageUrl: m.imageUrl,
               priceRangePKR: m.priceRangePKR,
             }))
+          );
+          // When the customer named a CATEGORY (e.g. Imported Marble),
+          // remember it so the drawer can offer the full View All page
+          // with every stone in that category.
+          const namedCategory =
+            typeof args.category === 'string' ? args.category.trim() : '';
+          setActiveCategory(
+            namedCategory
+              ? { name: namedCategory, total: res.totalMarblesMatched || res.marbles.length }
+              : null
           );
         }
         if (
@@ -1306,6 +1360,13 @@ export function GeminiLiveConcierge() {
             message: `The ${calcType} calculator is opening now on ${targetMarble?.name || targetMarbleId} (${resolved.url}). The values you sent are NOT filled yet — call fill_calculator again with the SAME values (same length, width, sides, backsplash, marbleId) once the calculator is open. If it still says CALCULATOR_OPENING, wait a moment and call it again. Never give up and never just quote a price in words.`,
           };
         };
+        // The requirement the fill writes into: the newest requirement of
+        // this calculator type. (Restored 2026-12-05: bcbee98 deleted this
+        // line, so every fill_calculator call threw "ReferenceError: req is
+        // not defined" and no told size ever reached any calculator.)
+        const req = [...requirementsRef.current]
+          .reverse()
+          .find((r) => r.type === (calcType as RequirementType));
         if (!req) {
           const askedId = typeof args.marbleId === 'string' ? args.marbleId.trim() : '';
           const askedMarble = askedId ? findMarbleById(askedId) : undefined;
@@ -1431,12 +1492,27 @@ export function GeminiLiveConcierge() {
           };
         }
 
-        let finalSqFt =
+        // The stored area figures: totalSqFt is the NET measured area,
+        // finalSqFt is the GROSS area the client pays for (net + wastage).
+        // Vanity wastage is its own setting (~20%), everything else 15%.
+        // (Before this fix the fill stored the net area as finalSqFt, so
+        // the spoken total, the bill and the delivery challan all missed
+        // the wastage the calculators themselves charge.)
+        const wastagePct =
+          (calcType === 'vanity'
+            ? Number((costsRef.current as any)?.vanityWastagePercentage ?? 20)
+            : Number((costsRef.current as any)?.wastagePercentage || 15)) / 100;
+        let netSqFt =
           areaSqFt && areaSqFt > 0
             ? areaSqFt
             : lengthFt && lengthFt > 0 && widthFt && widthFt > 0
               ? lengthFt * widthFt
-              : Number(prevDetails.finalSqFt || 0);
+              : Number(prevDetails.totalSqFt || 0);
+        if (!(netSqFt > 0) && Number(prevDetails.finalSqFt || 0) > 0) {
+          // Older saved details stored only the gross figure.
+          netSqFt = Number(prevDetails.finalSqFt) / (1 + wastagePct);
+        }
+        let finalSqFt = Math.round(netSqFt * (1 + wastagePct) * 100) / 100;
         const extras =
           Number(prevDetails.sinkCost || 0) +
           Number(prevDetails.stoveCost || 0) +
@@ -1503,6 +1579,7 @@ export function GeminiLiveConcierge() {
           const treadSqFt = (Number(segLen) * Number(segWid) * Number(segQty)) / 144;
           const wastagePct = Number((costsRef.current as any)?.wastagePercentage || 15) / 100;
           finalSqFt = Math.round((treadSqFt * (1 + wastagePct)) * 100) / 100;
+          details.totalSqFt = Math.round(treadSqFt * 100) / 100;
         }
         // KITCHEN: write the top piece so the calculator's diagram draws the exact
         // size the customer gave, and put the named sides on as edges.
@@ -1531,8 +1608,61 @@ export function GeminiLiveConcierge() {
             };
           }
         }
+        // SIMPLE / FLOOR / WINDOW-SILL: write the told size in the
+        // designer's OWN fields too, so it appears in the fields and the
+        // diagram — not just in the total. (Vanity reads lengthFt/widthFt
+        // via its voice-fill effect; kitchen writes topPiece and stairs
+        // writes stairSegments in their branches above.)
+        if (calcType === 'simple') {
+          const unit = prevDetails.selectedUnit || 'feet';
+          const toUnit = (ft: number) => {
+            const inches = ft * 12;
+            if (unit === 'inches') return String(Math.round(inches));
+            if (unit === 'cm') return Number((inches * 2.54).toFixed(1)).toString();
+            if (unit === 'mm') return Number((inches * 25.4).toFixed(1)).toString();
+            return Number(ft.toFixed(1)).toString();
+          };
+          if (lengthFt !== undefined) details.length = toUnit(lengthFt);
+          if (widthFt !== undefined) details.width = toUnit(widthFt);
+          if (lengthFt !== undefined && widthFt !== undefined) {
+            details.totalArea = String(Number((lengthFt * widthFt).toFixed(2)));
+          }
+          details.selectedUnit = unit;
+        }
+        if (calcType === 'floor') {
+          // Floor planner rooms are in feet.
+          const prevRooms = Array.isArray(prevDetails.rooms) ? [...prevDetails.rooms] : [];
+          if (lengthFt !== undefined || widthFt !== undefined) {
+            const first = prevRooms[0] || { id: 1, name: 'Room 1' };
+            details.rooms = [
+              {
+                ...first,
+                ...(lengthFt !== undefined ? { length: Number(lengthFt.toFixed(1)).toString() } : {}),
+                ...(widthFt !== undefined ? { width: Number(widthFt.toFixed(1)).toString() } : {}),
+              },
+              ...prevRooms.slice(1),
+            ];
+          }
+        }
+        if (calcType === 'window-sill') {
+          // Window-sill rows are in inches.
+          const prevRows = Array.isArray(prevDetails.windowSillRows) ? [...prevDetails.windowSillRows] : [];
+          if (lengthFt !== undefined || widthFt !== undefined) {
+            const first = prevRows[0] || { id: 1 };
+            details.windowSillRows = [
+              {
+                ...first,
+                ...(lengthFt !== undefined ? { length: String(Math.round(lengthFt * 12)) } : {}),
+                ...(widthFt !== undefined ? { width: String(Math.round(widthFt * 12)) } : {}),
+                quantity: (first as any).quantity || 1,
+              },
+              ...prevRows.slice(1),
+            ];
+          }
+        }
         const materialCost = Math.round(finalSqFt * rate);
         const total = Math.round(materialCost + extras);
+        details.totalSqFt = Math.round(netSqFt * 100) / 100;
         details.finalSqFt = finalSqFt;
         details.rate = rate;
         details.materialCost = materialCost;
@@ -1546,7 +1676,7 @@ export function GeminiLiveConcierge() {
         return {
           ok: true,
           calculator: calcType,
-          filled: { lengthFt, widthFt, areaSqFt, steps, finalSqFt },
+          filled: { lengthFt, widthFt, areaSqFt, steps, netSqFt, finalSqFt },
           ratePKR: rate,
           variantLabel: variantLabelText,
           pricingUnit: 'per_sqft',
@@ -2592,7 +2722,7 @@ export function GeminiLiveConcierge() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActiveProducts([])}
+                      onClick={() => { setActiveProducts([]); setActiveCategory(null); }}
                       className="text-slate-400 hover:text-white cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -2648,6 +2778,21 @@ export function GeminiLiveConcierge() {
                       </div>
                     ))}
                   </div>
+                  {/* Full category page — every stone in the named category, not just these cards */}
+                  {activeCategory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDrawerOpen(false);
+                        router.push(`/?material=${encodeURIComponent(activeCategory.name)}&fullview=1#products-showcase`);
+                      }}
+                      className="w-full text-[11px] font-bold px-2 py-1.5 rounded bg-amber-500 text-slate-950 hover:bg-amber-400 cursor-pointer"
+                    >
+                      {isUr
+                        ? `تمام ${activeCategory.total} دیکھیں — ${activeCategory.name}`
+                        : `View all ${activeCategory.total} in ${activeCategory.name}`}
+                    </button>
+                  )}
                 </div>
               )}
 

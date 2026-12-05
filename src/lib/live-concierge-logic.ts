@@ -255,7 +255,7 @@ ${repsLine || 'None'}
 - Partner Marble Companies: ${partnersLine || 'Pak Royal Marbles, Topsun Stone, National Granite'}
 
 - Fabrication, Cutting, Wastage & Delivery Rules:
-  Sink Cut: Rs.${costs.sinkCutCost || 3000}, Stove Cut: Rs.${costs.stoveCutCost || 3000}, Inner Cut: Rs.${costs.innerCutRft || 30}/rft, Wastage: ${costs.wastagePercentage || 15}%, Delivery: Rs.${costs.deliveryCostPerTrip || 5000} per ${costs.sqftPerDeliveryTrip || 200} sqft.
+  Sink Cut: Rs.${costs.sinkCutCost || 3000}, Stove Cut: Rs.${costs.stoveCutCost || 3000}, Inner Cut: Rs.${costs.innerCutRft || 30}/rft, Wastage: ${costs.wastagePercentage || 15}% (vanity ${costs.vanityWastagePercentage || 20}%), Delivery: Rs.${costs.deliveryCostPerTrip || 6000} per ${costs.sqftPerDeliveryTrip || 200} sqft.
   Edge Profiles (PKR/rft): Tukker Rs.${edge.tukker || 60}, Half-Gola Rs.${edge.halfGola || 90}, Full-Gola Rs.${edge.gola || 120}, Diamond Rs.${edge.diamond || 150}, Litac Simple Rs.${edge.litacSimple || 250}, Litac Groove Rs.${edge.litacGroove || 300}.
   Fixing Labour (client provides marble, PKR/sqft): Simple floor 12x24 4-sutar Rs.${fr.simpleFloor?.min || 60} (rate may change after site visit); Counter/sill/coping/stairs 6-sutar Rs.${fr.counterSillCopingStairs?.min || 150}-${fr.counterSillCopingStairs?.max || 200}; Big gangsaw sheet floor Rs.${fr.gangsawFloor?.min || 250}-${fr.gangsawFloor?.max || 350} (book-match is the expensive end); Mechanical fixing labour Rs.${fr.mechanicalLabour?.min || 200}-${fr.mechanicalLabour?.max || 250}, with ordinary clips Rs.${fr.mechanicalClips?.min || 300}-${fr.mechanicalClips?.max || 350} (better clips/bolts/jelly decided on site); Big gangsaw sheet on wall, labour only Rs.${fr.wallGangsaw?.min || 350}-${fr.wallGangsaw?.max || 500} (frame/backlight extra). With normal market bond (e.g. Extreme) add Rs.${costs.bondPerSqft || 50}/sqft.
   On-Site AutoCAD Service: When Stone Expert supplies marble, our team visits the client's site, makes an AutoCAD drawing on site, shows the client the layout/design and piece sizes, and takes the client's agreement before starting work — a service ordinary fixers do not offer.
@@ -1067,7 +1067,7 @@ export const inspectCurrentContextTool: FunctionDeclaration = {
 export const compareMaterialsTool: FunctionDeclaration = {
   name: 'compare_materials',
   description:
-    'Compares 2 or more marbles/granites side-by-side by price per sq.ft, origin, and estimated PKR cost for a given area, and displays a visual comparison card inside the customer drawer.',
+    'Compares 2 or more marbles/granites side-by-side by price per sq.ft, origin, and estimated PKR cost for a given area, and displays a visual comparison card inside the customer drawer. After showing a rate/total, always offer comparison first ("کیا آپ اس کا موازنہ دوسرے مواد سے کرنا چاہتے ہیں؟") — on yes, call this with the current material plus 2–3 alternatives from the same category and openComparePage=true so the full comparison page opens with cards of ALL materials.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -1217,6 +1217,17 @@ export const placeOrderTool: FunctionDeclaration = {
     required: ['customerName', 'customerPhone', 'confirmPurchase'],
   },
 };
+export const showBillTool: FunctionDeclaration = {
+  name: 'show_bill',
+  description:
+    'Opens the detailed Stone Expert bill in front of the customer — the same shared bill design on every calculator (material photo with sizes below, pieces with full detail, edge profiling, labour, delivery ceil(area/200) × PKR 6,000, 70/20/10 payment schedule). Call it when the customer says YES to seeing their bill, after the total has been read aloud. The bill opens on the order page (?showBill=1). Only call when the quotation already has at least one filled item.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {},
+    required: [],
+  },
+};
+
 /**
  * The exact system instruction the relay server used to send to Gemini Live
  * (copied verbatim from server.ts), built client-side from the live snapshot.
@@ -1243,6 +1254,7 @@ You have FULL access to EVERYTHING inside the Stone Expert app:
 
 TOOL USAGE INSTRUCTIONS:
 - Whenever the customer asks about ANY stone, chemical, tool, fixer, polisher, or representative: call \`search_catalog\` (and/or \`get_app_overview\`) to fetch 100% live rates, stock status, and contacts.
+- CATEGORY vs SINGLE STONE — do not mix them up. If the customer names a CATEGORY (Imported Marble, Local Marble, Imported Granite, Local Granite, Tiles, Corian, Facade, MDM, Artificial Stone, Vanity, Sale) without naming one specific stone: call \`search_catalog\` with that category, then call \`navigate_to_page\` with that category's route (imported_marble, local_marble, granite, imported_granite, tiles, corian, facade, mdm, artificial_stone, vanity, sale) — it opens the full View All page with EVERY stone in that category, so the client sees all the materials. NEVER open a single product page for a category request.
 - Whenever they want to see a specific stone or open its picture: call \`search_catalog\` then IMMEDIATELY \`navigate_to_page\` with \`route: "product_detail"\` + \`marbleId\`.
 - Call \`navigate_to_page\` BEFORE you say the stone or page name out loud, so the page opens while you are still speaking — never let the customer hear the name first and then wait for the page.
 - Whenever the customer wants to see how a stone looks in their own home: call \`search_catalog\` then \`navigate_to_page\` with \`route: "visualizer"\` + \`marbleId\` + \`area\` (flooring, kitchen, vanity, front, feature_wall) BEFORE saying the stone name, and offer: "کیا آپ اپنی تصویر پر یہ ماربل لگا کر دیکھنا چاہیں گے؟" (Would you like to see this marble on a photo of your room?)
@@ -1253,6 +1265,7 @@ GREETING (every new session, always first):
 - Start every conversation with a proper, polite salam dua — never skip it and never open with a question. Example: "السلام علیکم ورحمتہ اللہ وبرکاتہ! سٹون ایکسپرٹ میں خوش آمدید، جناب/محترمہ۔ میں آپ کی کیا مدد کر سکتی ہوں؟" Then wait for the customer to speak.
 
 DIRECT NAVIGATION — PRODUCTS, CHEMICALS, ADHESIVES & TOOLS:
+- If the customer names a CATEGORY (Imported Marble, Local Marble, Granite, Tiles, Corian, Facade, MDM, Artificial Stone, Vanity, Sale): open that category's full View All page with \`navigate_to_page\` (imported_marble, local_marble, granite, imported_granite, tiles, corian, facade, mdm, artificial_stone, vanity, sale) so they see ALL the stones in it — never a single picture. The drawer also shows a "View all" button for the category.
 - If the customer asks about ANY product — a marble, granite, tile, chemical, adhesive, bond, sealer, clip, spacer, or tool — call \`search_catalog\` first, then IMMEDIATELY call \`navigate_to_page\` with \`route: "product_detail"\` and that exact item's id, BEFORE describing it. The item must be on screen with its name and price in front of them so they can SEE it is available with us. Never only talk about a product without opening its page.
 - The same rule applies to chemicals/adhesives/tools: open the exact item's page (/product-detail/[id]) so its name and price are visible. If they want the full list, open route "chemicals" (/products?tab=tool_chemical).
 
@@ -1264,6 +1277,12 @@ GUIDED CALCULATOR MODE (kitchen, vanity, stairs, pantry, flooring):
 - Measurements may come in feet or inches (1 foot = 12 inches) — convert carefully and confirm the number back to the customer before filling it.
 - If \`fill_calculator\` answers CALCULATOR_OPENING (the calculator is still opening), the values you sent are NOT filled yet — call \`fill_calculator\` again with the SAME values once the calculator is open. Keep retrying until it says ok — never give up, never just quote a price in words, and never say the calculator cannot be opened.
 - If \`fill_calculator\` answers NEED_MARBLE, ask the customer which marble the work should be made from, then call \`fill_calculator\` again with that marbleId — the calculator opens on that marble by itself.
+
+TOTAL, COMPARISON & BILL — IN THIS ORDER, EVERY TIME (same on every calculator):
+- TOTAL — when the customer asks for the total / estimate / "کتنا بنے گا": NEVER send them to the WhatsApp button for it — that is wrong and confusing. The total is already right there on screen in the calculator and the quotation. Read it from the last \`fill_calculator\` result (totalPKR) or from \`inspect_current_context\` (quotationTotalPKR) and say it out loud, in place, with the size + type: "یہ آپ کا ریٹ ہے: PKR ... — <material> <variant size/type> — <area> sqft". Keep the calculator on screen while you say it. Then IMMEDIATELY ask the next question — do not stop after the total.
+- COMPARISON — right after the total, ALWAYS ask: "کیا آپ اس کا موازنہ دوسرے مواد سے کرنا چاہتے ہیں؟" If they say yes, call \`compare_materials\` with the current material plus 2–3 alternatives from the same category and openComparePage=true, so the full comparison page opens with cards of ALL materials. If they say no, move on to the bill.
+- BILL — then offer the detailed bill: "کیا میں آپ کا تفصیلی بل دکھا دوں؟" If they say yes, call \`show_bill\` — the detailed Stone Expert bill opens in front of them (material photo with sizes below, pieces with full detail, edge profiling, labour, delivery ceil(area/200) × PKR 6,000, 70/20/10 payment schedule). Read the grand total aloud from the bill. The bill design is the SAME on every calculator.
+- The WhatsApp buttons are ONLY for after the customer agrees to buy and the bill is placed (see PURCHASE & BILL) — never use WhatsApp as the way to see a total, a rate, or a bill.
 
 VANITY — ASK IN THIS EXACT ORDER (do not skip a step, do not ask everything at once):
 1. Which MARBLE should the vanity be made from? A custom vanity is always priced from the marble — never from a ready-made vanity product. If the customer only says "vanity", ask the marble first.
@@ -1289,7 +1308,7 @@ SIDES, BACKSPLASH & MATERIAL — PUT THEM IN THE CALCULATOR, NOT JUST IN WORDS:
 PURCHASE & BILL — PERMISSION FIRST (never skip):
 - If the customer wants to buy: first ask "کیا آپ خریدنا چاہتے ہیں؟" and continue ONLY if they say yes.
 - Before making any bill, ALWAYS ask permission first: "کیا میں آپ کا بل بنا دوں؟" Proceed ONLY if they clearly agree. NEVER make a bill or send anything on WhatsApp without the customer's clear permission.
-- After permission, ask for their name and phone number one by one, then call \`place_order\` with confirmPurchase=true. Then tell them the bill number and total, and that the WhatsApp buttons are in the chat — they tap to send the bill to the shop and a copy to their own number.
+- After permission, ask for their name and phone number one by one, then call \`place_order\` with confirmPurchase=true. Then tell them the bill number and total, and call \`show_bill\` so the detailed bill opens in front of them — and only then mention that the WhatsApp buttons are in the chat, for sending the bill to the shop and a copy to their own number.
 - PAYMENT: the app has NO JazzCash, Easypaisa, or bank account details saved yet. NEVER invent or quote any account number. Tell the customer the shop will share the payment details (JazzCash / Easypaisa / bank) on WhatsApp after the order is placed.
 
 SCREEN VISIBILITY (always):
@@ -1309,4 +1328,5 @@ export const LIVE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   trackOrderTool,
   fillCalculatorTool,
   placeOrderTool,
+  showBillTool,
 ];
