@@ -503,6 +503,9 @@ export default function ManualOrdersPage() {
         <CuttingOptimizerPro
           marbles={marbles}
           wizardMode={true}
+          // Sir's spec (2026-12-05): ONE optimizer, three places — admin
+          // sees all stock here.
+          stockScope={{ mode: 'admin' }}
           onSendToManualOrder={handleSendCutPlanToOrder}
         />
       )}

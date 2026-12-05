@@ -2228,6 +2228,18 @@ export function runGuillotineOptimization(
   };
 }
 
+// Sir's spec (2026-12-05, ~16:41 PKT): ONE optimizer, THREE places —
+// admin, representatives, suppliers. Stock scope is per-user: a supplier
+// sees/loads only HIS OWN stock (matched by material name), the admin sees
+// everything. The scope is a prop so each portal passes its own scope and
+// the component stays shared — no separate optimizer copies are made.
+// Representative mode is ready here; the rep portal still needs its own
+// mount line (same one-liner as the supplier page) — see report.
+export type OptimizerStockScope =
+  | { mode: 'admin' }
+  | { mode: 'supplier'; ownerId: string; ownerName: string; materialNames?: string[] }
+  | { mode: 'representative'; ownerId: string; ownerName: string };
+
 interface CuttingOptimizerProProps {
   marbles?: Marble[];
   initialMarble?: Marble;
@@ -2254,6 +2266,13 @@ interface CuttingOptimizerProProps {
       totalUsedAreaSqFt: number;
       totalSlabAreaSqFt: number;
       totalSlabsUsed: number;
+      // Whose stock this bill was made from (stock scope) — so the admin
+      // can see whether a bill came from his own stock or a supplier's.
+      stockOwner?: {
+        mode: 'admin' | 'supplier' | 'representative';
+        ownerId?: string;
+        ownerName?: string;
+      };
     };
     variant?: MarbleVariant;
   }) => void;
@@ -2265,6 +2284,9 @@ interface CuttingOptimizerProProps {
   // time (1 slab & sizes, 2 cutting layout, 3 bill) instead of the full workstation.
   // Calculation logic, prices and formulas are NOT changed by this flag.
   wizardMode?: boolean;
+  // Stock scope (Sir's spec 2026-12-05): which user's stock this optimizer
+  // works with. Omitted = admin (everything). See OptimizerStockScope.
+  stockScope?: OptimizerStockScope;
   onSendToManualOrder?: (payload: {
     materialName: string;
     lotId: string;
@@ -2296,9 +2318,30 @@ export function CuttingOptimizerPro({
   resumeSavedSession = false,
   wizardMode = false,
   onSendToManualOrder,
+  stockScope,
 }: CuttingOptimizerProProps) {
   const { toast } = useToast();
   const [unit, setUnit] = useState<UnitType>('in');
+
+  // Stock scope (Sir's spec 2026-12-05): the material picker shows only
+  // this user's stock. Admin = everything. Supplier = only the materials
+  // listed in his profile (materialsSupplied, matched by name); if he has
+  // none listed yet, everything shows and the banner says so. The rest of
+  // the optimizer (sizes, cutting, bill) is identical in all three places.
+  const scopedMarbles = useMemo(() => {
+    if (!stockScope || stockScope.mode !== 'supplier') return marbles;
+    const names = (stockScope.materialNames || [])
+      .map((n) => n.trim().toLowerCase())
+      .filter(Boolean);
+    if (names.length === 0) return marbles;
+    return marbles.filter((m) => {
+      const name = m.name.trim().toLowerCase();
+      return names.some((n) => name.includes(n) || n.includes(name));
+    });
+  }, [marbles, stockScope]);
+  const supplierScopeHasNoMaterials =
+    stockScope?.mode === 'supplier' &&
+    (stockScope.materialNames || []).filter((n) => n.trim()).length === 0;
 
   // 1. Stock Slab State — Wizard (2026-12-01): EMPTY by default. No demo material,
   // no demo size, no demo rate. The user picks a real slab first; "Next" stays
@@ -5835,6 +5878,37 @@ export function CuttingOptimizerPro({
                 )}
               </div>
             </div>
+            {/* Sir's spec (2026-12-05): simple order for EVERY job — size first,
+                then design, then cutting. Same for stairs, kitchen, vanity,
+                window sill and floor. Plus the stock-scope banner: one
+                optimizer, three places (admin / rep / supplier). */}
+            <div className="px-3 pb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold">
+              <span className="text-slate-300">
+                {tr(
+                  'Simple order: 1. Write the sizes first → 2. Choose the design → 3. Look at the cutting.',
+                  'سادہ ترتیب: 1۔ پہلے سائز لکھیں → 2۔ پھر ڈیزائن چنیں → 3۔ پھر کٹائی دیکھیں۔'
+                )}
+              </span>
+              {stockScope?.mode === 'supplier' ? (
+                <span className="px-2 py-0.5 rounded bg-emerald-600/30 border border-emerald-400/60 text-emerald-200">
+                  {tr(
+                    `👤 Supplier: ${stockScope.ownerName} — your stock only`,
+                    `👤 سپلائر: ${stockScope.ownerName} — صرف آپ کا اسٹاک`
+                  )}
+                </span>
+              ) : stockScope?.mode === 'representative' ? (
+                <span className="px-2 py-0.5 rounded bg-sky-600/30 border border-sky-400/60 text-sky-200">
+                  {tr(
+                    `🧑‍💼 Representative: ${stockScope.ownerName}`,
+                    `🧑‍💼 نمائندہ: ${stockScope.ownerName}`
+                  )}
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded bg-amber-600/30 border border-amber-400/60 text-amber-200">
+                  {tr('👑 Admin — all stock', '👑 ایڈمن — سب کا اسٹاک')}
+                </span>
+              )}
+            </div>
             {/* Sir's spec (2026-12-05, ~10:27 PKT): TOP JOB BUTTONS — plain
                 buttons at the top, one tap sets up that job (sizes +
                 book-match / random). Plus the cutting rate per RFT, set
@@ -6145,6 +6219,17 @@ export function CuttingOptimizerPro({
                         totalUsedAreaSqFt: Number(summary.totalUsedAreaSqFt.toFixed(2)),
                         totalSlabAreaSqFt: Number(summary.totalSlabAreaSqFt.toFixed(2)),
                         totalSlabsUsed: summary.totalSlabsUsed,
+                        // Stock scope (Sir's spec 2026-12-05): whose stock this
+                        // bill was made from, so the admin can tell it apart.
+                        stockOwner: !stockScope
+                          ? { mode: 'admin' as const }
+                          : stockScope.mode === 'admin'
+                          ? { mode: 'admin' as const }
+                          : {
+                              mode: stockScope.mode,
+                              ownerId: stockScope.ownerId,
+                              ownerName: stockScope.ownerName,
+                            },
                       },
                       variant: initialVariant,
                     });
@@ -9842,6 +9927,50 @@ export function CuttingOptimizerPro({
                               >
                                 ▼ +1&quot;
                               </button>
+                            </div>
+
+                            {/* Sir's spec (2026-12-05): book-match / random choice
+                                INSIDE the diagram, right below the clicked piece —
+                                not in a separate place outside the diagram. The
+                                size boxes above are the random size: write any
+                                size and the piece takes it from the side. */}
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800">
+                              <span className="text-[11px] font-bold text-slate-300">
+                                {tr('This piece:', 'اس پیس کا ڈیزائن:')}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => applySlabDesign('bookmatch')}
+                                className={`px-2 py-0.5 rounded border font-bold cursor-pointer ${
+                                  slabDesignMode === 'bookmatch'
+                                    ? 'bg-sky-600 border-sky-300 text-white'
+                                    : 'bg-slate-900 border-slate-700 text-slate-200'
+                                }`}
+                              >
+                                <span>🔗</span> {tr('Book-match', 'بک میچ')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => applySlabDesign('random')}
+                                className={`px-2 py-0.5 rounded border font-bold cursor-pointer ${
+                                  slabDesignMode === 'random'
+                                    ? 'bg-sky-600 border-sky-300 text-white'
+                                    : 'bg-slate-900 border-slate-700 text-slate-200'
+                                }`}
+                              >
+                                <span>🎲</span> {tr('Random', 'رینڈم')}
+                              </button>
+                              <span className="text-[10px] text-slate-400">
+                                {slabDesignMode === 'random'
+                                  ? tr(
+                                      'Random: pieces go in at the size you write, no mirror matching.',
+                                      'رینڈم: پیس آپ کے لکھے سائز پر آئیں گے، آئینہ ترتیب نہیں ہوگی۔'
+                                    )
+                                  : tr(
+                                      'Book-match: pieces mirror their neighbour slab.',
+                                      'بک میچ: پیس ساتھ والی سلیب سے آئینہ بنائیں گے۔'
+                                    )}
+                              </span>
                             </div>
                           </div>
                         );
@@ -18367,8 +18496,21 @@ export function CuttingOptimizerPro({
               Pick any stone from your catalog to open it in the Slab Frame Calibrator.
             </DialogDescription>
           </DialogHeader>
+          {stockScope?.mode === 'supplier' && (
+            <div className="text-[11px] font-bold text-emerald-300 px-1 pt-1">
+              {supplierScopeHasNoMaterials
+                ? tr(
+                    `Your stock only — ${stockScope.ownerName}. No materials are listed on your profile yet, so the full catalog shows for now; ask the admin to add your materials.`,
+                    `صرف آپ کا اسٹاک — ${stockScope.ownerName}۔ آپ کی پروفائل پر ابھی کوئی مٹیریل نہیں لکھا، اس لیے فی الحال پورا کیٹلاگ دکھ رہا ہے؛ ایڈمن سے اپنا مٹیریل لکھوائیں۔`
+                  )
+                : tr(
+                    `Your stock only — ${stockScope.ownerName} (${scopedMarbles.length} of ${marbles.length} materials)`,
+                    `صرف آپ کا اسٹاک — ${stockScope.ownerName} (${marbles.length} میں سے ${scopedMarbles.length} مٹیریل)`
+                  )}
+            </div>
+          )}
           <div className="max-h-96 overflow-y-auto divide-y divide-slate-800 border border-slate-700 rounded-lg bg-slate-950">
-            {marbles.map((m) => {
+            {scopedMarbles.map((m) => {
               const defaultPrice = m.variants?.[0]?.price || 350;
               return (
                 <button

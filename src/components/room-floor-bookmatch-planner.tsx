@@ -101,7 +101,11 @@ async function loadStoneCutProjectFromIDB<T = unknown>(key: string): Promise<T |
 export type FloorLayoutDesignMode =
   | 'full_room_bookmatch'
   | 'center_bm_with_border'
-  | 'center_bm_brass_patti_border';
+  | 'center_bm_brass_patti_border'
+  // Sir's spec (2026-12-05): random sizes — pieces go in from the side of
+  // the slab at whatever size is written, with NO book-match mirroring
+  // (no flips). Chosen from the button inside the diagram, not outside it.
+  | 'random_sizes';
 
 export type ContrastMarbleType =
   | 'emperador_brown'
@@ -571,6 +575,13 @@ export function RoomFloorBookmatchPlanner({
   const [roomLengthFt, setRoomLengthFt] = useState<number>(16);
   const [roomWidthExtraIn, setRoomWidthExtraIn] = useState<number>(0);
   const [roomLengthExtraIn, setRoomLengthExtraIn] = useState<number>(0);
+
+  // Sir's spec (2026-12-05): slab cut status — which slabs are already cut.
+  // Plain tick per slab card; NOT saved to the project (local session only),
+  // so a fresh open starts uncut. Counts feed the slab-status bar above the
+  // stock strip: cut / still to cut / usable leftover pieces.
+  const [cutSlabNums, setCutSlabNums] = useState<Record<number, true>>({});
+  const cutSlabsCount = Object.keys(cutSlabNums).length;
 
   const [designMode, setDesignMode] = useState<FloorLayoutDesignMode>(
     'center_bm_brass_patti_border'
@@ -1520,6 +1531,13 @@ export function RoomFloorBookmatchPlanner({
       setBorderSlabSource('from_bm_slabs_leftover');
       setHasContrastPatti(false);
       setHasBrassPatti(true);
+    } else if (mode === 'random_sizes') {
+      // Random sizes: plain pieces from the side, no mirror matching and no
+      // fancy patti/brass — only the outer border stays, cut from leftovers.
+      setHasOuterBorder(true);
+      setBorderSlabSource('from_bm_slabs_leftover');
+      setHasContrastPatti(false);
+      setHasBrassPatti(false);
     } else {
       setHasOuterBorder(true);
       setBorderSlabSource('from_bm_slabs_leftover');
@@ -3011,6 +3029,9 @@ export function RoomFloorBookmatchPlanner({
     rowIdx: number,
     colIdx: number
   ): { flipH: boolean; flipV: boolean } => {
+    // Random sizes: no mirror matching at all — every piece keeps the
+    // slab's own vein direction, exactly as it comes from the side.
+    if (designMode === 'random_sizes') return { flipH: false, flipV: false };
     switch (pattern) {
       case 'diamond_4way':
         return { flipH: colIdx % 2 === 1, flipV: rowIdx % 2 === 1 };
@@ -5650,7 +5671,7 @@ export function RoomFloorBookmatchPlanner({
                     'ایک ڈیزائن چنیں — نیچے ڈایاگرام فوراً بدل جائے گی۔'
                   )}
                 </div>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-2 gap-1">
                   <button
                     type="button"
                     onClick={() => handleSelectDesignMode('full_room_bookmatch')}
@@ -5684,7 +5705,70 @@ export function RoomFloorBookmatchPlanner({
                   >
                     {tr('+ Strip Patti', '+ پٹی بارڈر')}
                   </button>
+                  {/* Sir's spec (2026-12-05): RANDOM SIZE — inside the diagram,
+                      next to the book-match choices. No mirror matching; pieces
+                      go in from the side at whatever size is written below. */}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDesignMode('random_sizes')}
+                    className={`py-1 px-1.5 rounded border font-bold cursor-pointer ${
+                      designMode === 'random_sizes'
+                        ? 'bg-emerald-500 border-emerald-300 text-slate-950'
+                        : 'bg-slate-950 border-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {tr('🎲 Random Size', '🎲 رینڈم سائز')}
+                  </button>
                 </div>
+                {designMode === 'random_sizes' && (
+                  <div className="rounded border border-emerald-500/60 bg-emerald-950/40 p-1.5 space-y-1">
+                    <div className="text-[11px] font-bold text-emerald-300">
+                      {tr(
+                        'Random size (inches) — write any size, it goes into the slab from the side. No mirror matching.',
+                        'رینڈم سائز (انچ) — کوئی بھی سائز لکھیں، وہ سلیب میں سائیڈ سے آئے گا۔ بک میچ کی آئینہ ترتیب نہیں ہوگی۔'
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                      <span className="text-[11px] text-amber-300 font-bold">{tr('W:', 'چوڑائی:')}</span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={Math.max(2, Math.floor(safeSlabW))}
+                        value={Number(getSlotActualCutDims(Math.max(0, activeSlabIndex - 1)).wIn.toFixed(1))}
+                        onChange={(e) =>
+                          updateSlabState(
+                            Math.max(1, activeSlabIndex),
+                            { customPieceWidthIn: Math.max(2, Number(e.target.value) || 2) },
+                            true
+                          )
+                        }
+                        className="w-14 bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-center text-white font-bold"
+                      />
+                      <span className="text-slate-400">×</span>
+                      <span className="text-[11px] text-sky-300 font-bold">{tr('L:', 'لمبائی:')}</span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={Math.max(2, Math.floor(safeSlabL))}
+                        value={Number(getSlotActualCutDims(Math.max(0, activeSlabIndex - 1)).lIn.toFixed(1))}
+                        onChange={(e) =>
+                          updateSlabState(
+                            Math.max(1, activeSlabIndex),
+                            { customPieceLengthIn: Math.max(2, Number(e.target.value) || 2) },
+                            true
+                          )
+                        }
+                        className="w-14 bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-center text-white font-bold"
+                      />
+                      <span className="text-[11px] text-slate-400">
+                        {tr(
+                          `(slab S${Math.max(1, activeSlabIndex)})`,
+                          `(سلیب S${Math.max(1, activeSlabIndex)})`
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                )}
                 <div className="text-[11px] text-slate-300">
                   {tr(
                     'Full book-match: the whole room in one design, no border. Centre + border: book-match in the middle, border at the edge. Strip: book-match + colour strip + border.',
@@ -6103,6 +6187,47 @@ export function RoomFloorBookmatchPlanner({
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
+                  </div>
+
+                  {/* Sir's spec (2026-12-05): book-match / random choice INSIDE the
+                      diagram, right below the clicked piece — not outside it. */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800">
+                    <span className="text-[11px] font-bold text-slate-300">
+                      {tr('This piece:', 'اس پیس کا ڈیزائن:')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectDesignMode('full_room_bookmatch')}
+                      className={`px-2 py-0.5 rounded border font-bold cursor-pointer ${
+                        designMode === 'full_room_bookmatch'
+                          ? 'bg-sky-500 border-sky-300 text-slate-950'
+                          : 'bg-slate-950 border-slate-700 text-white'
+                      }`}
+                    >
+                      {tr('🔗 Book-match', '🔗 بک میچ')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectDesignMode('random_sizes')}
+                      className={`px-2 py-0.5 rounded border font-bold cursor-pointer ${
+                        designMode === 'random_sizes'
+                          ? 'bg-emerald-500 border-emerald-300 text-slate-950'
+                          : 'bg-slate-950 border-slate-700 text-white'
+                      }`}
+                    >
+                      {tr('🎲 Random', '🎲 رینڈم')}
+                    </button>
+                    <span className="text-[10px] text-slate-400">
+                      {designMode === 'random_sizes'
+                        ? tr(
+                            'Random: this piece is cut at the size you write, no mirror matching.',
+                            'رینڈم: یہ پیس آپ کے لکھے سائز پر کٹے گا، آئینہ ترتیب نہیں ہوگی۔'
+                          )
+                        : tr(
+                            'Book-match: this piece mirrors its neighbour slab.',
+                            'بک میچ: یہ پیس ساتھ والی سلیب سے آئینہ بنائے گا۔'
+                          )}
+                    </span>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-800 font-mono">
@@ -8279,6 +8404,118 @@ export function RoomFloorBookmatchPlanner({
       />
 
       {/* =====================================================================
+          STEP 1 FIRST — ROOM SIZE AT THE TOP (Sir's spec 2026-12-05, ~11:13 PKT):
+          A new person writes the room size FIRST, so it is the very first
+          thing on the page — not at the bottom. Same inputs as the bottom
+          strip (same state), so both stay in sync. Then Step 2 design,
+          then the diagram. Labels only; no cutting logic touched here.
+         ===================================================================== */}
+      <div
+        dir={cadLang === 'ur' ? 'rtl' : 'ltr'}
+        className="w-full rounded-lg border-2 border-amber-400/80 bg-amber-950/30 px-2.5 py-2 shadow print:hidden"
+      >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-xs font-black whitespace-nowrap">
+            {tr('① Step 1 — Room Size FIRST', '① مرحلہ 1 — پہلے کمرے کا سائز')}
+          </span>
+          <label className="flex items-center gap-1 text-xs font-bold text-slate-200">
+            <span className="text-slate-400">{tr('Room:', 'کمرہ:')}</span>
+            <input
+              type="text"
+              value={roomNameInput}
+              onChange={(e) => setRoomNameInput(e.target.value)}
+              className="w-36 sm:w-44 h-7 rounded border border-slate-600 bg-slate-950 px-2 text-xs font-bold text-white"
+            />
+          </label>
+          <div className="flex items-center gap-1 rounded bg-slate-950 border border-slate-700 px-1.5 py-0.5 font-mono text-xs">
+            <span className="text-[11px] text-amber-300 font-bold">{tr('W:', 'چوڑائی:')}</span>
+            <input
+              type="number"
+              min="4"
+              max="100"
+              value={roomWidthFt}
+              onChange={(e) => setRoomWidthFt(Math.max(4, Number(e.target.value) || 4))}
+              className="w-11 bg-transparent text-white font-bold text-center"
+              title={tr('Width (Feet)', 'چوڑائی (فٹ)')}
+            />
+            <span className="text-[11px] text-slate-400">ft</span>
+            <input
+              type="number"
+              min="0"
+              max="11"
+              value={roomWidthExtraIn}
+              onChange={(e) =>
+                setRoomWidthExtraIn(Math.max(0, Math.min(11, Number(e.target.value) || 0)))
+              }
+              className="w-9 bg-transparent text-slate-200 font-bold text-center"
+              title={tr('Extra Inches', 'انچ')}
+            />
+            <span className="text-[11px] text-slate-400">in</span>
+            <span className="text-slate-600 px-0.5">×</span>
+            <span className="text-[11px] text-sky-300 font-bold">{tr('L:', 'لمبائی:')}</span>
+            <input
+              type="number"
+              min="4"
+              max="100"
+              value={roomLengthFt}
+              onChange={(e) => setRoomLengthFt(Math.max(4, Number(e.target.value) || 4))}
+              className="w-11 bg-transparent text-white font-bold text-center"
+              title={tr('Length (Feet)', 'لمبائی (فٹ)')}
+            />
+            <span className="text-[11px] text-slate-400">ft</span>
+            <input
+              type="number"
+              min="0"
+              max="11"
+              value={roomLengthExtraIn}
+              onChange={(e) =>
+                setRoomLengthExtraIn(Math.max(0, Math.min(11, Number(e.target.value) || 0)))
+              }
+              className="w-9 bg-transparent text-slate-200 font-bold text-center"
+              title={tr('Extra Inches', 'انچ')}
+            />
+            <span className="text-[11px] text-slate-400">in</span>
+          </div>
+          <div className="flex items-center gap-1 rounded bg-slate-950 border border-slate-700 px-1.5 py-0.5 font-mono text-xs">
+            <span className="text-[11px] text-emerald-300 font-bold">{tr('Slab:', 'سلیب:')}</span>
+            <input
+              type="number"
+              min="12"
+              max="140"
+              value={slabWidthIn}
+              onChange={(e) =>
+                onUpdateSlabConfig({ width: Math.max(12, Number(e.target.value) || 60) })
+              }
+              className="w-11 bg-transparent text-white font-bold text-center"
+              title={tr('Slab Width (Inches)', 'سلیب چوڑائی (انچ)')}
+            />
+            <span className="text-[11px] text-slate-400">×</span>
+            <input
+              type="number"
+              min="24"
+              max="160"
+              value={slabLengthIn}
+              onChange={(e) =>
+                onUpdateSlabConfig({ length: Math.max(24, Number(e.target.value) || 104) })
+              }
+              className="w-11 bg-transparent text-white font-bold text-center"
+              title={tr('Slab Length (Inches)', 'سلیب لمبائی (انچ)')}
+            />
+            <span className="text-[11px] text-slate-400">in</span>
+          </div>
+          <span className="text-[11px] font-bold text-emerald-300 tabular-nums">
+            {`${totalRoomSqFt.toFixed(1)} ${tr('Sq.Ft', 'مربع فٹ')} · ${totalBmPiecesCount} ${tr('pieces', 'پیس')}`}
+          </span>
+          <span className="text-[11px] text-slate-300">
+            {tr(
+              'Then Step 2: choose the design below → Step 3: look at the diagram.',
+              'پھر مرحلہ 2: نیچے ڈیزائن چنیں → مرحلہ 3: ڈایاگرام دیکھیں۔'
+            )}
+          </span>
+        </div>
+      </div>
+
+      {/* =====================================================================
           TOP AUTOCAD RIBBON (اوپر پٹی): FLOOR DESIGN TOOLS + STOCK & MANAGEMENT DROPDOWNS
          ===================================================================== */}
       <div
@@ -8723,7 +8960,7 @@ export function RoomFloorBookmatchPlanner({
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={() => handleSelectDesignMode('full_room_bookmatch')}
@@ -8770,6 +9007,26 @@ export function RoomFloorBookmatchPlanner({
                         <div className="w-full h-full border-[1.5px] border-amber-400 bg-sky-400/70" />
                       </div>
                       <div className="text-[10.5px] font-bold">{tr('Full Design', 'مکمل پٹی سمیت')}</div>
+                    </button>
+
+                    {/* Sir's spec (2026-12-05): RANDOM SIZE — same choice here
+                        in the ribbon, so the design is one tap away anywhere. */}
+                    <button
+                      type="button"
+                      onClick={() => handleSelectDesignMode('random_sizes')}
+                      className={`p-1.5 rounded border text-center space-y-1 cursor-pointer ${
+                        designMode === 'random_sizes'
+                          ? 'bg-emerald-600/30 border-emerald-400 text-white'
+                          : 'bg-slate-900 border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      <div className="mx-auto w-6 h-5 border border-emerald-400 grid grid-cols-2 grid-rows-2 gap-[1px] p-[1px]">
+                        <div className="bg-emerald-400/70" />
+                        <div className="bg-sky-400/60" />
+                        <div className="bg-amber-400/70" />
+                        <div className="bg-emerald-400/40" />
+                      </div>
+                      <div className="text-[10.5px] font-bold">{tr('🎲 Random Size', '🎲 رینڈم سائز')}</div>
                     </button>
                   </div>
 
@@ -12121,6 +12378,50 @@ export function RoomFloorBookmatchPlanner({
       </div>
 
       {/* =====================================================================
+          SLAB STATUS WITH THE DIAGRAM (Sir's spec 2026-12-05): how many slabs
+          are already cut, how many are still to cut, and how many pieces are
+          still useful — in plain words, right above the slab cards below.
+          "Cut" is a plain tick on each card (local session only, not saved).
+         ===================================================================== */}
+      {showSideStockDock && !isDiagramExpanded && (
+        <div
+          dir={cadLang === 'ur' ? 'rtl' : 'ltr'}
+          className="w-full rounded-lg border border-emerald-500/50 bg-emerald-950/30 px-2.5 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold print:hidden"
+        >
+          <span className="text-emerald-300">
+            {tr(
+              `✂️ Cut slabs: ${Math.min(cutSlabsCount, totalSameStockSlabsInList)} / ${totalSameStockSlabsInList}`,
+              `✂️ کٹی ہوئی سلیبیں: ${Math.min(cutSlabsCount, totalSameStockSlabsInList)} / ${totalSameStockSlabsInList}`
+            )}
+          </span>
+          <span className="text-amber-300">
+            {tr(
+              `⏳ Still to cut: ${Math.max(0, totalSameStockSlabsInList - cutSlabsCount)}`,
+              `⏳ ابھی کٹنی باقی: ${Math.max(0, totalSameStockSlabsInList - cutSlabsCount)}`
+            )}
+          </span>
+          <span className="text-sky-300">
+            {tr(
+              `♻️ Usable leftover pieces: ${livePostBmLeftovers.length}`,
+              `♻️ بچے کام کے ٹکڑے: ${livePostBmLeftovers.length}`
+            )}
+          </span>
+          <span className="text-slate-300">
+            {tr(
+              `Floor pieces: ${totalBmPiecesCount} · Room: ${totalRoomSqFt.toFixed(1)} Sq.Ft`,
+              `فرش کے پیس: ${totalBmPiecesCount} · کمرہ: ${totalRoomSqFt.toFixed(1)} مربع فٹ`
+            )}
+          </span>
+          <span className="text-slate-400 font-normal">
+            {tr(
+              '(Tap "✂️ کاٹ دی" on a slab card below when you cut it.)',
+              '(جس سلیب کو کاٹ لیں، نیچے اس کے کارڈ پر "✂️ کاٹ دی" دبائیں۔)'
+            )}
+          </span>
+        </div>
+      )}
+
+      {/* =====================================================================
           HORIZONTAL SCROLLABLE BOTTOM STOCK SLABS STRIP (EQUAL-SIZE UNIFORM CARDS)
          ===================================================================== */}
       {showSideStockDock && !isDiagramExpanded && (
@@ -12350,6 +12651,30 @@ export function RoomFloorBookmatchPlanner({
                         ? tr('Border/Extra', 'بارڈر/ایکسٹرا')
                         : ''}
                     </div>
+
+                    {/* Sir's spec (2026-12-05): mark this slab cut — feeds the
+                        slab-status bar above the strip. Local tick only. */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCutSlabNums((prev) => {
+                          const next = { ...prev };
+                          if (next[sNum]) delete next[sNum];
+                          else next[sNum] = true;
+                          return next;
+                        });
+                      }}
+                      className={`w-full px-1.5 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${
+                        cutSlabNums[sNum]
+                          ? 'bg-emerald-600 border-emerald-300 text-white'
+                          : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-emerald-500/60'
+                      }`}
+                    >
+                      {cutSlabNums[sNum]
+                        ? tr('✂️ Cut ✓', '✂️ کٹ گئی ✓')
+                        : tr('✂️ Mark Cut', '✂️ کاٹ دی')}
+                    </button>
                   </div>
                 );
               })

@@ -1620,6 +1620,18 @@ function SupplierPortalContent() {
             <CuttingOptimizerPro
               marbles={allMarbles}
               wizardMode={true}
+              // Sir's spec (2026-12-05): ONE optimizer, three places. This
+              // supplier sees/loads only HIS OWN stock (matched by the
+              // material names on his profile) and makes his bills with it,
+              // so the admin can see what stock he has.
+              stockScope={{
+                mode: 'supplier',
+                ownerId: supplier.id,
+                ownerName: supplier.name,
+                materialNames: Array.isArray(supplier.materialsSupplied)
+                  ? supplier.materialsSupplied
+                  : [],
+              }}
               onBackToHome={() => setActiveTab('rates')}
               onCancel={() => setActiveTab('rates')}
             />
