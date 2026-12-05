@@ -1275,9 +1275,17 @@ function resolveRoute(
     sale: { cat: 'Sale & Discount', labelUr: 'سیل اور خصوصی ڈسکاؤنٹ', labelEn: 'Sale & Discount Deals' },
   };
 
+  // Product detail is opened ONLY for the product_detail route (or for the
+  // home/marble/granite strips when a specific marble was named). A
+  // calculator / compare / expert / visualizer call that carries a marbleId
+  // must keep its own URL — previously the Boolean(marbleId) clause below
+  // hijacked EVERY such call to /product-detail, so navigate_to_page with
+  // calculator_vanity (or kitchen/stairs) + a marbleId never opened the
+  // calculator at all, and fill_calculator then failed with
+  // CALCULATOR_NOT_OPEN ("no access to the calculator").
   if (
     routeKey === 'product_detail' ||
-    (matchedMarble && (Boolean(marbleId?.trim()) || routeKey === 'home' || routeKey === 'marble' || routeKey === 'granite'))
+    (matchedMarble && (routeKey === 'home' || routeKey === 'marble' || routeKey === 'granite'))
   ) {
     const stoneName = matchedMarble?.name || searchQuery?.trim() || resolvedMarbleId;
     return {

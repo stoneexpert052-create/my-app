@@ -403,6 +403,9 @@ export function GeminiLiveConcierge() {
   const updateRequirementRef = useRef(updateRequirement);
   const setCustomerInfoRef = useRef(setCustomerInfo);
   const costsRef = useRef(costs);
+  // Last calculator fill_calculator opened by itself (calculator + marble),
+  // so a retry while the page is still loading does not re-navigate in a loop.
+  const pendingCalcOpenRef = useRef<{ key: string; at: number } | null>(null);
 
   useEffect(() => {
     transcriptsRef.current = transcripts;
@@ -1256,15 +1259,84 @@ export function GeminiLiveConcierge() {
         if (!validTypes.includes(calcType)) {
           return { ok: false, error: 'UNKNOWN_CALCULATOR', message: `No calculator named ${calcType} exists in the app.` };
         }
-        const req = [...requirementsRef.current]
-          .reverse()
-          .find((r) => r.type === (calcType as RequirementType));
-        if (!req) {
+        const findMarbleById = (id: string) =>
+          (app.marbles || []).find((m) => m.id.toLowerCase() === id.toLowerCase());
+        const isPerPieceMarble = (m: { materialType?: string | null } | undefined) =>
+          ['Vanity', 'Inlay', 'Antique'].includes((m?.materialType || '').trim());
+        // SELF-OPENING FILL (2026-12-05 fix): the old code only errored here
+        // ("navigate first, then fill"), but the guided flow never opened the
+        // vanity calculator at all — and navigate_to_page with a marbleId was
+        // hijacked to the product page by resolveRoute — so the assistant had
+        // "no access" to any calculator. Now fill opens the calculator itself
+        // and tells the model to retry with the same values once it is open.
+        const openCalculatorForFill = (
+          targetMarbleId: string
+        ): Record<string, any> => {
+          const routeKey =
+            calcType === 'window-sill'
+              ? 'calculator_window'
+              : calcType === 'labor_quote'
+                ? 'calculator_labor'
+                : `calculator_${calcType}`;
+          const resolved = resolveRoute(routeKey, app, targetMarbleId);
+          const key = `${calcType}:${targetMarbleId.toLowerCase()}`;
+          const last = pendingCalcOpenRef.current;
+          if (!(last && last.key === key && Date.now() - last.at < 15000)) {
+            pendingCalcOpenRef.current = { key, at: Date.now() };
+            handleServerUiAction({
+              action: 'navigate',
+              url: resolved.url,
+              labelUr: resolved.labelUr,
+              labelEn: resolved.labelEn,
+              guideTopic: resolved.guideTopic,
+              scrollTarget: resolved.scrollTarget,
+              focusCategory: resolved.focusCategory,
+              openLightbox: false,
+              shouldMinimizeDrawer: true,
+            });
+          }
+          const targetMarble = findMarbleById(targetMarbleId);
           return {
             ok: false,
-            error: 'CALCULATOR_NOT_OPEN',
-            message: 'The calculator is not open yet — navigate to it first with navigate_to_page, then fill it.',
+            error: 'CALCULATOR_OPENING',
+            calculator: calcType,
+            marbleId: targetMarbleId,
+            material: targetMarble?.name,
+            url: resolved.url,
+            message: `The ${calcType} calculator is opening now on ${targetMarble?.name || targetMarbleId} (${resolved.url}). The values you sent are NOT filled yet — call fill_calculator again with the SAME values (same length, width, sides, backsplash, marbleId) once the calculator is open. If it still says CALCULATOR_OPENING, wait a moment and call it again. Never give up and never just quote a price in words.`,
           };
+        };
+        if (!req) {
+          const askedId = typeof args.marbleId === 'string' ? args.marbleId.trim() : '';
+          const askedMarble = askedId ? findMarbleById(askedId) : undefined;
+          const active = activeProductFromPath();
+          const activeMarble = active ? findMarbleById(active.id) : undefined;
+          const lastReqMarbleId =
+            [...requirementsRef.current]
+              .reverse()
+              .find((r) => (r as any).marbleId)?.marbleId || '';
+          const lastMarble = lastReqMarbleId
+            ? findMarbleById(String(lastReqMarbleId))
+            : undefined;
+          const target = askedMarble || activeMarble || lastMarble || undefined;
+          if (!target) {
+            return {
+              ok: false,
+              error: 'NEED_MARBLE',
+              message:
+                calcType === 'vanity'
+                  ? 'No vanity calculator is open and no marble was named yet. Ask the customer which MARBLE the vanity should be made from, then call fill_calculator again with that marbleId — the calculator opens on that marble by itself. Never open the calculator on a ready-made vanity product.'
+                  : 'No calculator of this type is open and no material was named yet. Ask the customer which marble this is for, then call fill_calculator again with that marbleId — the calculator opens on that marble by itself.',
+            };
+          }
+          if (calcType === 'vanity' && isPerPieceMarble(target)) {
+            return {
+              ok: false,
+              error: 'NEED_MARBLE',
+              message: `The material named (${target.name}) is a ready-made fixed-price vanity, not a marble — a custom vanity cannot be calculated on it. Ask the customer which MARBLE the vanity should be made from, then call fill_calculator again with that marbleId.`,
+            };
+          }
+          return openCalculatorForFill(target.id);
         }
         const reqAny = req as any;
         const marble = reqAny.marble;
@@ -1280,10 +1352,16 @@ export function GeminiLiveConcierge() {
         // The material the customer named must be the material in the calculator.
         const askedMarbleId = typeof args.marbleId === 'string' ? args.marbleId.trim() : '';
         if (askedMarbleId && reqAny.marbleId && askedMarbleId !== reqAny.marbleId) {
+          const askedMarble = findMarbleById(askedMarbleId);
+          if (askedMarble && !(calcType === 'vanity' && isPerPieceMarble(askedMarble))) {
+            // Wrong material open — open the right marble's calculator now
+            // instead of dead-ending; the model retries the fill after it opens.
+            return openCalculatorForFill(askedMarble.id);
+          }
           return {
             ok: false,
             error: 'WRONG_MATERIAL',
-            message: `The open calculator is on ${marble?.name || 'another marble'} (${variantLabelText}, Rs. ${rate}). The customer asked for a different material — navigate to that material's calculator first with navigate_to_page (calculator_${calcType} + that marbleId), then fill it. Never calculate with the wrong material.`,
+            message: `The open calculator is on ${marble?.name || 'another marble'} (${variantLabelText}, Rs. ${rate}). The customer asked for a different material — ask which marble it should be, then call fill_calculator again with that marbleId and the calculator will open on it. Never calculate with the wrong material.`,
           };
         }
         // Sides / backsplash the customer named — these go INTO the calculator, not just into words.
@@ -1307,10 +1385,17 @@ export function GeminiLiveConcierge() {
         // multiplied by an area, and it cannot be re-sized in the calculator.
         if (calcType === 'vanity' && perPiece) {
           if ((lengthFt && lengthFt > 0) || (widthFt && widthFt > 0) || (areaSqFt && areaSqFt > 0)) {
+            // The customer already named a real marble to make the vanity
+            // from — open that marble's vanity calculator now instead of
+            // dead-ending; the model retries the fill after it opens.
+            const namedMarble = askedMarbleId ? findMarbleById(askedMarbleId) : undefined;
+            if (namedMarble && !isPerPieceMarble(namedMarble)) {
+              return openCalculatorForFill(namedMarble.id);
+            }
             return {
               ok: false,
               error: 'PER_PIECE_NOT_SIZED',
-              message: `This is a ready-made fixed-price vanity: ${marble?.name || 'Vanity'} — ${variantLabelText} — Rs. ${rate} per piece (fixed). A fixed-price vanity cannot be re-sized in the calculator and its price must never be multiplied by an area. Ask the customer which MARBLE the vanity should be made from, then open calculator_vanity on THAT marble and fill the size there.`,
+              message: `This is a ready-made fixed-price vanity: ${marble?.name || 'Vanity'} — ${variantLabelText} — Rs. ${rate} per piece (fixed). A fixed-price vanity cannot be re-sized in the calculator and its price must never be multiplied by an area. Ask the customer which MARBLE the vanity should be made from, then call fill_calculator again with that marbleId and the calculator will open on that marble.`,
             };
           }
           const fixedTotal = Math.round(rate);

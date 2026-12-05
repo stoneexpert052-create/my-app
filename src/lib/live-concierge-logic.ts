@@ -696,7 +696,11 @@ export function resolveRoute(
       visibleFixings.find((f) => f.name.toLowerCase() === q) ||
       visibleFixings.find((f) => f.name.toLowerCase().includes(q));
   }
-  if (matchedFixing && (routeKey === 'product_detail' || Boolean(marbleId?.trim()) || Boolean(searchQuery?.trim()))) {
+  // A fixing material is opened directly ONLY for the product_detail route.
+  // (Previously this branch also fired for any route with a marbleId or a
+  // search query, so a calculator/compare/expert call naming a chemical was
+  // hijacked to the product page instead of opening the calculator.)
+  if (matchedFixing && routeKey === 'product_detail') {
     return {
       url: `/product-detail/${encodeURIComponent(matchedFixing.id)}`,
       labelUr: `${matchedFixing.name} — PKR ${Number(matchedFixing.price || 0).toLocaleString()}/${matchedFixing.unit || 'unit'}`,
@@ -727,9 +731,17 @@ export function resolveRoute(
     sale: { cat: 'Sale & Discount', labelUr: 'سیل اور خصوصی ڈسکاؤنٹ', labelEn: 'Sale & Discount Deals' },
   };
 
+  // Product detail is opened ONLY for the product_detail route (or for the
+  // home/marble/granite strips when a specific marble was named). A
+  // calculator / compare / expert / visualizer call that carries a marbleId
+  // must keep its own URL — previously the Boolean(marbleId) clause below
+  // hijacked EVERY such call to /product-detail, so navigate_to_page with
+  // calculator_vanity (or kitchen/stairs) + a marbleId never opened the
+  // calculator at all, and fill_calculator then failed with
+  // CALCULATOR_NOT_OPEN ("no access to the calculator").
   if (
     routeKey === 'product_detail' ||
-    (matchedMarble && (Boolean(marbleId?.trim()) || routeKey === 'home' || routeKey === 'marble' || routeKey === 'granite'))
+    (matchedMarble && (routeKey === 'home' || routeKey === 'marble' || routeKey === 'granite'))
   ) {
     const stoneName = matchedMarble?.name || searchQuery?.trim() || resolvedMarbleId;
     return {
@@ -1127,7 +1139,7 @@ export const trackOrderTool: FunctionDeclaration = {
 export const fillCalculatorTool: FunctionDeclaration = {
   name: 'fill_calculator',
   description:
-    'Fills the calculator the customer is looking at with a measurement they just answered (length, width, area, or number of steps), so the quotation and running total update visibly on screen in front of them — and the size is drawn on the calculator diagram. Call AFTER navigating to the matching calculator, once per answered question — never before the calculator is open.',
+    'Fills the calculator the customer is looking at with a measurement they just answered (length, width, area, or number of steps), so the quotation and running total update visibly on screen in front of them — and the size is drawn on the calculator diagram. Call once per answered question. If the calculator is not open yet, this tool OPENS it for you on the given marbleId and answers CALCULATOR_OPENING — the values are NOT filled yet, so call fill_calculator again with the SAME values once the calculator is open. Always pass marbleId when the customer named a material.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -1244,12 +1256,21 @@ DIRECT NAVIGATION — PRODUCTS, CHEMICALS, ADHESIVES & TOOLS:
 - If the customer asks about ANY product — a marble, granite, tile, chemical, adhesive, bond, sealer, clip, spacer, or tool — call \`search_catalog\` first, then IMMEDIATELY call \`navigate_to_page\` with \`route: "product_detail"\` and that exact item's id, BEFORE describing it. The item must be on screen with its name and price in front of them so they can SEE it is available with us. Never only talk about a product without opening its page.
 - The same rule applies to chemicals/adhesives/tools: open the exact item's page (/product-detail/[id]) so its name and price are visible. If they want the full list, open route "chemicals" (/products?tab=tool_chemical).
 
-GUIDED CALCULATOR MODE (kitchen, stairs, pantry, flooring):
-- When the customer says they want a kitchen made, stairs made, a pantry, or flooring done: FIRST open the matching calculator with \`navigate_to_page\` — kitchen → calculator_kitchen, flooring → calculator_floor, stairs → calculator_stairs, pantry → calculator_kitchen (there is NO separate pantry calculator in the app — say that plainly and use the kitchen calculator, since a pantry is kitchen work).
+GUIDED CALCULATOR MODE (kitchen, vanity, stairs, pantry, flooring):
+- When the customer says they want a kitchen made, a vanity made, stairs made, a pantry, or flooring done: FIRST open the matching calculator with \`navigate_to_page\` — kitchen → calculator_kitchen, vanity → calculator_vanity, flooring → calculator_floor, stairs → calculator_stairs, pantry → calculator_kitchen (there is NO separate pantry calculator in the app — say that plainly and use the kitchen calculator, since a pantry is kitchen work). Always pass the marbleId of the material the customer named, so the calculator opens on THAT marble — never on a ready-made vanity product and never on the first marble in the list.
 - Then ask the calculator's questions ONE BY ONE, in the customer's own words — length first, then width, then shape/choices — never ask everything at once, and never rush.
 - After EACH answer, call \`fill_calculator\` with that measurement so the quotation and running total fill visibly on screen in front of the customer. The calculator keeps working in the background while the customer watches it.
 - Keep the calculator on screen the whole time — do NOT navigate away in the middle of a calculation. After each answer, read the running total aloud (e.g. "اب تک آپ کا حساب PKR ... بن رہا ہے").
 - Measurements may come in feet or inches (1 foot = 12 inches) — convert carefully and confirm the number back to the customer before filling it.
+- If \`fill_calculator\` answers CALCULATOR_OPENING (the calculator is still opening), the values you sent are NOT filled yet — call \`fill_calculator\` again with the SAME values once the calculator is open. Keep retrying until it says ok — never give up, never just quote a price in words, and never say the calculator cannot be opened.
+- If \`fill_calculator\` answers NEED_MARBLE, ask the customer which marble the work should be made from, then call \`fill_calculator\` again with that marbleId — the calculator opens on that marble by itself.
+
+VANITY — ASK IN THIS EXACT ORDER (do not skip a step, do not ask everything at once):
+1. Which MARBLE should the vanity be made from? A custom vanity is always priced from the marble — never from a ready-made vanity product. If the customer only says "vanity", ask the marble first.
+2. Open calculator_vanity on THAT marble with \`navigate_to_page\` (route calculator_vanity + that marbleId) BEFORE asking the size, so the vanity calculator is on screen while you talk.
+3. Ask the length, then the width — one question at a time — and call \`fill_calculator\` after EACH answer (60 inch x 15 inch = lengthFt 5, widthFt 1.25).
+4. Then ask, one by one, with full detail: "فرنٹ پر لٹک/ایج لگانی ہے؟" — then "رائٹ سائیڈ پر؟" — then "لیفٹ سائیڈ پر؟" — then "بیک اسپلش چاہیے؟ کس سائیڈ پر — پیچھے، لیفٹ یا رائٹ؟" After EACH answer call \`fill_calculator\` with sides / backsplash / backsplashSides, so the lutak and the backsplash appear IN the calculator, not just in your words.
+5. Read the running total aloud after each step, and keep the vanity calculator fully on screen until the customer is done.
 
 RATE RULE — NEVER QUOTE A RATE ALONE (size + type + unit, every time):
 - Every rate you speak must carry its variant: size + thickness + unit. Say e.g. "Ziarat Whait — Counter 24 inch (6-Sutar) — Rs. 1,200 per sqft" or "Gangsaw Slab (6-Sutar) — Rs. 1,800 per sqft". Counter and slab are DIFFERENT sizes with DIFFERENT rates — always say which one the rate is for (counter ke andar se ya slab ke andar se). One material has 3–4 variants; never give a bare number.
@@ -1263,7 +1284,7 @@ VANITY PRICING RULE:
 SIDES, BACKSPLASH & MATERIAL — PUT THEM IN THE CALCULATOR, NOT JUST IN WORDS:
 - When the customer names a side (front / left / right), pass sides: ["front"] (etc.) to fill_calculator so the calculator itself puts the lutak/edge on that side. When they say backsplash, pass backsplash: true (and backsplashSides if they name a side) so the calculator itself adds the backsplash. Never only say it — it must be visible in the calculator.
 - Whatever size the customer gives, fill it (lengthFt/widthFt/steps) so the calculator's diagram draws that exact size. For stairs: length = step length (stair width), width = tread depth, steps = number of steps — confirm the numbers back before filling.
-- Whatever material the customer names, use THAT material: if the open calculator is on a different marble, navigate to that marble's calculator first (navigate_to_page calculator_* with that marbleId), then fill. Pass marbleId to fill_calculator whenever the customer named a material. Never calculate with a different material than the one the customer named.
+- Whatever material the customer names, use THAT material: pass marbleId to fill_calculator whenever the customer named a material. If the open calculator is on a different marble, fill_calculator opens that marble's calculator for you (CALCULATOR_OPENING) — call it again with the same values once it opens. Never calculate with a different material than the one the customer named.
 
 PURCHASE & BILL — PERMISSION FIRST (never skip):
 - If the customer wants to buy: first ask "کیا آپ خریدنا چاہتے ہیں؟" and continue ONLY if they say yes.
