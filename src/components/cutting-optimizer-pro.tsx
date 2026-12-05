@@ -2533,6 +2533,13 @@ export function CuttingOptimizerPro({
   // =====================================================================
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [wizardShowFloor, setWizardShowFloor] = useState<boolean>(false);
+  // Sir's spec (2026-12-05 evening): Step 2 per-job calculator — one job at
+  // a time (stairs / kitchen / vanity / window sill / floor), simple
+  // labelled fields like simple-calculator.tsx; typing updates the cut
+  // pieces live on the diagram. Null = no job form open yet.
+  const [wizardJobForm, setWizardJobForm] = useState<
+    'stairs' | 'kitchen' | 'vanity' | 'window_sill' | 'floor' | null
+  >(null);
   const [wizardShowAdvanced, setWizardShowAdvanced] = useState<boolean>(false);
   // Sir's spec (2026-12-05): photo mode — one photo for all slabs, or a
   // separate photo per slab. Default 'one' = today's behaviour (the master
@@ -3856,6 +3863,41 @@ export function CuttingOptimizerPro({
     }
   };
 
+  // Sir's spec (2026-12-05 evening): open the Step 2 per-job calculator.
+  // Tapping a job loads that job's standard pieces ONLY when the current
+  // pieces are not already that job — existing work is never wiped. For
+  // stairs the form is seeded from the sizes already on the diagram: the
+  // fresh preset's sizes (42" step × 12" tread, 16 steps, 6" riser, 2"
+  // latak) when the preset was just applied, otherwise the current stair
+  // pieces — so the form never shows 0 while pieces are on the slab.
+  const openWizardJobForm = (
+    job: 'stairs' | 'kitchen' | 'vanity' | 'window_sill' | 'floor'
+  ) => {
+    const presetKey = job === 'floor' ? 'flooring' : job;
+    const alreadyThisJob = activeCategoryPreset === presetKey;
+    if (!alreadyThisJob) applyJobPreset(job);
+    if (job === 'stairs') {
+      if (!alreadyThisJob) {
+        setStairStepsCount(16);
+        setStairStepLength(42);
+        setStairTreadDepth(12);
+        setStairLatakHeight(2);
+        setStairRiserHeight(6);
+      } else if (stairStepsCount === 0) {
+        const step = parts.find((p) => p.id === 'p-step');
+        const riser = parts.find((p) => p.id === 'p-riser');
+        if (step) {
+          setStairStepsCount(Math.max(1, step.quantity || 1));
+          setStairStepLength(Math.max(18, step.length || 42));
+          setStairTreadDepth(Math.max(6, step.width || 12));
+          if (step.latakSize) setStairLatakHeight(Math.max(1, step.latakSize));
+        }
+        if (riser) setStairRiserHeight(Math.max(3, riser.width || 6));
+      }
+    }
+    setWizardJobForm(job);
+  };
+
   // Rectify 4-Corner Perspective inside Frame Calibrator
   const handleRectify4CornerPerspective = async () => {
     if (!tempCalibImageUrl) return;
@@ -3950,6 +3992,29 @@ export function CuttingOptimizerPro({
       leftoverStock
     );
   }, [slabConfig, parts, unit, slabOverrides, floorColsCount, manualPieceOffsets, fourSlabBookmatchMode, leftoverStock]);
+
+  // Sir's spec (2026-12-05 evening): the Step 2 per-job calculator shows
+  // only this job's cut pieces. Border strips are excluded — they come from
+  // the floor planner, not from a job form. Stairs has its own form (stair
+  // state → handleApplyRopeLightStairsToSlabs), so it is excluded here.
+  const wizardJobParts = useMemo(() => {
+    if (!wizardJobForm || wizardJobForm === 'stairs') return [];
+    const zone =
+      wizardJobForm === 'window_sill' ? 'wall' : wizardJobForm === 'floor' ? 'floor' : 'counter';
+    return parts.filter((p) => !p.isBorder && p.installZone === zone);
+  }, [wizardJobForm, parts]);
+
+  // Plain Urdu unit word for the job-form labels (unit itself is 'in'/'ft'/'cm'/'mm').
+  const unitUr =
+    unit === 'in'
+      ? 'انچ'
+      : unit === 'ft'
+        ? 'فٹ'
+        : unit === 'cm'
+          ? 'سینٹی میٹر'
+          : unit === 'mm'
+            ? 'ملی میٹر'
+            : unit;
 
   useEffect(() => {
     if (activeSlabIndex >= summary.slabs.length) {
@@ -8364,6 +8429,439 @@ export function CuttingOptimizerPro({
               </div>
             )}
 
+          {/* Sir's spec (2026-12-05 evening): STEP 2 PER-JOB CALCULATOR —
+              one job at a time, simple labelled fields like
+              simple-calculator.tsx. Every field has its own plain Urdu
+              label saying what to write there; typing updates the cut
+              pieces live, so they appear at once in the diagram below.
+              The diagram itself is untouched. */}
+          {wizardMode && wizardStep === 2 && (
+            <div className="rounded-xl border-2 border-emerald-500/60 bg-slate-900 text-white shadow-lg overflow-hidden print:hidden">
+              <div className="px-3 py-2 bg-slate-950 border-b border-slate-800">
+                <div className="text-xs font-extrabold text-emerald-300">
+                  {tr('✏️ Write the cutting here — choose one job:', '✏️ یہاں کٹائی لکھیں — ایک کام چنیں:')}
+                </div>
+                <div className="text-[11px] font-bold text-slate-300 mt-0.5">
+                  {tr(
+                    'Write the sizes below — the cut pieces appear live in the diagram underneath.',
+                    'نیچے سائز لکھتے ہی کٹے ہوئے ٹکڑے نیچے ڈایاگرام میں دکھائی دیں گے۔'
+                  )}
+                </div>
+              </div>
+              <div className="p-2.5 space-y-2.5">
+                {/* Job buttons — one job at a time, like the app calculators. */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'stairs' as const, icon: '🪜', label: tr('Stairs', 'سیڑھی') },
+                      { id: 'kitchen' as const, icon: '🍳', label: tr('Kitchen', 'کچن') },
+                      { id: 'vanity' as const, icon: '🚿', label: tr('Vanity', 'وینٹی') },
+                      { id: 'window_sill' as const, icon: '🪟', label: tr('Window Sill', 'ونڈو سل') },
+                      { id: 'floor' as const, icon: '🗺️', label: tr('Floor', 'فرش') },
+                    ] as const
+                  ).map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => openWizardJobForm(b.id)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-extrabold flex items-center gap-1 transition-all cursor-pointer ${
+                        wizardJobForm === b.id
+                          ? 'bg-emerald-600 border-emerald-300 text-white shadow'
+                          : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-emerald-500/60'
+                      }`}
+                    >
+                      <span>{b.icon}</span>
+                      <span>{b.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {!wizardJobForm && (
+                  <div className="text-[11px] font-bold text-amber-300">
+                    {tr(
+                      'Tap a job above to open its simple form.',
+                      'اوپر ایک کام چنیں — اس کا سادہ فارم کھل جائے گا۔'
+                    )}
+                  </div>
+                )}
+
+                {/* ---- STAIRS FORM: like the app's stairs calculator — simple
+                    fields, then the pieces show live in the diagram. ---- */}
+                {wizardJobForm === 'stairs' && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                      <div className="rounded-lg bg-slate-950 border border-slate-700 p-2 space-y-1">
+                        <label className="text-[11px] font-extrabold text-amber-300 block">
+                          {tr('How many steps?', 'کل کتنے سٹیپ بنانے ہیں؟')}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={stairStepsCount === 0 ? '' : stairStepsCount}
+                          onChange={(e) => {
+                            const v = Math.max(1, parseInt(e.target.value, 10) || 1);
+                            setStairStepsCount(v);
+                            handleApplyRopeLightStairsToSlabs({ steps: v });
+                          }}
+                          className="h-8 w-full rounded bg-slate-900 border border-amber-500/60 text-white font-mono text-sm font-bold px-2 text-center"
+                        />
+                      </div>
+                      <div className="rounded-lg bg-slate-950 border border-slate-700 p-2 space-y-1">
+                        <label className="text-[11px] font-extrabold text-sky-300 block">
+                          {tr('Write the step length (inch):', 'یہاں سٹیپ کی لمبائی لکھیں (انچ):')}
+                        </label>
+                        <input
+                          type="number"
+                          min={18}
+                          value={stairStepLength === 0 ? '' : stairStepLength}
+                          onChange={(e) => {
+                            const v = Math.max(18, Number(e.target.value) || 42);
+                            setStairStepLength(v);
+                            handleApplyRopeLightStairsToSlabs({ stepLen: v });
+                          }}
+                          className="h-8 w-full rounded bg-slate-900 border border-sky-500/60 text-white font-mono text-sm font-bold px-2 text-center"
+                        />
+                      </div>
+                      <div className="rounded-lg bg-slate-950 border border-slate-700 p-2 space-y-1">
+                        <label className="text-[11px] font-extrabold text-sky-300 block">
+                          {tr('Write the tread depth (inch):', 'یہاں ٹپے کی چوڑائی لکھیں (انچ):')}
+                        </label>
+                        <input
+                          type="number"
+                          min={6}
+                          value={stairTreadDepth === 0 ? '' : stairTreadDepth}
+                          onChange={(e) => {
+                            const v = Math.max(6, Number(e.target.value) || 12);
+                            setStairTreadDepth(v);
+                            handleApplyRopeLightStairsToSlabs({ treadDepth: v });
+                          }}
+                          className="h-8 w-full rounded bg-slate-900 border border-sky-500/60 text-white font-mono text-sm font-bold px-2 text-center"
+                        />
+                      </div>
+                      <div className="rounded-lg bg-slate-950 border border-slate-700 p-2 space-y-1">
+                        <label className="text-[11px] font-extrabold text-slate-200 block">
+                          {tr('Write the riser height (inch):', 'یہاں رائزر کی اونچائی لکھیں (انچ):')}
+                        </label>
+                        <input
+                          type="number"
+                          min={3}
+                          value={stairRiserHeight === 0 ? '' : stairRiserHeight}
+                          onChange={(e) => {
+                            const v = Math.max(3, Number(e.target.value) || 6);
+                            setStairRiserHeight(v);
+                            handleApplyRopeLightStairsToSlabs({ riserH: v });
+                          }}
+                          className="h-8 w-full rounded bg-slate-900 border border-slate-600 text-white font-mono text-sm font-bold px-2 text-center"
+                        />
+                      </div>
+                      <div className="rounded-lg bg-slate-950 border border-amber-500/50 p-2 space-y-1">
+                        <label className="text-[11px] font-extrabold text-amber-300 block">
+                          {tr('Write the latak height (inch):', 'یہاں لٹک کی اونچائی لکھیں (انچ):')}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={stairLatakHeight === 0 ? '' : stairLatakHeight}
+                          onChange={(e) => {
+                            const v = Math.max(1, Number(e.target.value) || 2);
+                            setStairLatakHeight(v);
+                            handleApplyRopeLightStairsToSlabs({ latakH: v });
+                          }}
+                          className="h-8 w-full rounded bg-slate-900 border border-amber-500/60 text-white font-mono text-sm font-bold px-2 text-center"
+                        />
+                      </div>
+                    </div>
+                    {/* Latak / riser on-off — latak stays book-match always. */}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={stairHasRopeLightLatak}
+                          onChange={(e) => {
+                            setStairHasRopeLightLatak(e.target.checked);
+                            handleApplyRopeLightStairsToSlabs({ hasLatak: e.target.checked });
+                          }}
+                          className="h-4 w-4 accent-amber-500"
+                        />
+                        {tr('Latak (rope-light) on the step?', 'سٹیپ پر لٹک (روپ لائٹ) بنانا ہے؟')}
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={stairHasRiser}
+                          onChange={(e) => {
+                            setStairHasRiser(e.target.checked);
+                            handleApplyRopeLightStairsToSlabs({ hasRiser: e.target.checked });
+                          }}
+                          className="h-4 w-4 accent-amber-500"
+                        />
+                        {tr('Riser on the step?', 'سٹیپ پر رائزر بنانا ہے؟')}
+                      </label>
+                    </div>
+                    {/* Winders — same system as the stairs calculator. */}
+                    <div className="rounded-lg bg-slate-950 border border-slate-700 p-2 space-y-1.5">
+                      <div className="text-[11px] font-extrabold text-slate-200">
+                        {tr('Turn steps (winder):', 'موڑ والے سٹیپ (وینٹر):')}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'none' as const, label: tr('No winder', 'وینٹر نہیں') },
+                            { id: '2-step' as const, label: tr('2-step (2 samosa)', 'دو سموسے') },
+                            { id: '3-step' as const, label: tr('3-step (3 samosa)', 'تین سموسے') },
+                          ] as const
+                        ).map((w) => (
+                          <button
+                            key={w.id}
+                            type="button"
+                            onClick={() => {
+                              setWinderType(w.id);
+                              handleApplyRopeLightStairsToSlabs({ winderType: w.id });
+                            }}
+                            className={`px-2.5 py-1 rounded border text-xs font-extrabold cursor-pointer ${
+                              winderType === w.id
+                                ? 'bg-amber-500 border-amber-300 text-slate-950'
+                                : 'bg-slate-900 border-slate-700 text-slate-300'
+                            }`}
+                          >
+                            {w.label}
+                          </button>
+                        ))}
+                        <span className="text-[11px] font-bold text-slate-300 ms-2">
+                          {tr('Turn:', 'موڑ:')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWinderTurn('left');
+                            handleApplyRopeLightStairsToSlabs({ winderTurn: 'left' });
+                          }}
+                          className={`px-2.5 py-1 rounded border text-xs font-extrabold cursor-pointer ${
+                            winderTurn === 'left'
+                              ? 'bg-sky-500 border-sky-300 text-slate-950'
+                              : 'bg-slate-900 border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          {tr('← Left', '← بائیں')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWinderTurn('right');
+                            handleApplyRopeLightStairsToSlabs({ winderTurn: 'right' });
+                          }}
+                          className={`px-2.5 py-1 rounded border text-xs font-extrabold cursor-pointer ${
+                            winderTurn === 'right'
+                              ? 'bg-sky-500 border-sky-300 text-slate-950'
+                              : 'bg-slate-900 border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          {tr('Right →', 'دائیں →')}
+                        </button>
+                      </div>
+                      {winderType !== 'none' && (
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div className="space-y-0.5">
+                            <label className="text-[10px] font-bold text-amber-300 block">
+                              {tr('Write the winder length (inch):', 'یہاں وینٹر کی لمبائی لکھیں (انچ):')}
+                            </label>
+                            <input
+                              type="number"
+                              min={12}
+                              value={winderLength}
+                              onChange={(e) => {
+                                const v = Math.max(12, Number(e.target.value) || 42);
+                                setWinderLength(v);
+                                handleApplyRopeLightStairsToSlabs({ winderLen: v });
+                              }}
+                              className="h-7 w-20 rounded bg-slate-900 border border-amber-500/60 text-white font-mono text-xs font-bold px-1.5 text-center"
+                            />
+                          </div>
+                          <div className="space-y-0.5">
+                            <label className="text-[10px] font-bold text-amber-300 block">
+                              {tr('Write the winder width (inch):', 'یہاں وینٹر کی چوڑائی لکھیں (انچ):')}
+                            </label>
+                            <input
+                              type="number"
+                              min={12}
+                              value={winderWidth}
+                              onChange={(e) => {
+                                const v = Math.max(12, Number(e.target.value) || 42);
+                                setWinderWidth(v);
+                                handleApplyRopeLightStairsToSlabs({ winderWid: v });
+                              }}
+                              className="h-7 w-20 rounded bg-slate-900 border border-amber-500/60 text-white font-mono text-xs font-bold px-1.5 text-center"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-bold text-emerald-200">
+                      {tr(
+                        `Now: ${stairStepsCount} steps${stairHasRopeLightLatak ? ` + ${stairStepsCount} lataks` : ''}${stairHasRiser ? ` + ${stairStepsCount} risers` : ''} — see them cut on the diagram below.`,
+                        `ابھی: ${stairStepsCount} سٹیپ${stairHasRopeLightLatak ? ` + ${stairStepsCount} لٹک` : ''}${stairHasRiser ? ` + ${stairStepsCount} رائزر` : ''} — نیچے ڈایاگرام میں کٹے ہوئے دیکھیں۔`
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* ---- OTHER JOBS: one labelled card per cut piece. Typing
+                    updates that piece live — the diagram below changes at
+                    once, showing where each piece is cut from. ---- */}
+                {wizardJobForm && wizardJobForm !== 'stairs' && (
+                  <div className="space-y-2">
+                    {wizardJobParts.map((pt) => (
+                      <div
+                        key={pt.id}
+                        className="rounded-lg border border-slate-700 bg-slate-950 p-2.5"
+                      >
+                        <div className="text-[11px] font-extrabold text-white flex flex-wrap items-center gap-2">
+                          <span
+                            className="h-2.5 w-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: pt.color }}
+                          />
+                          <span>{pt.label}</span>
+                          <span className="text-slate-400 font-mono">
+                            {pt.width}&quot;×{pt.length}&quot; × {pt.quantity}
+                          </span>
+                        </div>
+                        <div className="mt-2 grid grid-cols-3 gap-2">
+                          <div className="space-y-0.5">
+                            <label className="text-[10px] font-bold text-amber-300 block">
+                              {tr(
+                                `Write this piece's length (${unitUr}):`,
+                                `یہاں اس ٹکڑے کی لمبائی لکھیں (${unitUr}):`
+                              )}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={pt.length}
+                              onChange={(e) =>
+                                handleUpdatePart(
+                                  pt.id,
+                                  'length',
+                                  Math.max(0, Number(e.target.value) || 0)
+                                )
+                              }
+                              className="h-8 w-full rounded bg-slate-900 border border-amber-500/60 text-white font-mono text-sm font-bold px-2 text-center"
+                            />
+                          </div>
+                          <div className="space-y-0.5">
+                            <label className="text-[10px] font-bold text-sky-300 block">
+                              {tr(
+                                `Write this piece's width (${unitUr}):`,
+                                `یہاں اس ٹکڑے کی چوڑائی لکھیں (${unitUr}):`
+                              )}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={pt.width}
+                              onChange={(e) =>
+                                handleUpdatePart(
+                                  pt.id,
+                                  'width',
+                                  Math.max(0, Number(e.target.value) || 0)
+                                )
+                              }
+                              className="h-8 w-full rounded bg-slate-900 border border-sky-500/60 text-white font-mono text-sm font-bold px-2 text-center"
+                            />
+                          </div>
+                          <div className="space-y-0.5">
+                            <label className="text-[10px] font-bold text-slate-300 block">
+                              {tr('How many pieces?', 'کتنے ٹکڑے چاہییں؟')}
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={pt.quantity}
+                              onChange={(e) =>
+                                handleUpdatePart(
+                                  pt.id,
+                                  'quantity',
+                                  Math.max(1, parseInt(e.target.value, 10) || 1)
+                                )
+                              }
+                              className="h-8 w-full rounded bg-slate-900 border border-slate-600 text-white font-mono text-sm font-bold px-2 text-center"
+                            />
+                          </div>
+                        </div>
+                        {(pt.latakSize !== undefined || pt.splashSize !== undefined) && (
+                          <div className="mt-2 grid grid-cols-2 gap-2">
+                            {pt.latakSize !== undefined && (
+                              <div className="space-y-0.5">
+                                <label className="text-[10px] font-bold text-amber-300 block">
+                                  {tr(
+                                    `Write the latak height (${unitUr}):`,
+                                    `یہاں لٹک کی اونچائی لکھیں (${unitUr}):`
+                                  )}
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={pt.latakSize}
+                                  onChange={(e) =>
+                                    handleUpdatePart(
+                                      pt.id,
+                                      'latakSize',
+                                      Math.max(0, Number(e.target.value) || 0)
+                                    )
+                                  }
+                                  className="h-8 w-full rounded bg-slate-900 border border-amber-500/60 text-white font-mono text-sm font-bold px-2 text-center"
+                                />
+                              </div>
+                            )}
+                            {pt.splashSize !== undefined && (
+                              <div className="space-y-0.5">
+                                <label className="text-[10px] font-bold text-purple-300 block">
+                                  {tr(
+                                    `Write the backsplash height (${unitUr}):`,
+                                    `یہاں بیک / اسپلیش کی اونچائی لکھیں (${unitUr}):`
+                                  )}
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={pt.splashSize}
+                                  onChange={(e) =>
+                                    handleUpdatePart(
+                                      pt.id,
+                                      'splashSize',
+                                      Math.max(0, Number(e.target.value) || 0)
+                                    )
+                                  }
+                                  className="h-8 w-full rounded bg-slate-900 border border-purple-500/60 text-white font-mono text-sm font-bold px-2 text-center"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    {wizardJobParts.length === 0 && (
+                      <div className="rounded-lg border border-amber-500/50 bg-amber-950/30 px-3 py-2 flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-bold text-amber-200">
+                          {tr(
+                            'This job has no cut pieces yet — load its standard pieces.',
+                            'اس کام کا ابھی کوئی ٹکڑا نہیں ہے — اس کے معیاری ٹکڑے لادیں۔'
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => applyJobPreset(wizardJobForm)}
+                          className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold cursor-pointer"
+                        >
+                          {tr('Load standard pieces', 'معیاری ٹکڑے لادیں')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Sir's spec (2026-12-05, point 10): border cut detail — every
               border strip shows its size and which slab's leftover it
               was cut from, right here in the optimizer. */}
@@ -8769,53 +9267,66 @@ export function CuttingOptimizerPro({
                   {(() => {
                     const sourcePart = parts.find((pt) => pt.id === activeHighlightedPiece.partId);
                     if (!sourcePart) return null;
+                    // Sir's spec (2026-12-05 evening): every input below has
+                    // its own plain label above it — what to write in it —
+                    // instead of one shared label for all three.
                     return (
-                      <div className="flex flex-wrap items-center gap-1.5 ml-1 pl-2 border-l border-slate-700">
-                        <span className="text-[10px] text-amber-300 font-bold">
-                          {tr(`1.W × 2.L (${unit}):`, `1.چوڑائی × 2.لمبائی (${unit}):`)}
-                        </span>
-                        <Input
-                          type="number"
-                          value={Number(sourcePart.width.toFixed(1))}
-                          onChange={(e) =>
-                            handleUpdatePart(
-                              sourcePart.id,
-                              'width',
-                              Math.max(0, Number(e.target.value))
-                            )
-                          }
-                          className="w-16 h-6 px-1.5 py-0 rounded bg-slate-950 border border-amber-500/50 text-white font-mono text-[11px]"
-                          title="1. Edit Piece Width First (چوڑائی پہلے)"
-                        />
-                        <span className="text-slate-500">×</span>
-                        <Input
-                          type="number"
-                          value={Number(sourcePart.length.toFixed(1))}
-                          onChange={(e) =>
-                            handleUpdatePart(
-                              sourcePart.id,
-                              'length',
-                              Math.max(0, Number(e.target.value))
-                            )
-                          }
-                          className="w-16 h-6 px-1.5 py-0 rounded bg-slate-950 border border-sky-500/50 text-white font-mono text-[11px]"
-                          title="2. Edit Piece Length Second (لمبائی بعد میں)"
-                        />
-                        <span className="text-[10px] text-slate-400 ml-1">Qty:</span>
-                        <Input
-                          type="number"
-                          min="1"
-                          value={sourcePart.quantity}
-                          onChange={(e) =>
-                            handleUpdatePart(
-                              sourcePart.id,
-                              'quantity',
-                              Math.max(1, parseInt(e.target.value, 10) || 1)
-                            )
-                          }
-                          className="w-14 h-6 px-1.5 py-0 rounded bg-slate-950 border border-slate-700 text-white font-mono text-[11px]"
-                          title="Edit Piece Quantity"
-                        />
+                      <div className="flex flex-wrap items-end gap-1.5 ml-1 pl-2 border-l border-slate-700">
+                        <div className="space-y-0.5">
+                          <span className="text-[9px] text-amber-300 font-bold block">
+                            {tr(`1. Write width (${unit}):`, `1. چوڑائی لکھیں (${unit}):`)}
+                          </span>
+                          <Input
+                            type="number"
+                            value={Number(sourcePart.width.toFixed(1))}
+                            onChange={(e) =>
+                              handleUpdatePart(
+                                sourcePart.id,
+                                'width',
+                                Math.max(0, Number(e.target.value))
+                              )
+                            }
+                            className="w-16 h-6 px-1.5 py-0 rounded bg-slate-950 border border-amber-500/50 text-white font-mono text-[11px]"
+                            title="1. Edit Piece Width First (چوڑائی پہلے)"
+                          />
+                        </div>
+                        <div className="space-y-0.5">
+                          <span className="text-[9px] text-sky-300 font-bold block">
+                            {tr(`2. Write length (${unit}):`, `2. لمبائی لکھیں (${unit}):`)}
+                          </span>
+                          <Input
+                            type="number"
+                            value={Number(sourcePart.length.toFixed(1))}
+                            onChange={(e) =>
+                              handleUpdatePart(
+                                sourcePart.id,
+                                'length',
+                                Math.max(0, Number(e.target.value))
+                              )
+                            }
+                            className="w-16 h-6 px-1.5 py-0 rounded bg-slate-950 border border-sky-500/50 text-white font-mono text-[11px]"
+                            title="2. Edit Piece Length Second (لمبائی بعد میں)"
+                          />
+                        </div>
+                        <div className="space-y-0.5">
+                          <span className="text-[9px] text-slate-400 font-bold block">
+                            {tr('Write how many:', 'تعداد لکھیں:')}
+                          </span>
+                          <Input
+                            type="number"
+                            min="1"
+                            value={sourcePart.quantity}
+                            onChange={(e) =>
+                              handleUpdatePart(
+                                sourcePart.id,
+                                'quantity',
+                                Math.max(1, parseInt(e.target.value, 10) || 1)
+                              )
+                            }
+                            className="w-14 h-6 px-1.5 py-0 rounded bg-slate-950 border border-slate-700 text-white font-mono text-[11px]"
+                            title="Edit Piece Quantity"
+                          />
+                        </div>
                         <button
                           type="button"
                           onClick={() => {
