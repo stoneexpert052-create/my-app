@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import Image from 'next/image';
+import { LoadingSpinner } from '@/components/loading-spinner';
 import type { Marble, FixingMaterial, ServiceProvider } from '@/lib/types';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { fixingMaterialCategories, FIXING_SECTION_CATEGORIES, isSameCategory } from '@/lib/data';
@@ -247,6 +248,9 @@ export default function Home() {
   }, []);
 
   const [isImagePopupOpen, setIsImagePopupOpen] = useState(false);
+  // First hero slide loading state: while it downloads, show a round
+  // spinner + a short line instead of a stuck building/house photo.
+  const [heroImgLoaded, setHeroImgLoaded] = useState(false);
   const [isCalculatorLoading, setIsCalculatorLoading] = useState(false);
   const [isExitDialogOpen, setIsExitDialogOpen] = useState(false);
   const [isExited, setIsExited] = useState(false);
@@ -1209,7 +1213,18 @@ export default function Home() {
                                priority={idx === 0}
                                loading={idx === 0 ? 'eager' : 'lazy'}
                                decoding="async"
+                               onLoad={() => {
+                                 if (idx === 0) setHeroImgLoaded(true);
+                               }}
+                               onError={() => {
+                                 if (idx === 0) setHeroImgLoaded(true);
+                               }}
                              />
+                             {idx === 0 && !heroImgLoaded && (
+                               <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-950/60 pointer-events-none">
+                                 <LoadingSpinner size="lg" label="تصویر لوڈ ہو رہی ہے…" labelClassName="text-white/85" />
+                               </div>
+                             )}
 
                              {/* Highlight Sale Ribbon & Badges */}
                              {Boolean((item as any).onSale || ((item as any).discount && (item as any).discount > 0)) && (

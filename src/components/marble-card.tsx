@@ -11,12 +11,13 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import type { Marble } from '@/lib/types';
-import { Calculator, Gem, Truck, Globe, ShoppingCart, Flame, Maximize2, Clock } from 'lucide-react';
+import { Calculator, Gem, Truck, Globe, ShoppingCart, Flame, Maximize2, Clock, ImageOff } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { formatSaleBadgeText } from '@/lib/utils';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { getSeoImageUrl, getSeoImageAlt } from '@/lib/seo';
-import React from 'react';
+import { LoadingSpinner } from '@/components/loading-spinner';
+import React, { useState, useEffect } from 'react';
 
 interface MarbleCardProps {
   marble: Marble;
@@ -40,6 +41,16 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
     : '';
   const imageAlt = getSeoImageAlt(marble.name, marble.materialType);
 
+  // While the picture is still downloading, show a round spinner + a short
+  // line instead of a stuck building/house photo, so the customer knows
+  // the picture is still loading. On failure show a plain empty state.
+  const [imgLoading, setImgLoading] = useState(true);
+  const [imgError, setImgError] = useState(false);
+  useEffect(() => {
+    setImgLoading(true);
+    setImgError(false);
+  }, [imageUrl]);
+
   const prices = marble.variants?.map(v => v.price).filter((p): p is number => typeof p === 'number' && p > 0) || [];
   const minPrice = prices.length > 0 ? Math.min(...prices) : null;
   // The cheapest variant — its size belongs next to the price, because one
@@ -61,20 +72,38 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
           prefetch={false}
           className="aspect-square w-full overflow-hidden relative block bg-slate-950"
         >
-          {hasRealImage ? (
-            <Image
-              src={imageUrl}
-              alt={imageAlt}
-              width={600}
-              height={600}
-              sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-              loading="lazy"
-              decoding="async"
-              data-ai-hint={marble.imageHint}
-              referrerPolicy="no-referrer"
-              className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
-              unoptimized={imageUrl.startsWith('data:') || imageUrl.startsWith('/api/stone-image/')}
-            />
+          {hasRealImage && !imgError ? (
+            <>
+              <Image
+                src={imageUrl}
+                alt={imageAlt}
+                width={600}
+                height={600}
+                sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                loading="lazy"
+                decoding="async"
+                data-ai-hint={marble.imageHint}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
+                unoptimized={imageUrl.startsWith('data:') || imageUrl.startsWith('/api/stone-image/')}
+                onLoad={() => setImgLoading(false)}
+                onError={() => {
+                  setImgLoading(false);
+                  setImgError(true);
+                }}
+              />
+              {imgLoading && (
+                <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/70 pointer-events-none">
+                  <LoadingSpinner size="md" label="تصویر لوڈ ہو رہی ہے…" labelClassName="text-white/85" />
+                </div>
+              )}
+            </>
+          ) : imgError ? (
+            <div className="h-full w-full flex flex-col items-center justify-center gap-2 p-6 text-center bg-slate-950">
+              <ImageOff className="h-8 w-8 text-muted-foreground" />
+              <p className="text-sm font-bold text-white/85">تصویر نہیں کھلی</p>
+              <p className="text-xs text-muted-foreground" dir="rtl">انٹرنیٹ چیک کر کے دوبارہ کھولیں</p>
+            </div>
           ) : (
             <div className="h-full w-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950 relative">
               <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,rgba(245,158,11,0.16),transparent_65%)]" />
@@ -140,8 +169,8 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
             </span>
           </div>
 
-          {/* Quick Fullscreen Gallery Lightbox Button (only when real image exists) */}
-          {hasRealImage && (
+          {/* Quick Fullscreen Gallery Lightbox Button (only when real image exists and loaded) */}
+          {hasRealImage && !imgError && (
             <button
               type="button"
               onClick={(e) => {

@@ -10591,6 +10591,106 @@ export function RoomFloorBookmatchPlanner({
           LARGE FLOOR PLAN DESIGNER (LEFT 8 COLS) + SMALL SELECTED PIECE/SLAB PREVIEW (RIGHT 4 COLS)
          ===================================================================== */}
       <div className="w-full" dir={cadLang === 'ur' ? 'rtl' : 'ltr'}>
+        {/* Sir's spec (2026-12-05, Round 5): FLOORING — room size and room
+            names sit ON TOP of the big diagram, in plain sight (not hidden
+            inside a dropdown): write the room size here, add rooms and
+            name each one (TV lounge, hall, ...). The big diagram below
+            forms from these sizes; the cutting slabs stay visible in the
+            side strip. Reuses the planner's own room state/handlers. */}
+        <div className="mb-2 rounded-xl border-2 border-sky-500/60 bg-slate-900 text-white shadow-lg overflow-hidden print:hidden">
+          <div className="px-3 py-2 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-extrabold text-sky-300">
+              {tr('🗺️ Room size — write it on top of the diagram:', '🗺️ کمرے کا سائز — ڈایاگرام کے اوپر لکھیں:')}
+            </span>
+            <input
+              type="text"
+              value={roomNameInput}
+              onChange={(e) => setRoomNameInput(e.target.value)}
+              placeholder={tr('Room name — e.g. TV Lounge / Hall', 'کمرے کا نام — جیسے ٹی وی لاؤنج / ہال')}
+              className="h-8 min-w-44 flex-1 rounded-md border border-slate-600 bg-slate-950 px-2 text-xs font-bold text-white"
+            />
+            <label className="flex items-center gap-1 text-[11px] font-bold text-amber-300">
+              {tr('Width (ft):', 'چوڑائی (فٹ):')}
+              <input
+                type="number"
+                min={4}
+                max={100}
+                value={roomWidthFt}
+                onChange={(e) => setRoomWidthFt(Math.max(4, Number(e.target.value) || 4))}
+                className="h-8 w-16 rounded-md border border-amber-500/60 bg-slate-950 px-1.5 text-xs font-mono font-bold text-white text-center"
+              />
+            </label>
+            <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+              {tr('+ in:', '+ انچ:')}
+              <input
+                type="number"
+                min={0}
+                max={11}
+                value={roomWidthExtraIn}
+                onChange={(e) => setRoomWidthExtraIn(Math.max(0, Math.min(11, Number(e.target.value) || 0)))}
+                className="h-8 w-12 rounded-md border border-slate-600 bg-slate-950 px-1 text-xs font-mono font-bold text-white text-center"
+              />
+            </label>
+            <label className="flex items-center gap-1 text-[11px] font-bold text-sky-300">
+              {tr('Length (ft):', 'لمبائی (فٹ):')}
+              <input
+                type="number"
+                min={4}
+                max={100}
+                value={roomLengthFt}
+                onChange={(e) => setRoomLengthFt(Math.max(4, Number(e.target.value) || 4))}
+                className="h-8 w-16 rounded-md border border-sky-500/60 bg-slate-950 px-1.5 text-xs font-mono font-bold text-white text-center"
+              />
+            </label>
+            <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+              {tr('+ in:', '+ انچ:')}
+              <input
+                type="number"
+                min={0}
+                max={11}
+                value={roomLengthExtraIn}
+                onChange={(e) => setRoomLengthExtraIn(Math.max(0, Math.min(11, Number(e.target.value) || 0)))}
+                className="h-8 w-12 rounded-md border border-slate-600 bg-slate-950 px-1 text-xs font-mono font-bold text-white text-center"
+              />
+            </label>
+            <span className="text-[11px] font-mono font-bold text-emerald-300">
+              {`${roomWidthFt}'-${roomWidthExtraIn}" × ${roomLengthFt}'-${roomLengthExtraIn}"`}
+            </span>
+          </div>
+          <div className="px-3 pb-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-300">
+              {tr('Rooms:', 'کمرے:')}
+            </span>
+            {roomsList.map((rm) => (
+              <button
+                key={rm.id}
+                type="button"
+                onClick={() => handleSelectRoomProfile(rm)}
+                className={`px-2 py-1 rounded border text-[11px] font-extrabold cursor-pointer ${
+                  activeRoomId === rm.id
+                    ? 'bg-sky-600 border-sky-300 text-white'
+                    : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-sky-500/60'
+                }`}
+              >
+                {cadLang === 'ur' ? rm.roomNameUr : rm.roomNameEn}{' '}
+                <span className="font-mono text-amber-300">{`${rm.roomWidthFt}'×${rm.roomLengthFt}'`}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={handleAddNewRoomProfile}
+              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold cursor-pointer"
+            >
+              {tr('➕ Add Room', '➕ کمرہ شامل کریں')}
+            </button>
+            <span className="text-[11px] font-bold text-slate-400 ms-1">
+              {tr(
+                'Name the room above (TV Lounge, Hall, Drawing Room…) — the big diagram below forms from this size.',
+                'اوپر کمرے کا نام لکھیں (ٹی وی لاؤنج، ہال، ڈرائنگ روم…) — نیچے بڑا ڈایاگرام اسی سائز سے بنے گا۔'
+              )}
+            </span>
+          </div>
+        </div>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
         {/* INTEGRATED INTERACTIVE .DWG / 2D HOUSE PLAN ROOM DRAWING STUDIO */}
         {centerCanvasTab === 'dwg_floor_editor' && (

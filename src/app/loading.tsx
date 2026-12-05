@@ -1,6 +1,7 @@
 'use client';
 
 import { Icons } from '@/components/icons';
+import { LoadingSpinner } from '@/components/loading-spinner';
 
 export default function GlobalLoading() {
   return (
@@ -17,6 +18,13 @@ export default function GlobalLoading() {
         <span className="font-headline text-sm font-extrabold tracking-wider text-[#dfb96c]">
           Stone Expert
         </span>
+        {/* Round loading circle + a clear line, so an ordinary person knows
+            at once that the app is still opening — no building picture. */}
+        <LoadingSpinner
+          size="md"
+          label="Stone Expert کھل رہا ہے…"
+          labelClassName="text-amber-100/80"
+        />
       </div>
     </div>
   );

@@ -37,12 +37,14 @@ import {
   Layers, 
   Ruler,
   Flame,
-  Clock
+  Clock,
+  ImageOff
 } from 'lucide-react';
 import { formatSaleBadgeText } from '@/lib/utils';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { getSeoImageUrl, getSeoImageAlt, SITE_URL } from '@/lib/seo';
 import { Skeleton } from '@/components/ui/skeleton';
+import { LoadingSpinner } from '@/components/loading-spinner';
 
 export default function ProductDetailPage() {
   const params = useParams();
@@ -72,6 +74,18 @@ export default function ProductDetailPage() {
       ? (initialMatch.item as Marble).variants[0]
       : null
   );
+
+  // Main picture loading state: while the picture downloads, show a round
+  // spinner + "تصویر لوڈ ہو رہی ہے…" instead of a stuck building/house
+  // photo. On failure show a plain empty state, never the house photo.
+  const [mainImgLoading, setMainImgLoading] = useState(true);
+  const [mainImgError, setMainImgError] = useState(false);
+  const [thumbLoaded, setThumbLoaded] = useState<Record<number, boolean>>({});
+  useEffect(() => {
+    setMainImgLoading(true);
+    setMainImgError(false);
+    setThumbLoaded({});
+  }, [item?.imageUrl, activeImage]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -235,6 +249,11 @@ export default function ProductDetailPage() {
         <main className="flex-grow container max-w-6xl mx-auto px-4 py-24 space-y-8">
           <div className="flex items-center space-x-2">
             <Skeleton className="h-9 w-32" />
+          </div>
+          {/* Round loading circle + a clear line, so the customer knows
+              at once that the page is still opening. */}
+          <div className="flex justify-center">
+            <LoadingSpinner size="md" label="Stone Expert کھل رہا ہے…" />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
             <Skeleton className="aspect-square w-full rounded-2xl" />
@@ -406,7 +425,24 @@ export default function ProductDetailPage() {
                         (galleryItems[activeIndex]?.url || activeSeoImage).startsWith('data:') ||
                         (galleryItems[activeIndex]?.url || activeSeoImage).startsWith('/api/stone-image/')
                       }
+                      onLoad={() => setMainImgLoading(false)}
+                      onError={() => {
+                        setMainImgLoading(false);
+                        setMainImgError(true);
+                      }}
                     />
+                    {mainImgLoading && !mainImgError && (
+                      <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-950/60 pointer-events-none">
+                        <LoadingSpinner size="lg" label="تصویر لوڈ ہو رہی ہے…" labelClassName="text-white/85" />
+                      </div>
+                    )}
+                    {mainImgError && (
+                      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-muted text-center p-6">
+                        <ImageOff className="h-10 w-10 text-muted-foreground" />
+                        <p className="text-sm font-bold">تصویر نہیں کھلی</p>
+                        <p className="text-xs text-muted-foreground" dir="rtl">انٹرنیٹ چیک کر کے دوبارہ کھولیں</p>
+                      </div>
+                    )}
                     <div className="absolute top-4 right-4 bg-black/70 backdrop-blur-md text-white px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 opacity-90 group-hover/showcase:opacity-100 group-hover/showcase:bg-black/85 transition-all shadow-md">
                       <Maximize2 className="h-3.5 w-3.5" />
                       <span>
@@ -452,7 +488,13 @@ export default function ProductDetailPage() {
                               unoptimized={
                                 img.url.startsWith('data:') || img.url.startsWith('/api/stone-image/')
                               }
+                              onLoad={() => setThumbLoaded((prev) => ({ ...prev, [idx]: true }))}
                             />
+                            {!thumbLoaded[idx] && (
+                              <div className="absolute inset-0 flex items-center justify-center bg-slate-950/60 pointer-events-none">
+                                <LoadingSpinner size="sm" />
+                              </div>
+                            )}
                             <div className="absolute inset-0 bg-black/35 opacity-0 group-hover/thumb:opacity-100 transition-opacity flex items-center justify-center">
                               <Maximize2 className="h-4 w-4 text-white drop-shadow" />
                             </div>

@@ -6119,12 +6119,158 @@ export function CuttingOptimizerPro({
           </div>
         )}
 
+      {/* Sir's spec (2026-12-05, Round 5 ~22:05 PKT): STOCK MANAGEMENT
+          STRIP + JOB BUTTON LINE — always visible above the wizard steps,
+          in this order: (1) title strip stays as it is (page header);
+          (2) stock strip: Add Stock button + small stock pictures
+          scrolling right-to-left; tapping a picture loads that stock
+          into the side strip (the sidebar dock with the slab photo and
+          size); (3) job line: Stairs / Kitchen / Window Sill / Flooring /
+          Vanity — tapping one opens its diagram box below (Step 2
+          per-job form + live cutting diagram), like the app's own
+          calculators. All handlers below are the existing ones — no
+          calculation, rate or leftover rule is changed here. */}
+      {wizardMode && (
+        <div className="mb-3 space-y-2 print:hidden">
+          {/* ---- 2) Stock Management strip ---- */}
+          <div className="rounded-xl border-2 border-amber-500/60 bg-slate-900 text-white shadow-lg overflow-hidden">
+            <div className="px-3 py-2 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold text-amber-300">
+                {tr('📦 Stock Management:', '📦 اسٹاک مینجمنٹ:')}
+              </span>
+              <span className="text-[11px] font-bold text-emerald-200">
+                {tr(
+                  `Stock on hand: ${stockTotals.slabs} slabs · ${stockTotals.sqft.toFixed(1)} sq.ft`,
+                  `دستیاب اسٹاک: ${stockTotals.slabs} سلیبیں · ${stockTotals.sqft.toFixed(1)} مربع فٹ`
+                )}
+              </span>
+              {activeStock && (
+                <span className="text-[11px] font-extrabold text-white bg-emerald-600/40 border border-emerald-400/60 rounded px-2 py-0.5">
+                  {tr(
+                    `In use: ${activeStock.materialName} (${activeStock.width}"×${activeStock.length}" · ${activeStock.quantity} slabs)`,
+                    `اس وقت چنا ہوا: ${activeStock.materialName} (${activeStock.width}″×${activeStock.length}″ · ${activeStock.quantity} سلیب)`
+                  )}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setStockChoice('new');
+                  setWizardStep(1);
+                  setTimeout(() => {
+                    document.getElementById('stock-first-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 50);
+                }}
+                className="ms-auto px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                {tr('➕ Add Stock', '➕ اسٹاک شامل کریں')}
+              </button>
+            </div>
+            {/* Stock thumbnails — scroll right-to-left, as many as there are
+                (1, 2, 4, 5, 10, 50). Tapping one loads it into the side
+                strip below (sidebar dock: slab photo + size). */}
+            <div dir="rtl" className="flex gap-2 overflow-x-auto px-3 py-2.5">
+              {savedStockList.length === 0 && (
+                <span className="text-[11px] font-bold text-amber-300 py-2">
+                  {tr(
+                    'No stock yet — tap Add Stock and save a slab first.',
+                    'ابھی کوئی اسٹاک نہیں ہے — پہلے اسٹاک شامل کریں بٹن سے سلیب محفوظ کریں۔'
+                  )}
+                </span>
+              )}
+              {savedStockList.map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => {
+                    setStockChoice('old');
+                    handleLoadStockItemIntoOptimizer(st);
+                  }}
+                  title={`${st.materialName} (${st.width}"×${st.length}" · ${st.quantity} slabs)`}
+                  className={`shrink-0 w-24 rounded-lg border-2 overflow-hidden text-start cursor-pointer transition-all ${
+                    activeStock?.id === st.id
+                      ? 'border-emerald-400 ring-2 ring-emerald-400/50 bg-emerald-950/40'
+                      : 'border-slate-700 bg-slate-950 hover:border-amber-500/70'
+                  }`}
+                >
+                  <span className="block h-12 w-full overflow-hidden bg-slate-800 relative">
+                    {st.slabImageUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={st.slabImageUrl}
+                        alt={st.materialName}
+                        className="h-full w-full object-cover"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <span className="h-full w-full flex items-center justify-center text-xl">🪨</span>
+                    )}
+                    {activeStock?.id === st.id && (
+                      <span className="absolute top-0.5 start-0.5 px-1 rounded bg-emerald-600 text-white text-[9px] font-extrabold">
+                        {tr('In use', 'استعمال میں')}
+                      </span>
+                    )}
+                  </span>
+                  <span className="block px-1.5 pt-1 text-[10px] font-extrabold text-white truncate">
+                    {st.category === 'usable_offcut' ? '♻ ' : ''}
+                    {st.materialName}
+                  </span>
+                  <span className="block px-1.5 pb-1.5 text-[10px] font-bold text-slate-300 font-mono">
+                    {st.width}&quot;×{st.length}&quot; · {st.quantity}{' '}
+                    {tr('slabs', 'سلیب')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* ---- 3) Job button line ---- */}
+          <div className="rounded-xl border border-emerald-500/50 bg-slate-900 text-white shadow px-3 py-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-300">
+              {tr('Job:', 'کام چنیں:')}
+            </span>
+            {(
+              [
+                { id: 'stairs' as const, icon: '🪜', label: tr('Stairs', 'سیڑھی') },
+                { id: 'kitchen' as const, icon: '🍳', label: tr('Kitchen', 'کچن') },
+                { id: 'window_sill' as const, icon: '🪟', label: tr('Window Sill', 'ونڈو سل') },
+                { id: 'floor' as const, icon: '🗺️', label: tr('Flooring', 'فرش') },
+                { id: 'vanity' as const, icon: '🚿', label: tr('Vanity', 'وینٹی') },
+              ] as const
+            ).map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => {
+                  openWizardJobForm(b.id);
+                  setWizardStep(2);
+                }}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs font-extrabold flex items-center gap-1 transition-all cursor-pointer ${
+                  wizardJobForm === b.id && wizardStep === 2
+                    ? 'bg-emerald-600 border-emerald-300 text-white shadow'
+                    : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-emerald-500/60'
+                }`}
+              >
+                <span>{b.icon}</span>
+                <span>{b.label}</span>
+              </button>
+            ))}
+            <span className="text-[11px] font-bold text-slate-400 ms-1">
+              {tr(
+                'Tap a job — its diagram opens below, with the cut pieces on the slab.',
+                'ایک کام چنیں — نیچے اس کا ڈایاگرام کھل جائے گا، سلیب پر کٹے ہوئے ٹکڑوں کے ساتھ۔'
+              )}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Sir's spec (2026-12-05 evening): STOCK FIRST — the first portion
           is stock, before cutting. Two clear choices: add a NEW stock lot,
           or pick from the OLD / AVAILABLE stock already added. After
           adding or picking, go down into the cutting optimizer below. */}
       {wizardMode && wizardStep === 1 && (
-        <div className="mb-3 rounded-xl border-2 border-amber-500/60 bg-slate-900 text-white shadow-lg overflow-hidden print:hidden">
+        <div id="stock-first-panel" className="mb-3 rounded-xl border-2 border-amber-500/60 bg-slate-900 text-white shadow-lg overflow-hidden print:hidden">
           <div className="px-3 py-2 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center gap-2">
             <span className="text-xs font-extrabold text-amber-300">
               {tr('📦 1. First — choose the stock:', '📦 1۔ پہلے اسٹاک چنیں:')}
@@ -17869,6 +18015,146 @@ export function CuttingOptimizerPro({
                         }
                         className="h-8 text-xs bg-slate-950 border-purple-500/70 text-white font-mono font-bold"
                       />
+                    </div>
+                  </div>
+
+                  {/* Sir's spec (2026-12-05, Round 5): SHARE IN THE
+                      CUSTOMER'S NAME — "یہ فلاں بندے کا آرڈر ہے". The
+                      customer name + phone are the ones written above;
+                      WhatsApp opens with the full order detail in that
+                      person's name, Copy copies the same text. The bill
+                      itself is unchanged. */}
+                  <div className="rounded-lg border-2 border-emerald-500/60 bg-emerald-950/30 px-3 py-2.5 space-y-2">
+                    <div className="text-xs font-extrabold text-emerald-300">
+                      {tr(
+                        '📤 Share this order in the customer\u2019s name:',
+                        '📤 یہ آرڈر گاہک کے نام سے شیئر کریں:'
+                      )}
+                    </div>
+                    <div className="text-[11px] font-bold text-slate-200">
+                      {billCustomerName
+                        ? tr(
+                            `This order belongs to ${billCustomerName}${billCustomerPhone ? ` (${billCustomerPhone})` : ''} — Stone Expert, ${slabConfig.materialName || 'marble'}: ${summary.totalSlabsUsed} slabs (${summary.totalSlabAreaSqFt.toFixed(1)} sq.ft), ${summary.totalPiecesPlaced + summary.leftoverPiecesPlaced} pieces, total PKR ${cuttingStats.grandTotalInvoicePKR.toLocaleString()}.`,
+                            `یہ آرڈر ${billCustomerName} کا ہے${billCustomerPhone ? ` (${billCustomerPhone})` : ''} — اسٹون ایکسپرٹ، ${slabConfig.materialName || 'ماربل'}: ${summary.totalSlabsUsed} سلیب (${summary.totalSlabAreaSqFt.toFixed(1)} مربع فٹ)، ${summary.totalPiecesPlaced + summary.leftoverPiecesPlaced} ٹکڑے، کل بل ${cuttingStats.grandTotalInvoicePKR.toLocaleString()} روپے۔`
+                          )
+                        : tr(
+                            'Write the customer name above first — then this order can be shared in their name.',
+                            'پہلے اوپر گاہک کا نام لکھیں — پھر یہ آرڈر اسی کے نام سے شیئر ہو سکے گا۔'
+                          )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const digits = (billCustomerPhone || '').replace(/\D/g, '');
+                          if (!billCustomerName.trim()) {
+                            toast({
+                              title: tr('Write the customer name first', 'پہلے گاہک کا نام لکھیں'),
+                              description: tr(
+                                'The customer name field above is empty.',
+                                'اوپر گاہک کا نام خالی ہے۔'
+                              ),
+                            });
+                            return;
+                          }
+                          if (!digits) {
+                            toast({
+                              title: tr('Write the customer phone first', 'پہلے گاہک کا فون نمبر لکھیں'),
+                              description: tr(
+                                'WhatsApp needs the customer phone number from the field above.',
+                                'واٹس ایپ کے لیے اوپر والا فون نمبر چاہیے۔'
+                              ),
+                            });
+                            return;
+                          }
+                          const jobLabel =
+                            wizardJobForm === 'stairs'
+                              ? 'Stairs / سیڑھی'
+                              : wizardJobForm === 'kitchen'
+                              ? 'Kitchen / کچن'
+                              : wizardJobForm === 'vanity'
+                              ? 'Vanity / وینٹی'
+                              : wizardJobForm === 'window_sill'
+                              ? 'Window Sill / ونڈو سل'
+                              : wizardJobForm === 'floor'
+                              ? 'Flooring / فرش'
+                              : '';
+                          const text = [
+                            `Stone Expert — ${billCustomerName} (${billCustomerPhone})`,
+                            tr('This is your order:', 'یہ آپ کا آرڈر ہے:'),
+                            `${slabConfig.materialName || ''}${jobLabel ? ` — ${jobLabel}` : ''}`,
+                            tr(
+                              `Slabs: ${summary.totalSlabsUsed} (${summary.totalSlabAreaSqFt.toFixed(1)} sq.ft) · Pieces: ${summary.totalPiecesPlaced + summary.leftoverPiecesPlaced}${summary.leftoverPiecesPlaced > 0 ? ` (incl. ${summary.leftoverPiecesPlaced} leftover pieces, stone PKR 0)` : ''}`,
+                              `سلیب: ${summary.totalSlabsUsed} (${summary.totalSlabAreaSqFt.toFixed(1)} مربع فٹ) · ٹکڑے: ${summary.totalPiecesPlaced + summary.leftoverPiecesPlaced}${summary.leftoverPiecesPlaced > 0 ? ` (بچت والے ${summary.leftoverPiecesPlaced} پیس، ماربل 0 روپے)` : ''}`
+                            ),
+                            tr(
+                              `Cutting: ${cuttingStats.totalRunningFeet.toFixed(1)} R.Ft · Edge: ${cuttingStats.totalEdgeProfileRft.toFixed(1)} R.Ft`,
+                              `کٹنگ: ${cuttingStats.totalRunningFeet.toFixed(1)} فٹ · ایج: ${cuttingStats.totalEdgeProfileRft.toFixed(1)} فٹ`
+                            ),
+                            tr(
+                              `Total: PKR ${cuttingStats.grandTotalInvoicePKR.toLocaleString()}`,
+                              `کل بل: ${cuttingStats.grandTotalInvoicePKR.toLocaleString()} روپے`
+                            ),
+                          ].join('\n');
+                          const waNumber = digits.startsWith('92')
+                            ? digits
+                            : digits.startsWith('0')
+                            ? `92${digits.slice(1)}`
+                            : `92${digits}`;
+                          window.open(
+                            `https://wa.me/${waNumber}?text=${encodeURIComponent(text)}`,
+                            '_blank'
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        {tr('📱 Share on WhatsApp', '📱 واٹس ایپ پر شیئر کریں')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!billCustomerName.trim()) {
+                            toast({
+                              title: tr('Write the customer name first', 'پہلے گاہک کا نام لکھیں'),
+                              description: tr(
+                                'The customer name field above is empty.',
+                                'اوپر گاہک کا نام خالی ہے۔'
+                              ),
+                            });
+                            return;
+                          }
+                          const text = [
+                            `Stone Expert — ${billCustomerName}${billCustomerPhone ? ` (${billCustomerPhone})` : ''}`,
+                            `${slabConfig.materialName || ''}`,
+                            tr(
+                              `Slabs: ${summary.totalSlabsUsed} (${summary.totalSlabAreaSqFt.toFixed(1)} sq.ft) · Pieces: ${summary.totalPiecesPlaced + summary.leftoverPiecesPlaced} · Total: PKR ${cuttingStats.grandTotalInvoicePKR.toLocaleString()}`,
+                              `سلیب: ${summary.totalSlabsUsed} (${summary.totalSlabAreaSqFt.toFixed(1)} مربع فٹ) · ٹکڑے: ${summary.totalPiecesPlaced + summary.leftoverPiecesPlaced} · کل بل: ${cuttingStats.grandTotalInvoicePKR.toLocaleString()} روپے`
+                            ),
+                          ].join('\n');
+                          if (navigator.clipboard?.writeText) {
+                            navigator.clipboard.writeText(text).then(
+                              () =>
+                                toast({
+                                  title: tr('Order detail copied', 'آرڈر کی تفصیل کاپی ہو گئی'),
+                                  description: tr(
+                                    `Copied in ${billCustomerName}'s name — paste it anywhere.`,
+                                    `${billCustomerName} کے نام سے کاپی ہو گئی — کہیں بھی پیسٹ کریں۔`
+                                  ),
+                                }),
+                              () =>
+                                toast({
+                                  title: tr('Could not copy', 'کاپی نہیں ہو سکی'),
+                                  description: text,
+                                })
+                            );
+                          } else {
+                            toast({ title: tr('Order detail:', 'آرڈر کی تفصیل:'), description: text });
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 text-xs font-extrabold cursor-pointer"
+                      >
+                        {tr('📋 Copy order detail', '📋 آرڈر کی تفصیل کاپی کریں')}
+                      </button>
                     </div>
                   </div>
 
