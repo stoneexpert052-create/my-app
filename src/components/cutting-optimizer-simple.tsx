@@ -174,7 +174,7 @@ const JOB_PIECES: Record<Exclude<JobId, 'flooring'>, SimplePiece[]> = {
   ],
 };
 
-const PIECE_COLORS = ['#0EA5E9', '#F59E0B', '#10B981', '#F43F5E', '#8B5CF6', '#14B8A6'];
+const PIECE_COLORS = ['#c8a24a', '#7a8b6f', '#a2675a', '#5f7a8a', '#8a6d5c', '#b8860b'];
 
 function uid(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -727,18 +727,18 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
 
   // --- Render ------------------------------------------------------------------
   return (
-    <div dir="rtl" className="w-full space-y-2 rounded-xl border border-slate-800 bg-slate-950 p-2 text-white">
+    <div dir="rtl" className="w-full space-y-4 rounded-[14px] border border-[#d8d4c9] bg-[#eceae5] p-3 text-[#1c1e1c] shadow-[0_1px_3px_rgba(28,30,28,0.10)] sm:p-4">
       {/* 1 — STOCK STRIP (the ONLY stock place) */}
-      <section className="rounded-lg border border-amber-500/50 bg-slate-900 p-2">
+      <section className="rounded-[14px] border-2 border-[#b8860b]/60 bg-white p-4 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-extrabold text-amber-300">اسٹاک مینجمنٹ</span>
-          <span className="text-[11px] text-slate-300">
+          <span className="text-lg font-extrabold text-[#1c1e1c]">اسٹاک مینجمنٹ</span>
+          <span className="text-sm text-[#5c6058]">
             {lots.length} لاٹ · {totalSlabs} سلیب · {Math.round(totalSqFt)} فٹ
           </span>
           <button
             type="button"
             onClick={() => setShowAddStock((v) => !v)}
-            className="ms-auto rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-500"
+            className="ms-auto rounded-[12px] border-2 border-dashed border-[#b8860b] bg-transparent px-4 py-2.5 text-sm font-extrabold text-[#7a5a00] hover:bg-[#f6ead0]"
           >
             + نیا اسٹاک شامل کریں
           </button>
@@ -750,13 +750,13 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
           <button
             type="button"
             onClick={() => selectLot(NO_MARBLE_LOT.id)}
-            className={`w-28 shrink-0 overflow-hidden rounded-lg border border-dashed text-right ${
-              isNoMarble ? 'border-amber-400 ring-2 ring-amber-400/60' : 'border-slate-600'
-            } bg-slate-950`}
+            className={`w-28 shrink-0 overflow-hidden rounded-[12px] border-[1.5px] border-dashed text-right ${
+              isNoMarble ? 'border-[#b8860b] ring-2 ring-[#b8860b]/50' : 'border-[#c9c4b8]'
+            } bg-[#f7f5f0]`}
           >
-            <span className="flex h-16 w-full items-center justify-center bg-slate-800 text-2xl">📄</span>
+            <span className="flex h-16 w-full items-center justify-center bg-[#e9e6df] text-2xl">📄</span>
             <span className="block px-1.5 pt-1 text-[11px] font-bold leading-tight">بغیر ماربل</span>
-            <span className="block px-1.5 pb-1.5 text-[10px] text-slate-400">صرف ڈایاگرام / بل</span>
+            <span className="block px-1.5 pb-1.5 text-[10px] text-[#5c6058]">صرف ڈایاگرام / بل</span>
           </button>
           {lots.map((lot) => {
             const active = lot.id === selectedLot.id;
@@ -765,11 +765,11 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                 key={lot.id}
                 type="button"
                 onClick={() => selectLot(lot.id)}
-                className={`w-28 shrink-0 overflow-hidden rounded-lg border text-right ${
-                  active ? 'border-amber-400 ring-2 ring-amber-400/60' : 'border-slate-700'
-                } bg-slate-950`}
+                className={`w-28 shrink-0 overflow-hidden rounded-[12px] border-[1.5px] text-right ${
+                  active ? 'border-[#b8860b] ring-2 ring-[#b8860b]/50' : 'border-[#d8d4c9]'
+                } bg-[#f7f5f0]`}
               >
-                <span className="block h-16 w-full overflow-hidden bg-slate-800">
+                <span className="block h-16 w-full overflow-hidden bg-[#e9e6df]">
                   {lot.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={lot.imageUrl} alt={lot.materialName} className="h-full w-full object-cover" />
@@ -778,7 +778,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                   )}
                 </span>
                 <span className="block px-1.5 pt-1 text-[11px] font-bold leading-tight">{lot.materialName}</span>
-                <span className="block px-1.5 pb-1.5 text-[10px] text-slate-400">
+                <span className="block px-1.5 pb-1.5 text-[10px] text-[#5c6058]">
                   {lot.widthIn}&quot;×{lot.lengthIn}&quot; · {lot.quantity} سلیب · {lot.ratePerSqFt} روپے/فٹ
                 </span>
               </button>
@@ -788,7 +788,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
 
         {/* No-marble: plain slab size just for the diagram (no marble, no rate). */}
         {isNoMarble && (
-          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-slate-600 bg-slate-950 p-2 text-[11px] font-bold text-slate-300">
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[12px] border-2 border-dashed border-[#c9c4b8] bg-[#f7f5f0] p-3 text-xs font-bold text-[#5c6058]">
             <span>بغیر ماربل — سلیب سائز صرف ڈایاگرام کے لیے:</span>
             <label className="flex items-center gap-1">
               چوڑائی (انچ):
@@ -797,7 +797,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                 min={12}
                 value={plainSlabW}
                 onChange={(e) => setPlainSlabW(Math.max(12, Number(e.target.value) || 60))}
-                className="h-7 w-16 rounded border border-slate-700 bg-slate-900 px-1 text-center text-xs text-white"
+                className="h-10 w-16 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-base font-semibold text-[#1c1e1c]"
               />
             </label>
             <label className="flex items-center gap-1">
@@ -807,19 +807,19 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                 min={24}
                 value={plainSlabL}
                 onChange={(e) => setPlainSlabL(Math.max(24, Number(e.target.value) || 110))}
-                className="h-7 w-16 rounded border border-slate-700 bg-slate-900 px-1 text-center text-xs text-white"
+                className="h-10 w-16 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-base font-semibold text-[#1c1e1c]"
               />
             </label>
-            <span className="text-slate-400">مٹیریل کی قیمت صفر — بل میں صرف کٹنگ آئے گی۔</span>
+            <span className="text-[#5c6058]">مٹیریل کی قیمت صفر — بل میں صرف کٹنگ آئے گی۔</span>
           </div>
         )}
 
         {/* The single add-stock form — photo lives inside the stock block. */}
         {showAddStock && (
-          <div className="mt-2 space-y-2 rounded-lg border border-emerald-500/40 bg-slate-950 p-2">
-            <div className="text-xs font-extrabold text-emerald-300">نیا اسٹاک — یہیں اپ لوڈ کریں، یہیں سیو کریں</div>
+          <div className="mt-3 space-y-3 rounded-[12px] border-[1.5px] border-[#2e7d4f]/40 bg-[#f7f5f0] p-3">
+            <div className="text-base font-extrabold text-[#1c1e1c]">نیا اسٹاک — یہیں اپ لوڈ کریں، یہیں سیو کریں</div>
             <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+              <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
                 ماربل کا نام:
                 <input
                   type="text"
@@ -827,7 +827,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="مثلاً زیارت وائٹ"
-                  className="h-8 w-40 rounded border border-slate-700 bg-slate-900 px-2 text-xs text-white"
+                  className="h-11 w-40 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2 text-base font-semibold text-[#1c1e1c]"
                 />
                 <datalist id="simple-marble-names">
                   {marbles.map((m) => (
@@ -835,50 +835,50 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                   ))}
                 </datalist>
               </label>
-              <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+              <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
                 چوڑائی (انچ):
                 <input
                   type="number"
                   min={12}
                   value={newWidth}
                   onChange={(e) => setNewWidth(Number(e.target.value) || 60)}
-                  className="h-8 w-16 rounded border border-slate-700 bg-slate-900 px-1 text-center text-xs text-white"
+                  className="h-11 w-16 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-base font-semibold text-[#1c1e1c]"
                 />
               </label>
-              <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+              <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
                 لمبائی (انچ):
                 <input
                   type="number"
                   min={24}
                   value={newLength}
                   onChange={(e) => setNewLength(Number(e.target.value) || 110)}
-                  className="h-8 w-16 rounded border border-slate-700 bg-slate-900 px-1 text-center text-xs text-white"
+                  className="h-11 w-16 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-base font-semibold text-[#1c1e1c]"
                 />
               </label>
-              <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+              <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
                 تعداد:
                 <input
                   type="number"
                   min={1}
                   value={newQty}
                   onChange={(e) => setNewQty(Math.max(1, Number(e.target.value) || 1))}
-                  className="h-8 w-14 rounded border border-slate-700 bg-slate-900 px-1 text-center text-xs text-white"
+                  className="h-11 w-14 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-base font-semibold text-[#1c1e1c]"
                 />
               </label>
-              <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+              <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
                 ریٹ (روپے/فٹ):
                 <input
                   type="number"
                   min={0}
                   value={newRate}
                   onChange={(e) => setNewRate(Math.max(0, Number(e.target.value) || 0))}
-                  className="h-8 w-20 rounded border border-slate-700 bg-slate-900 px-1 text-center text-xs text-white"
+                  className="h-11 w-20 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-base font-semibold text-[#1c1e1c]"
                 />
               </label>
               <button
                 type="button"
                 onClick={() => addPhotoRef.current?.click()}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-slate-800"
+                className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white px-4 py-2 text-xs font-bold text-[#5f7a8a] hover:bg-[#f7f5f0]"
               >
                 📷 تصویر لگائیں
               </button>
@@ -894,36 +894,36 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                 }}
               />
               {newPhoto && (
-                <span className="text-[11px] font-bold text-emerald-300">✓ تصویر لگ گئی</span>
+                <span className="text-[11px] font-bold text-[#2e7d4f]">✓ تصویر لگ گئی</span>
               )}
               <button
                 type="button"
                 onClick={saveNewLot}
-                className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-500"
+                className="rounded-[12px] bg-[#2e7d4f] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#276b43]"
               >
                 سیو کریں
               </button>
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[#5c6058]">
               سیو کرتے ہی یہ اسٹاک اوپر والی پٹی میں پرانے اسٹاک کے ساتھ آ جائے گا — پرانا کچھ غائب نہیں ہو گا۔
             </div>
           </div>
         )}
-        {stockNote && <div className="mt-1 text-[11px] font-bold text-emerald-300">{stockNote}</div>}
+        {stockNote && <div className="mt-1 text-[11px] font-bold text-[#2e7d4f]">{stockNote}</div>}
       </section>
 
       {/* 2 — JOB BUTTONS, once only */}
-      <section className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2">
-        <span className="text-xs font-extrabold text-slate-300">کام چنیں:</span>
+      <section className="flex flex-wrap items-center gap-1.5 rounded-[14px] border border-[#d8d4c9] bg-white p-4 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
+        <span className="text-base font-extrabold text-[#1c1e1c]">کام چنیں:</span>
         {JOBS.map((j) => (
           <button
             key={j.id}
             type="button"
             onClick={() => pickJob(j.id)}
-            className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold ${
+            className={`rounded-[12px] border-[1.5px] px-4 py-2.5 text-sm font-extrabold ${
               job === j.id
-                ? 'border-amber-300 bg-amber-500 text-slate-950 shadow'
-                : 'border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542] shadow'
+                : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c] hover:bg-[#e9e6df]'
             }`}
           >
             {j.icon} {j.ur}
@@ -932,24 +932,24 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
         <button
           type="button"
           onClick={() => applyJobPreset(job)}
-          className="ms-auto rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-bold text-slate-300 hover:bg-slate-800"
+          className="ms-auto rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-3 py-2 text-xs font-bold text-[#5c6058] hover:bg-[#f7f5f0]"
         >
           پہلے والا نمونہ لگائیں
         </button>
       </section>
 
       {/* Rooms — which room gets what job and which marble, with the diagram. */}
-      <section className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2">
-        <span className="text-xs font-extrabold text-slate-300">کمرے:</span>
+      <section className="flex flex-wrap items-center gap-1.5 rounded-[14px] border border-[#d8d4c9] bg-white p-4 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
+        <span className="text-base font-extrabold text-[#1c1e1c]">کمرے:</span>
         {rooms.map((r) => (
           <button
             key={r.id}
             type="button"
             onClick={() => activateRoom(r)}
-            className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+            className={`rounded-[10px] border-[1.5px] px-3 py-2 text-xs font-bold ${
               r.id === activeRoomId
-                ? 'border-amber-300 bg-amber-500 text-slate-950'
-                : 'border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]'
+                : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c] hover:bg-[#e9e6df]'
             }`}
           >
             {r.name} · {JOBS.find((j) => j.id === r.job)?.ur} · {lotName(r.lotId)}
@@ -958,11 +958,11 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
         <button
           type="button"
           onClick={addRoom}
-          className="rounded-lg border border-dashed border-slate-600 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-300 hover:bg-slate-800"
+          className="rounded-[10px] border-2 border-dashed border-[#b8860b] bg-transparent px-3 py-2 text-xs font-bold text-[#7a5a00] hover:bg-[#f6ead0]"
         >
           + کمرہ
         </button>
-        <label className="ms-auto flex items-center gap-1 text-[11px] font-bold text-slate-300">
+        <label className="ms-auto flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
           اس کمرے کا نام:
           <input
             type="text"
@@ -970,19 +970,19 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
             onChange={(e) =>
               setRooms((prev) => prev.map((r) => (r.id === activeRoomId ? { ...r, name: e.target.value } : r)))
             }
-            className="h-7 w-36 rounded border border-slate-700 bg-slate-950 px-2 text-xs text-white"
+            className="h-10 w-36 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-base font-semibold text-[#1c1e1c]"
           />
         </label>
       </section>
 
       {/* Attached drawings — AutoCAD / PDF / photo, one attach place only. */}
-      <section className="rounded-lg border border-slate-800 bg-slate-900 p-2">
+      <section className="rounded-[14px] border border-[#d8d4c9] bg-white p-4 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-extrabold text-slate-300">ڈرائنگ:</span>
+          <span className="text-base font-extrabold text-[#1c1e1c]">ڈرائنگ:</span>
           <button
             type="button"
             onClick={() => attachRef.current?.click()}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-slate-800"
+            className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white px-4 py-2 text-xs font-bold text-[#5f7a8a] hover:bg-[#f7f5f0]"
           >
             📎 ڈرائنگ لگائیں (AutoCAD / PDF / تصویر)
           </button>
@@ -1000,9 +1000,9 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
           {attachments.map((a) => (
             <span
               key={a.id}
-              className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] font-bold"
+              className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-3 py-1.5 text-xs font-bold text-[#1c1e1c]"
             >
-              <button type="button" onClick={() => setPreviewAttId(a.id)} className="text-sky-300 hover:text-sky-200">
+              <button type="button" onClick={() => setPreviewAttId(a.id)} className="text-[#5f7a8a] hover:text-[#4a626e]">
                 {a.kind === 'pdf' ? '📄' : a.kind === 'cad' ? '📐' : a.kind === 'image' ? '🖼️' : '📎'} {a.name} (
                 {Math.round(a.size / 1024)} KB)
               </button>
@@ -1010,7 +1010,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                 type="button"
                 aria-label="ڈرائنگ ہٹائیں"
                 onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
-                className="text-rose-300 hover:text-rose-200"
+                className="text-[#b3261e] hover:text-[#8f1d17]"
               >
                 ×
               </button>
@@ -1019,22 +1019,22 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
           <button
             type="button"
             onClick={downloadDxf}
-            className="ms-auto rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-sky-500"
+            className="ms-auto rounded-[12px] border-2 border-[#b8860b] bg-white px-4 py-2.5 text-sm font-extrabold text-[#7a5a00] hover:bg-[#f6ead0]"
           >
             ⬇ DXF ڈاؤن لوڈ کریں (AutoCAD)
           </button>
         </div>
-        <div className="mt-1 text-[11px] text-slate-400">
+        <div className="mt-1 text-[11px] text-[#5c6058]">
           PDF کو DWG میں بدلنا AutoCAD کا کام ہے — یہاں سے ڈایاگرام کی DXF فائل لے کر AutoCAD میں کھول سکتے ہیں۔
         </div>
         {(() => {
           const att = attachments.find((a) => a.id === previewAttId);
           if (!att) return null;
           return (
-            <div className="mt-2 overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
-              <div className="flex items-center justify-between px-2 py-1 text-[11px] font-bold text-slate-300">
+            <div className="mt-3 overflow-hidden rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white">
+              <div className="flex items-center justify-between px-2 py-1 text-[11px] font-bold text-[#5c6058]">
                 <span>منسلک ڈرائنگ — {att.name}</span>
-                <button type="button" onClick={() => setPreviewAttId(null)} className="text-slate-400 hover:text-white">
+                <button type="button" onClick={() => setPreviewAttId(null)} className="text-[#5c6058] hover:text-[#1c1e1c]">
                   بند کریں ×
                 </button>
               </div>
@@ -1044,7 +1044,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
               ) : att.kind === 'pdf' ? (
                 <iframe src={att.url} title={att.name} className="h-80 w-full bg-white" />
               ) : (
-                <div className="p-3 text-xs text-slate-300">
+                <div className="p-3 text-xs text-[#5c6058]">
                   یہ فائل ({att.name}) براؤزر میں نہیں کھلتی — AutoCAD میں کھولیں، یا DXF ڈاؤن لوڈ کریں۔
                 </div>
               )}
@@ -1055,64 +1055,72 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
 
       {/* 3 — BIG DIAGRAM + side slab strip (only slabs) */}
       <div className="flex flex-col gap-2 lg:flex-row">
-        <section className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 p-2">
+        <section className="min-w-0 flex-1 rounded-[14px] border border-[#d8d4c9] bg-white p-4 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
           {/* Diagram header — what we are making, counts, ONE toggle. */}
           <div className="mb-2 flex flex-wrap items-center gap-2">
-            <span className="text-sm font-extrabold text-amber-300">
+            <span className="text-lg font-extrabold text-[#1c1e1c]">
               {jobUr} — {selectedLot.materialName}
             </span>
-            <span className="text-[11px] font-bold text-slate-200">
-              کٹی سلیب: {slabsUsed} · بچی سلیب: {slabsLeft} · پیس: {job === 'flooring' ? roomParts.length : pieces.reduce((s, p) => s + p.qty, 0)}
+            <span className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-lg border border-[#d8d4c9] bg-[#f7f5f0] px-2 py-1 text-xs font-bold text-[#5c6058]">
+                کٹی سلیب: <b className="text-base font-extrabold tabular-nums text-[#1c1e1c]">{slabsUsed}</b>
+              </span>
+              <span className="rounded-lg border border-[#d8d4c9] bg-[#f7f5f0] px-2 py-1 text-xs font-bold text-[#5c6058]">
+                بچی سلیب: <b className="text-base font-extrabold tabular-nums text-[#1c1e1c]">{slabsLeft}</b>
+              </span>
+              <span className="rounded-lg border border-[#d8d4c9] bg-[#f7f5f0] px-2 py-1 text-xs font-bold text-[#5c6058]">
+                پیس: <b className="text-base font-extrabold tabular-nums text-[#1c1e1c]">{job === 'flooring' ? roomParts.length : pieces.reduce((s, p) => s + p.qty, 0)}</b>
+              </span>
             </span>
             {job !== 'flooring' && (
               <span className="ms-auto flex flex-wrap items-center gap-1.5">
                 {bookmatch && (
-                  <span className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+                  <span className="inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
                     <button
                       type="button"
                       onClick={() => setBmStyle('diamond')}
-                      className={`rounded-md px-2 py-1 text-[11px] font-extrabold ${bmStyle === 'diamond' ? 'bg-amber-500 text-slate-950' : 'text-slate-200'}`}
+                      className={`rounded-lg px-3 py-2 text-xs font-extrabold ${bmStyle === 'diamond' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
                     >
                       ◆ ڈائمنڈ
                     </button>
                     <button
                       type="button"
                       onClick={() => setBmStyle('butterfly')}
-                      className={`rounded-md px-2 py-1 text-[11px] font-extrabold ${bmStyle === 'butterfly' ? 'bg-amber-500 text-slate-950' : 'text-slate-200'}`}
+                      className={`rounded-lg px-3 py-2 text-xs font-extrabold ${bmStyle === 'butterfly' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
                     >
                       🦋 تتلی
                     </button>
                   </span>
                 )}
-                <span className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+                <span className="inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
                   <button
                     type="button"
                     onClick={() => setBookmatch(true)}
-                    className={`rounded-md px-3 py-1 text-xs font-extrabold ${bookmatch ? 'bg-amber-500 text-slate-950' : 'text-slate-200'}`}
+                    className={`rounded-lg px-4 py-2 text-sm font-extrabold ${bookmatch ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
                   >
                     🦋 بک میچ
                   </button>
                   <button
                     type="button"
                     onClick={() => setBookmatch(false)}
-                    className={`rounded-md px-3 py-1 text-xs font-extrabold ${!bookmatch ? 'bg-sky-600 text-white' : 'text-slate-200'}`}
+                    className={`rounded-lg px-4 py-2 text-sm font-extrabold ${!bookmatch ? 'bg-[#5f7a8a] text-white' : 'text-[#1c1e1c]'}`}
                   >
                     🎲 رینڈم
                   </button>
                 </span>
-                <span className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+                <span className="inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
                   <button
                     type="button"
                     aria-label="زوم آؤٹ"
                     onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
-                    className="rounded-md px-2 py-1 text-xs font-extrabold text-slate-200 hover:bg-slate-800"
+                    className="rounded-lg px-3 py-2 text-sm font-extrabold text-[#1c1e1c] hover:bg-[#f7f5f0]"
                   >
                     −
                   </button>
                   <button
                     type="button"
                     onClick={() => setZoom(1)}
-                    className="rounded-md px-2 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-800"
+                    className="rounded-lg px-3 py-2 text-xs font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]"
                   >
                     {Math.round(zoom * 100)}٪
                   </button>
@@ -1120,7 +1128,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                     type="button"
                     aria-label="زوم ان"
                     onClick={() => setZoom((z) => Math.min(2, +(z + 0.25).toFixed(2)))}
-                    className="rounded-md px-2 py-1 text-xs font-extrabold text-slate-200 hover:bg-slate-800"
+                    className="rounded-lg px-3 py-2 text-sm font-extrabold text-[#1c1e1c] hover:bg-[#f7f5f0]"
                   >
                     +
                   </button>
@@ -1243,24 +1251,24 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
             <div className="space-y-2 overflow-x-auto">
               <div style={{ transform: `scale(${zoom})`, transformOrigin: 'top right' }}>
               {packed && packed.slabs.length === 0 && (
-                <div className="rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs text-slate-300">
+                <div className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] p-4 text-sm text-[#5c6058]">
                   ابھی کوئی پیس نہیں ہے — نیچے سے پیس شامل کریں، ڈایاگرام یہیں بنے گا۔
                 </div>
               )}
               {packed &&
                 packed.slabs.map((slab, si) => (
-                  <div key={si} className="mb-2 rounded-lg border border-slate-700 bg-slate-950 p-2">
-                    <div className="mb-1 text-[11px] font-bold text-sky-300">
+                  <div key={si} className="mb-3 rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] p-3">
+                    <div className="mb-1 text-sm font-bold text-[#5f7a8a]">
                       سلیب {si + 1} — {selectedLot.materialName} ({selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot;)
                     </div>
                     <svg
                       viewBox={`0 0 ${selectedLot.widthIn} ${selectedLot.lengthIn}`}
-                      className="w-full rounded border border-slate-600 bg-slate-900"
+                      className="w-full rounded-[12px] border-[1.5px] border-[#c9c4b8] bg-[#f7f5f0]"
                       style={{ maxHeight: 320 }}
                       role="img"
                       aria-label={`سلیب ${si + 1} کٹنگ ڈایاگرام`}
                     >
-                      <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill="#0f172a" />
+                      <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill="#fdfcf9" />
                       {slab.rects.map((pl, pi) => {
                         // Both halves of one bookmatch pair share one colour.
                         const color =
@@ -1276,16 +1284,16 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                               height={pl.lIn}
                               fill={color}
                               fillOpacity={0.75}
-                              stroke="#f8fafc"
-                              strokeWidth={0.6}
+                              stroke={pl.pairId > 0 ? '#f5c542' : '#ffffff'}
+                              strokeWidth={pl.pairId > 0 ? 1.2 : 0.6}
                             />
                             <text
                               x={pl.xIn + pl.wIn / 2}
                               y={pl.yIn + pl.lIn / 2}
                               textAnchor="middle"
                               dominantBaseline="middle"
-                              fill="#0f172a"
-                              fontSize={Math.max(3, Math.min(7, pl.wIn / 5))}
+                              fill="#ffffff"
+                              fontSize={Math.max(3, Math.min(6, pl.wIn / 5))}
                               fontWeight="bold"
                             >
                               {pl.piece.label} {Math.round(pl.lIn)}×{Math.round(pl.wIn)}
@@ -1299,7 +1307,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                 ))}
               </div>
               {packed && packed.unplaced.length > 0 && (
-                <div className="rounded-lg border border-rose-500/60 bg-rose-950/30 p-2 text-[11px] font-bold text-rose-300">
+                <div className="rounded-[12px] border border-[#b3261e]/50 bg-[#fbe9e7] p-3 text-xs font-bold text-[#b3261e]">
                   {packed.unplaced.length} پیس اس سلیب میں نہیں آئے — اور سلیب چاہیے۔
                 </div>
               )}
@@ -1308,53 +1316,53 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
 
           {/* Simple calculator — below the diagram, one piece at a time. */}
           {job !== 'flooring' && (
-            <div className="mt-2 space-y-2 rounded-lg border border-emerald-500/40 bg-slate-950 p-2">
-              <div className="text-xs font-extrabold text-emerald-300">پیس شامل کریں — ایک وقت میں ایک پیس</div>
+            <div className="mt-3 space-y-3 rounded-[12px] border-[1.5px] border-[#2e7d4f]/40 bg-[#f7f5f0] p-3">
+              <div className="text-base font-extrabold text-[#1c1e1c]">پیس شامل کریں — ایک وقت میں ایک پیس</div>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+                <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
                   لمبائی (انچ):
                   <input
                     type="number"
                     min={1}
                     value={pieceLen}
                     onChange={(e) => setPieceLen(Number(e.target.value) || 1)}
-                    className="h-8 w-16 rounded border border-slate-700 bg-slate-900 px-1 text-center text-xs text-white"
+                    className="h-11 w-16 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-base font-semibold text-[#1c1e1c]"
                   />
                 </label>
-                <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+                <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
                   چوڑائی (انچ):
                   <input
                     type="number"
                     min={1}
                     value={pieceWid}
                     onChange={(e) => setPieceWid(Number(e.target.value) || 1)}
-                    className="h-8 w-16 rounded border border-slate-700 bg-slate-900 px-1 text-center text-xs text-white"
+                    className="h-11 w-16 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-base font-semibold text-[#1c1e1c]"
                   />
                 </label>
-                <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+                <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
                   تعداد:
                   <input
                     type="number"
                     min={1}
                     value={pieceQty}
                     onChange={(e) => setPieceQty(Math.max(1, Number(e.target.value) || 1))}
-                    className="h-8 w-14 rounded border border-slate-700 bg-slate-900 px-1 text-center text-xs text-white"
+                    className="h-11 w-14 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-base font-semibold text-[#1c1e1c]"
                   />
                 </label>
-                <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+                <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
                   نام:
                   <input
                     type="text"
                     value={pieceName}
                     onChange={(e) => setPieceName(e.target.value)}
                     placeholder="مثلاً سٹیپ"
-                    className="h-8 w-28 rounded border border-slate-700 bg-slate-900 px-2 text-xs text-white"
+                    className="h-11 w-28 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2 text-base font-semibold text-[#1c1e1c]"
                   />
                 </label>
                 <button
                   type="button"
                   onClick={addPiece}
-                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-500"
+                  className="rounded-[12px] bg-[#2e7d4f] px-4 py-2.5 text-sm font-extrabold text-white hover:bg-[#276b43]"
                 >
                   + پیس شامل کریں
                 </button>
@@ -1363,14 +1371,14 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                 {pieces.map((p) => (
                   <span
                     key={p.id}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-bold"
+                    className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-[#d8d4c9] bg-white px-3 py-1.5 text-xs font-bold text-[#1c1e1c]"
                   >
                     {p.label} {p.lengthIn}×{p.widthIn} ×{p.qty}
                     <button
                       type="button"
                       aria-label="پیس ہٹائیں"
                       onClick={() => setPieces((prev) => prev.filter((x) => x.id !== p.id))}
-                      className="text-rose-300 hover:text-rose-200"
+                      className="text-[#b3261e] hover:text-[#8f1d17]"
                     >
                       ×
                     </button>
@@ -1382,17 +1390,17 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
         </section>
 
         {/* 4 — SIDE STRIP: only slabs, nothing else */}
-        <aside className="w-full shrink-0 rounded-lg border border-slate-800 bg-slate-900 p-2 lg:w-44">
-          <div className="mb-2 text-xs font-extrabold text-amber-300">سلیبیں — {selectedLot.materialName}</div>
+        <aside className="w-full shrink-0 rounded-[14px] border border-[#d8d4c9] bg-white p-4 shadow-[0_1px_3px_rgba(28,30,28,0.10)] lg:w-48">
+          <div className="mb-2 text-base font-extrabold text-[#1c1e1c]">سلیبیں — {selectedLot.materialName}</div>
           {isNoMarble && (
-            <div className="rounded-lg border border-dashed border-slate-600 bg-slate-950 p-2 text-[11px] font-bold text-slate-300">
+            <div className="rounded-[12px] border-2 border-dashed border-[#c9c4b8] bg-[#f7f5f0] p-3 text-xs font-bold text-[#5c6058]">
               کوئی سلیب نہیں — صرف ڈایاگرام / بل بنے گا، ماربل کی قیمت صفر ہے۔
             </div>
           )}
           <div className="flex flex-row flex-wrap gap-2 lg:flex-col">
             {Array.from({ length: Math.min(selectedLot.quantity, 12) }).map((_, i) => (
-              <div key={i} className="w-20 overflow-hidden rounded-lg border border-slate-700 bg-slate-950 lg:w-full">
-                <span className="block h-12 w-full overflow-hidden bg-slate-800">
+              <div key={i} className="w-20 overflow-hidden rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] lg:w-full">
+                <span className="block h-12 w-full overflow-hidden bg-[#e9e6df]">
                   {selectedLot.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={selectedLot.imageUrl} alt={`سلیب ${i + 1}`} className="h-full w-full object-cover" />
@@ -1407,7 +1415,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
             ))}
           </div>
           {selectedLot.quantity > 12 && (
-            <div className="mt-1 text-[11px] text-slate-400">اور {selectedLot.quantity - 12} سلیب</div>
+            <div className="mt-1 text-[11px] text-[#5c6058]">اور {selectedLot.quantity - 12} سلیب</div>
           )}
           {!isNoMarble && (
             <button
@@ -1416,7 +1424,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                 setReplaceTargetLotId(selectedLot.id);
                 replacePhotoRef.current?.click();
               }}
-              className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-bold text-sky-300 hover:bg-slate-800"
+              className="mt-3 w-full rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white px-3 py-2 text-xs font-bold text-[#5f7a8a] hover:bg-[#f7f5f0]"
             >
               📷 اس سلیب کی تصویر بدلیں
             </button>
@@ -1439,44 +1447,44 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
       </div>
 
       {/* 5 — BILL, simple, shareable by customer name */}
-      <section ref={billRef} className="rounded-lg border border-emerald-500/50 bg-slate-900 p-2">
+      <section ref={billRef} className="rounded-[14px] border-2 border-[#2e7d4f]/60 bg-white p-4 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="text-sm font-extrabold text-emerald-300">بل</span>
-          <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+          <span className="text-lg font-extrabold text-[#1c1e1c]">بل</span>
+          <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
             گاہک کا نام:
             <input
               type="text"
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
               placeholder="مثلاً حاجی محمد طارق"
-              className="h-8 w-44 rounded border border-slate-700 bg-slate-950 px-2 text-xs text-white"
+              className="h-11 w-44 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-base font-semibold text-[#1c1e1c]"
             />
           </label>
-          <label className="flex items-center gap-1 text-[11px] font-bold text-slate-300">
+          <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
             کٹنگ ریٹ (روپے/فٹ):
             <input
               type="number"
               min={0}
               value={rftRate}
               onChange={(e) => setRftRate(Math.max(0, Number(e.target.value) || 0))}
-              className="h-8 w-16 rounded border border-slate-700 bg-slate-950 px-1 text-center text-xs text-white"
+              className="h-11 w-16 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-1 text-center text-base font-semibold text-[#1c1e1c]"
             />
           </label>
         </div>
         <div className="space-y-1 text-xs">
-          <div className="flex justify-between border-b border-slate-800 pb-1">
-            <span className="text-slate-300">
+          <div className="flex justify-between border-b border-[#d8d4c9] pb-2">
+            <span className="text-[#5c6058]">
               مٹیریل — {isNoMarble ? 'ماربل نہیں (صرف ڈایاگرام / کٹنگ)' : `${slabsUsed} سلیب × ${Math.round(slabAreaSqFt)} فٹ × ${selectedLot.ratePerSqFt} روپے`}
             </span>
             <span className="font-bold">{materialCost.toLocaleString()} روپے</span>
           </div>
-          <div className="flex justify-between border-b border-slate-800 pb-1">
-            <span className="text-slate-300">
+          <div className="flex justify-between border-b border-[#d8d4c9] pb-2">
+            <span className="text-[#5c6058]">
               کٹنگ — {Math.round(cutRft)} فٹ × {rftRate} روپے
             </span>
             <span className="font-bold">{cuttingCost.toLocaleString()} روپے</span>
           </div>
-          <div className="flex justify-between text-sm font-extrabold text-amber-300">
+          <div className="flex justify-between text-lg font-extrabold text-[#7a5a00]">
             <span>کل</span>
             <span>{grandTotal.toLocaleString()} روپے</span>
           </div>
@@ -1485,7 +1493,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
           <button
             type="button"
             onClick={sendToOrder}
-            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-500"
+            className="rounded-[12px] bg-[#2e7d4f] px-4 py-2.5 text-sm font-extrabold text-white hover:bg-[#276b43]"
           >
             بل آرڈر میں بھیجیں
           </button>
@@ -1493,7 +1501,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
             href={`https://wa.me/?text=${encodeURIComponent(billText)}`}
             target="_blank"
             rel="noreferrer"
-            className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-green-500"
+            className="rounded-[12px] bg-[#2e7d4f] px-4 py-2.5 text-sm font-extrabold text-white hover:bg-[#276b43]"
           >
             واٹس ایپ پر بھیجیں
           </a>
@@ -1508,7 +1516,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                 setCopied(false);
               }
             }}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800"
+            className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white px-4 py-2.5 text-sm font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]"
           >
             {copied ? '✓ کاپی ہو گیا' : 'بل کاپی کریں'}
           </button>
