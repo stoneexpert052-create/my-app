@@ -227,7 +227,7 @@ export default function OrdersPage() {
         details: order.id,
         date: order.date,
 
-        total: order.totalPrice,
+        total: order.totalPrice ?? 0,
         subTotal,
         deliveryCost,
         requirements,
@@ -243,10 +243,10 @@ export default function OrdersPage() {
       
       let message = '';
       if (data.requirements) {
-           const itemsSummary = data.requirements.map(r => `* ${r.name}: PKR ${r.total.toLocaleString()}`).join('\n');
-           message = `*السلام علیکم!*\n\n*کوٹیشن برائے ${data.name}*\n\n*آرڈر آئی ڈی:* ${data.details}\n\n*آئٹمز:*\n${itemsSummary}\n\n*سب ٹوٹل:* PKR ${data.subTotal.toLocaleString()}\n*ڈیلیوری:* PKR ${data.deliveryCost.toLocaleString()}\n*کل رقم:* PKR ${data.total.toLocaleString()}\n\nسٹون ایکسپرٹ کے ساتھ تعاون کرنے کا شکریہ!\n*سٹون ایکسپرٹ*`;
+           const itemsSummary = data.requirements.map(r => `* ${r.name}: PKR ${(r.total ?? 0).toLocaleString()}`).join('\n');
+           message = `*السلام علیکم!*\n\n*کوٹیشن برائے ${data.name}*\n\n*آرڈر آئی ڈی:* ${data.details}\n\n*آئٹمز:*\n${itemsSummary}\n\n*سب ٹوٹل:* PKR ${(data.subTotal ?? 0).toLocaleString()}\n*ڈیلیوری:* PKR ${(data.deliveryCost ?? 0).toLocaleString()}\n*کل رقم:* PKR ${(data.total ?? 0).toLocaleString()}\n\nسٹون ایکسپرٹ کے ساتھ تعاون کرنے کا شکریہ!\n*سٹون ایکسپرٹ*`;
       } else {
-          message = `Hello ${data.name}, here is your order update for Order ID: ${data.details}. Total amount is PKR ${data.total.toLocaleString()}.`;
+          message = `Hello ${data.name}, here is your order update for Order ID: ${data.details}. Total amount is PKR ${(data.total ?? 0).toLocaleString()}.`;
       }
       
       const cleanPhone = data.phone.replace(/[^0-9]/g, '');
@@ -299,7 +299,9 @@ export default function OrdersPage() {
                       <TableCell>
                         <div className="font-medium">{order.customerName}</div>
                         <div className="text-sm text-muted-foreground">
-                          {new Date(order.date).toLocaleDateString('en-GB')}
+                          {order.date && !Number.isNaN(new Date(order.date).getTime())
+                            ? new Date(order.date).toLocaleDateString('en-GB')
+                            : '—'}
                         </div>
                       </TableCell>
                        <TableCell>
@@ -330,7 +332,7 @@ export default function OrdersPage() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right text-primary">
-                        PKR {order.totalPrice.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                        PKR {(order.totalPrice ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
                       </TableCell>
                       <TableCell className="text-right">
                         <DropdownMenu>

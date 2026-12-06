@@ -2,13 +2,14 @@
 
 export const dynamic = 'force-dynamic';
 
-import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   getRepresentativeById,
   verifyRepresentativePin,
   getRepresentativeJobs,
+  getOrders,
   saveRepresentativeJob,
   deleteRepresentativeJob,
   computeSiteMeasurementSection,
@@ -21,8 +22,19 @@ import {
   type SiteVisitJobStatus,
   type SiteVisitPhoto
 } from '@/lib/admin-actions';
-import { SiteVisitCameraUploader } from '@/components/site-visit-camera-uploader';
+// Customer cards + rep activity: the rep sees ONLY their own assigned cards
+// (no audit, no profit/loss — those stay with Sir in the admin panel).
+import {
+  logRepActivity,
+  getCustomerCardMeta,
+  buildCustomerCards,
+  isCardVisibleToRep,
+  SOURCE_LABELS,
+  SOURCE_BADGE_CLASS,
+  type CustomerCard,
+} from '@/lib/customer-cards';
 import { Icons } from '@/components/icons';
+import { SiteVisitCameraUploader } from '@/components/site-visit-camera-uploader';
 import type { Marble } from '@/lib/types';
 import {
   UserCheck,
@@ -53,7 +65,8 @@ import {
   ArrowLeft,
   Sparkles,
   MessageCircle,
-  Camera
+  Camera,
+  IdCard
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -191,12 +204,45 @@ function RepresentativePortalContent() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Portal workspace state
-  const [activeTab, setActiveTab] = useState<'visits' | 'builder' | 'bills'>('visits');
+  const [activeTab, setActiveTab] = useState<'visits' | 'builder' | 'bills' | 'cards'>('visits');
   const [jobs, setJobs] = useState<SiteVisitJob[]>([]);
   const [loadingJobs, setLoadingJobs] = useState(false);
   const [marbles, setMarbles] = useState<Marble[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | SiteVisitJobStatus>('all');
+
+  // My customer cards — only cards assigned to this rep (or brought by them).
+  // NO audit, NO profit/loss here: that stays with Sir in the admin panel.
+  const [myCards, setMyCards] = useState<CustomerCard[]>([]);
+  const [cardsLoading, setCardsLoading] = useState(false);
+
+  // Rep activity logging — Sir sees what this rep did, saved or not.
+  // Measurement logs are throttled (one per job per 90 seconds).
+  const activityOpenLoggedRef = useRef(false);
+  const lastActivityLogRef = useRef<Record<string, number>>({});
+
+  const logActivity = useCallback(
+    (type: 'opened' | 'customer' | 'measurement' | 'bill_opened' | 'bill_saved', customerName: string, customerPhone: string, summary: string, saved: boolean, billTotal?: number) => {
+      if (!rep) return;
+      if (type === 'measurement') {
+        const now = Date.now();
+        const last = lastActivityLogRef.current[customerPhone] || 0;
+        if (now - last < 90_000) return;
+        lastActivityLogRef.current[customerPhone] = now;
+      }
+      void logRepActivity({
+        representativeId: rep.id,
+        representativeName: rep.nameEn,
+        type,
+        customerName,
+        customerPhone,
+        summary,
+        billTotal,
+        saved,
+      });
+    },
+    [rep],
+  );
 
   // Active job being measured/billed
   const [activeJob, setActiveJob] = useState<SiteVisitJob | null>(null);
@@ -253,6 +299,7 @@ function RepresentativePortalContent() {
   const loadWorkspaceData = useCallback(async () => {
     if (!rep?.id) return;
     setLoadingJobs(true);
+    setCardsLoading(true);
     try {
       // Strictly query ONLY this representative's isolated jobs
       const [repJobs, marbleCatalog] = await Promise.all([
@@ -261,6 +308,22 @@ function RepresentativePortalContent() {
       ]);
       setJobs(repJobs.filter(j => j.representativeId === rep.id));
       setMarbles(marbleCatalog);
+      // My customer cards: every order for this rep's customers (app +
+      // rep + admin sources), filtered to what this rep may see. The
+      // audit + profit/loss are NOT built here (includeAudit: false) —
+      // those stay with Sir in the admin panel.
+      try {
+        const [allOrders, meta] = await Promise.all([
+          getOrders().catch(() => []),
+          getCustomerCardMeta().catch(() => ({})),
+        ]);
+        const cards = buildCustomerCards(allOrders, repJobs, meta, [], { includeAudit: false });
+        setMyCards(cards.filter(c => isCardVisibleToRep(c, rep.id)));
+      } catch {
+        setMyCards([]);
+      } finally {
+        setCardsLoading(false);
+      }
     } finally {
       setLoadingJobs(false);
     }
@@ -269,6 +332,20 @@ function RepresentativePortalContent() {
   useEffect(() => {
     if (unlocked && rep?.id) {
       loadWorkspaceData();
+      // Sir sees that this rep opened the portal today — even if nothing
+      // is saved afterwards.
+      if (!activityOpenLoggedRef.current) {
+        activityOpenLoggedRef.current = true;
+        void logRepActivity({
+          representativeId: rep.id,
+          representativeName: rep.nameEn,
+          type: 'opened',
+          customerName: '',
+          customerPhone: '',
+          summary: 'نمائندے نے اپنا پورٹل کھولا۔',
+          saved: false,
+        });
+      }
     }
   }, [unlocked, rep?.id, loadWorkspaceData]);
 
@@ -342,6 +419,8 @@ function RepresentativePortalContent() {
     }
     setActiveJob(recalculateJob(cloned));
     setActiveTab('builder');
+    // Sir sees the rep opened this customer's bill — even if it is never saved.
+    logActivity('bill_opened', cloned.customerName || '', cloned.customerPhone || '', `بل کھولا: ${cloned.customerName || 'کسٹمر'}${cloned.grandTotalPKR ? ` — اب تک PKR ${cloned.grandTotalPKR.toLocaleString()}` : ''}`, false, cloned.grandTotalPKR || undefined);
     if (options?.focusPhotos) {
       setTimeout(() => {
         photoSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -411,6 +490,9 @@ function RepresentativePortalContent() {
 
   const handleUpdateSection = (sectionId: string, patch: Partial<SiteMeasurementSection>) => {
     if (!activeJob) return;
+    // Throttled (90 s): Sir sees the rep is measuring this customer, even
+    // if the bill is never saved.
+    logActivity('measurement', activeJob.customerName || '', activeJob.customerPhone || '', `پیمائش لکھ رہا ہے: ${activeJob.customerName || 'کسٹمر'}`, false);
     setActiveJob(
       recalculateJob({
         ...activeJob,
@@ -527,6 +609,8 @@ function RepresentativePortalContent() {
         title: 'نیا کسٹمر شامل ہو گیا',
         description: 'اب آپ اس کی سائٹ پیمائش اور بل بنا سکتے ہیں۔'
       });
+      // Sir sees the customer name was entered — this is saved work.
+      logActivity('customer', newCustomer.customerName, newCustomer.customerPhone, `نیا کسٹمر ڈالا: ${newCustomer.customerName} (${newCustomer.customerPhone})`, true);
       setIsNewCustomerOpen(false);
       setNewCustomer({
         customerName: '',
@@ -563,6 +647,8 @@ function RepresentativePortalContent() {
       if (res.success && res.job) {
         setActiveJob(res.job);
         await loadWorkspaceData();
+        // Sir sees the bill was made and saved, with its total.
+        logActivity('bill_saved', res.job.customerName || '', res.job.customerPhone || '', `بل محفوظ کیا: ${res.job.customerName || 'کسٹمر'} — PKR ${res.job.grandTotalPKR.toLocaleString()}`, true, res.job.grandTotalPKR);
         toast({
           title: 'بل محفوظ اور ایڈمن پینل سے سنک ہو گیا!',
           description: `Bill ID: ${res.job.id} • Total: PKR ${res.job.grandTotalPKR.toLocaleString()}`
@@ -829,6 +915,19 @@ function RepresentativePortalContent() {
           >
             <FileText className="w-4 h-4" />
             <span>میرے محفوظ بل (Saved Bills: {savedBills.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('cards')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === 'cards'
+                ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950 shadow-sm'
+                : 'bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+            }`}
+          >
+            <IdCard className="w-4 h-4" />
+            <span>میرے کسٹمر کارڈ (My Customer Cards: {myCards.length})</span>
           </button>
         </div>
       </header>
@@ -1264,35 +1363,33 @@ function RepresentativePortalContent() {
                             </div>
                           </div>
 
+                          {/* Rate is locked for representatives: it always comes
+                              from the app catalog marble picked above — a rep
+                              cannot type a different rate. */}
                           <div className="space-y-1">
                             <Label className="text-[11px] font-bold text-slate-500">
-                              Rate (PKR / Sq.Ft)
+                              Rate (PKR / Sq.Ft) · ریٹ — ایپ کے کیٹلاگ سے
                             </Label>
-                            <Input
-                              type="number"
-                              min={0}
-                              value={sec.ratePerSqFt}
-                              onChange={e =>
-                                handleUpdateSection(sec.id, { ratePerSqFt: Number(e.target.value) || 0 })
-                              }
-                              className="h-9 text-xs font-mono font-bold"
-                            />
+                            <div className="h-9 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-2.5 flex items-center text-xs font-mono font-bold text-slate-700 dark:text-slate-200">
+                              PKR {Number(sec.ratePerSqFt || 0).toLocaleString()} / sq.ft
+                            </div>
+                            <p className="text-[10px] text-slate-400">
+                              ریٹ نمائندہ نہیں بدل سکتا — پتھر چنیں، ریٹ خود لگ جائے گا۔
+                            </p>
                           </div>
 
+                          {/* Wastage is locked too: it is an admin setting,
+                              not something a rep edits on site. */}
                           <div className="space-y-1">
                             <Label className="text-[11px] font-bold text-slate-500">
-                              Wastage % (ویسٹیج)
+                              Wastage % (ویسٹیج) — ایڈمن کی ترتیب سے
                             </Label>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={50}
-                              value={sec.wastagePercent}
-                              onChange={e =>
-                                handleUpdateSection(sec.id, { wastagePercent: Number(e.target.value) || 0 })
-                              }
-                              className="h-9 text-xs font-mono font-bold"
-                            />
+                            <div className="h-9 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-2.5 flex items-center text-xs font-mono font-bold text-slate-700 dark:text-slate-200">
+                              {Number(sec.wastagePercent || 0)}%
+                            </div>
+                            <p className="text-[10px] text-slate-400">
+                              ویسٹیج نمائندہ نہیں بدل سکتا۔
+                            </p>
                           </div>
                         </div>
 
@@ -1561,6 +1658,63 @@ function RepresentativePortalContent() {
                       <Trash2 className="w-4 h-4" />
                     </Button>
                   </div>
+                </Card>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* My Customer Cards — only cards Sir assigned to this rep (or that
+            this rep brought). Full order/bill details, but NO audit and NO
+            profit/loss: those stay with Sir in the admin panel. */}
+        {activeTab === 'cards' && (
+          <div className="space-y-3">
+            <Card className="p-4 bg-amber-500/5 border-amber-500/30">
+              <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                میرے کسٹمر کارڈ — یہ وہ کسٹمر ہیں جو آپ کے پاس ہیں (سر نے آپ کو دیے ہیں یا آپ خود لے کر آئے ہیں)۔
+                کارڈ کھولیں تو اس کسٹمر کے سب آرڈر اور بل پوری تفصیل کے ساتھ دکھیں گے۔
+              </p>
+            </Card>
+            {cardsLoading ? (
+              <p className="text-sm text-slate-500">کارڈ لوڈ ہو رہے ہیں…</p>
+            ) : myCards.length === 0 ? (
+              <Card className="p-10 text-center space-y-2 border-dashed border-2">
+                <IdCard className="w-10 h-10 text-slate-400 mx-auto" />
+                <p className="font-bold">ابھی کوئی کسٹمر کارڈ آپ کو نہیں دیا گیا</p>
+                <p className="text-xs text-slate-500">
+                  جب سر آپ کو کسی کسٹمر کا کارڈ دیں گے، یا آپ خود کوئی نیا کسٹمر لائیں گے، تو وہ یہاں دکھے گا۔
+                </p>
+              </Card>
+            ) : (
+              myCards.map(card => (
+                <Card key={card.key} className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="font-extrabold text-base">{card.name}</h4>
+                    <span className="text-xs text-slate-500 tabular-nums">{card.phone || 'فون نہیں'}</span>
+                    <span className="ml-auto text-sm font-bold tabular-nums">
+                      {card.totalOrders} آرڈر · PKR {(card.totalSpent || 0).toLocaleString()}
+                    </span>
+                  </div>
+                  {card.address || card.city ? (
+                    <p className="text-xs text-slate-500">{[card.address, card.city].filter(Boolean).join(' · ')}</p>
+                  ) : null}
+                  <ul className="space-y-2">
+                    {card.entries.map(e => (
+                      <li key={`${e.kind}-${e.id}`} className="rounded-lg border p-2.5 text-sm flex flex-wrap items-center gap-2">
+                        <span className="font-bold">{e.marbleName}</span>
+                        <Badge variant="outline" className={SOURCE_BADGE_CLASS[e.source]}>{SOURCE_LABELS[e.source].ur}</Badge>
+                        <span className="ml-auto tabular-nums font-semibold">PKR {(e.totalPrice || 0).toLocaleString()}</span>
+                        <span className="text-xs text-slate-500">
+                          {e.date ? new Date(e.date).toLocaleDateString() : ''} · {e.status}
+                        </span>
+                        {e.kind === 'rep-job' && e.job && (
+                          <Button size="sm" variant="outline" onClick={() => openJobInBuilder(e.job!)} className="font-bold cursor-pointer">
+                            کھولیں / ایڈٹ کریں
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 </Card>
               ))
             )}

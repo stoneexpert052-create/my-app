@@ -3,7 +3,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
-import { isToolOrChemicalCategory } from '@/lib/data';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -62,8 +61,9 @@ import {
   FileText,
   Printer,
 } from 'lucide-react';
-import { getOrders, getMarbles, getHomepageConfig, saveOrder } from '@/lib/admin-actions';
-import type { Order, Customer, Marble } from '@/lib/types';
+import { getOrders, getMarbles, getFixingMaterials, getHomepageConfig, saveOrder } from '@/lib/admin-actions';
+import type { Order, Customer, Marble, FixingMaterial } from '@/lib/types';
+import { readChallanLoad, clearChallanLoad, type ChallanLoad } from '@/lib/challan-to-optimizer';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -86,6 +86,8 @@ interface ManualOrderLineItem {
   ratePerSqFt: number;
   totalPKR: number;
   notes?: string;
+  /** Product picture, shown in the bill-style item cell (Sir's bill design). */
+  imageUrl?: string;
 }
 
 function ProductCardSkeleton({ index }: { index?: number }) {
@@ -122,6 +124,24 @@ export default function ManualOrdersPage() {
   const [isSearchingMaterials, setIsSearchingMaterials] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [isBrowserOpen, setIsBrowserOpen] = useState(false);
+  // Material browser mode: stones (Marble / Granite / All Products) or supplies
+  // (tools, chemicals, adhesives). Both add straight to the bill on this page.
+  const [browserMode, setBrowserMode] = useState<'materials' | 'supplies'>('materials');
+  const [supplies, setSupplies] = useState<FixingMaterial[]>([]);
+  const [isLoadingSupplies, setIsLoadingSupplies] = useState(false);
+
+  // Challan opened in the optimizer (from an order's Delivery / Production
+  // Challan): its pieces load onto the cutting diagram once.
+  const [challanLoad, setChallanLoad] = useState<ChallanLoad | null>(null);
+
+  useEffect(() => {
+    const load = readChallanLoad();
+    if (load) {
+      clearChallanLoad();
+      setChallanLoad(load);
+      setActiveTab('optimizer');
+    }
+  }, []);
 
   // Structured Manual Order Builder State (for organizing orders & receiving Cutting Optimizer output)
   const [customerName, setCustomerName] = useState('');
@@ -131,6 +151,9 @@ export default function ManualOrdersPage() {
   const [cuttingLaborPKR, setCuttingLaborPKR] = useState<number>(0);
   const [lineItems, setLineItems] = useState<ManualOrderLineItem[]>([]);
   const [isSavingManualOrder, setIsSavingManualOrder] = useState(false);
+  // In-admin bill editing: the saved order currently loaded into this builder.
+  // Saving while this is set UPDATES that same order id — never a duplicate.
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
 
   // Quick Custom Line Item inputs
   const [newItemTitle, setNewItemTitle] = useState('');
@@ -159,10 +182,7 @@ export default function ManualOrdersPage() {
   );
 
   const [categoryOrder, setCategoryOrder] = useState<string[]>(() => config.categoryOrder);
-  const categories = useMemo(
-    () => ['All', ...categoryOrder.filter(c => !isToolOrChemicalCategory(c))],
-    [categoryOrder]
-  );
+  const categories = useMemo(() => ['All', ...categoryOrder], [categoryOrder]);
 
   useEffect(() => {
     try {
@@ -221,6 +241,95 @@ export default function ManualOrdersPage() {
     return results;
   }, [marbles, materialSearch, selectedCategory]);
 
+  const filteredSupplies = useMemo(() => {
+    let results = supplies;
+    if (selectedCategory !== 'All') {
+      results = results.filter((s) => s.category === selectedCategory);
+    }
+    if (materialSearch) {
+      const q = materialSearch.toLowerCase();
+      results = results.filter(
+        (s) => s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q),
+      );
+    }
+    return results;
+  }, [supplies, materialSearch, selectedCategory]);
+
+  const loadSupplies = async () => {
+    if (supplies.length > 0 || isLoadingSupplies) return;
+    setIsLoadingSupplies(true);
+    try {
+      const data = await getFixingMaterials();
+      setSupplies(data || []);
+    } catch {
+      setSupplies([]);
+    } finally {
+      setIsLoadingSupplies(false);
+    }
+  };
+
+  // Calculator picks stay INSIDE the Manual Order (Sir, 2026-12-06): picking a
+  // stone / supply adds it to the bill at the top of this same page, under
+  // the customer name — the page never jumps to the public storefront.
+  const handleAddMarbleToBill = (marble: Marble) => {
+    const variant = marble.variants?.[0];
+    const rate = Math.max(0, Number(marble.salePrice ?? variant?.price) || 0);
+    const area = 10;
+    const item: ManualOrderLineItem = {
+      id: `stone-${Date.now()}`,
+      title: marble.name,
+      category: `${marble.materialType || 'Marble'} · ${marble.origin || ''}`.trim(),
+      dimensionsText: variant?.size || 'Standard',
+      quantity: 1,
+      areaSqFt: area,
+      ratePerSqFt: rate,
+      totalPKR: Math.round(area * rate),
+      imageUrl: marble.imageUrl || undefined,
+    };
+    setLineItems((prev) => [...prev, item]);
+    setIsBrowserOpen(false);
+    toast({
+      title: `${marble.name} بل میں شامل ہو گیا!`,
+      description: 'سائز / مقدار نیچے ٹیبل میں بدلی جا سکتی ہے۔ مزید چیزیں بھی چنیں — بل بنتا جائے گا۔',
+    });
+  };
+
+  const handleAddSupplyToBill = (material: FixingMaterial) => {
+    const rate = Math.max(0, Number(material.salePrice ?? material.price) || 0);
+    const item: ManualOrderLineItem = {
+      id: `supply-${Date.now()}`,
+      title: material.name,
+      category: `Supplies · ${material.category}`,
+      dimensionsText: `1 ${material.unit || 'pcs'}`,
+      quantity: 1,
+      areaSqFt: 1,
+      ratePerSqFt: rate,
+      totalPKR: Math.round(rate),
+      imageUrl: material.imageUrl || undefined,
+    };
+    setLineItems((prev) => [...prev, item]);
+    setIsBrowserOpen(false);
+    toast({
+      title: `${material.name} بل میں شامل ہو گیا!`,
+      description: 'مزید چیزیں بھی چنیں — بل بنتا جائے گا۔',
+    });
+  };
+
+  // Edit a bill line right in the table (qty / area / rate); total follows.
+  const handleUpdateLineItem = (id: string, patch: Partial<ManualOrderLineItem>) => {
+    setLineItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const next = { ...item, ...patch };
+        next.quantity = Math.max(1, Number(next.quantity) || 1);
+        next.areaSqFt = Math.max(0.1, Number(next.areaSqFt) || 0.1);
+        next.ratePerSqFt = Math.max(0, Number(next.ratePerSqFt) || 0);
+        next.totalPKR = Math.round(next.areaSqFt * next.ratePerSqFt);
+        return next;
+      }),
+    );
+  };
+
   const handleSearchByPhone = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchPhone) {
@@ -259,8 +368,12 @@ export default function ManualOrdersPage() {
     setIsSearchingPhone(false);
   };
 
+  // In-admin bill editing: load a saved order into THIS builder — same page,
+  // same bill table, admin sidebar stays visible. No jump to the storefront.
+  // Saving updates the SAME order id (see handleSaveManualOrder).
   const handleEditOrder = (order: Order) => {
-    if (!order.calculationDetails || !order.calculationDetails.marble) {
+    const details: any = (order as any).calculationDetails || null;
+    if (!details) {
       toast({
         variant: 'destructive',
         title: 'Cannot Edit Order',
@@ -268,7 +381,98 @@ export default function ManualOrdersPage() {
       });
       return;
     }
-    router.push(`/order/${order.calculationDetails.marble.id}?orderId=${order.id}&admin=true`);
+
+    const items: ManualOrderLineItem[] = [];
+    const savedLines = Array.isArray(details.manualOrderLineItems)
+      ? details.manualOrderLineItems
+      : [];
+    if (savedLines.length > 0) {
+      // Order made by this builder — load its lines exactly as saved.
+      savedLines.forEach((li: any, idx: number) => {
+        const area = Math.max(0.1, Number(li.areaSqFt) || 0.1);
+        const rate = Math.max(0, Number(li.ratePerSqFt) || 0);
+        items.push({
+          id: li.id || `edit-${Date.now()}-${idx}`,
+          title: String(li.title || li.name || 'Item'),
+          category: String(li.category || 'Manual Order Item'),
+          dimensionsText: String(li.dimensionsText || li.size || 'Standard'),
+          quantity: Math.max(1, Number(li.quantity) || 1),
+          areaSqFt: area,
+          ratePerSqFt: rate,
+          totalPKR: Math.round(area * rate),
+          notes: li.notes || undefined,
+          imageUrl: li.imageUrl || undefined,
+        });
+      });
+    } else if (Array.isArray(details.sections) && details.sections.length > 0) {
+      // Representative site bill synced to main orders — one line per section.
+      details.sections.forEach((sec: any, idx: number) => {
+        const area = Math.max(0.1, Number(sec.finalSqFt ?? sec.totalSqFt) || 0.1);
+        const rate = Math.max(0, Number(sec.ratePerSqFt) || 0);
+        items.push({
+          id: `edit-sec-${Date.now()}-${idx}`,
+          title: String(sec.title || sec.materialName || 'Section'),
+          category: `Representative Site Bill · ${String(sec.materialName || '')}`,
+          dimensionsText: `${Number(sec.rows?.length || 0)} rows · ${area} sq.ft`,
+          quantity: 1,
+          areaSqFt: area,
+          ratePerSqFt: rate,
+          totalPKR: Math.round(Number(sec.subtotal) || area * rate),
+        });
+      });
+    } else if (details.marble) {
+      // Storefront-built order — one line from the marble + saved size/total.
+      const marble = details.marble;
+      const area = Math.max(0.1, Number(details.totalSqFt ?? order.quantity) || 0.1);
+      const variantPrice = Number(marble?.variants?.[0]?.price) || 0;
+      const rate =
+        area > 0 && Number(order.totalPrice) > 0
+          ? Math.round((Number(order.totalPrice) / area) * 100) / 100
+          : variantPrice;
+      items.push({
+        id: `edit-${Date.now()}`,
+        title: String(marble.name || order.marbleName || 'Marble'),
+        category: String(order.applicationType || 'Storefront Order'),
+        dimensionsText: `${area} sq.ft`,
+        quantity: 1,
+        areaSqFt: area,
+        ratePerSqFt: rate,
+        totalPKR: Math.round(Number(order.totalPrice) || area * rate),
+        imageUrl: marble.imageUrl || undefined,
+      });
+    }
+
+    if (items.length === 0) {
+      toast({
+        variant: 'destructive',
+        title: 'Cannot Edit Order',
+        description: 'Missing details.',
+      });
+      return;
+    }
+
+    const ci = details.customerInfo || {};
+    setCustomerName(String(ci.name || order.customerName || ''));
+    setCustomerPhone(String(ci.phone || ''));
+    setCustomerCity(String(ci.city || ci.address || ''));
+    setCuttingLaborPKR(Math.max(0, Number(details.cuttingLaborPKR) || 0));
+    setLineItems(items);
+    setEditingOrder(order);
+    setActiveTab('hub');
+    toast({
+      title: 'پرانا آرڈر کھل گیا — اب یہیں بدلیں',
+      description: `${order.id} · محفوظ کرتے ہی یہی آرڈر اپڈیٹ ہو گا، نیا نہیں بنے گا۔`,
+    });
+  };
+
+  // Leave edit mode and start a fresh blank bill.
+  const handleCancelEdit = () => {
+    setEditingOrder(null);
+    setCustomerName('');
+    setCustomerPhone('');
+    setCustomerCity('');
+    setCuttingLaborPKR(0);
+    setLineItems([]);
   };
 
   // Receive Optimized Cutting Plan from CuttingOptimizerPro and populate the Manual Order List
@@ -387,8 +591,19 @@ export default function ManualOrdersPage() {
 
     setIsSavingManualOrder(true);
     try {
-      const orderId = `ORD-MAN-${Date.now().toString().slice(-6)}`;
-      const primaryMarble = marbles[0] || {
+      // Edit mode: update the SAME saved order (same id, date, status, marble,
+      // and any original design data) — never a duplicate order.
+      const isEditing = !!editingOrder;
+      const orderId = isEditing
+        ? editingOrder!.id
+        : `ORD-MAN-${Date.now().toString().slice(-6)}`;
+      const originalDetails: any = isEditing
+        ? ((editingOrder as any).calculationDetails || {})
+        : {};
+      const primaryMarble =
+        isEditing && originalDetails.marble
+          ? originalDetails.marble
+          : marbles[0] || {
         id: 'manual-cutting-order',
         name: lineItems[0].title,
         materialType: 'Marble',
@@ -399,10 +614,11 @@ export default function ManualOrdersPage() {
 
       const orderPayload = {
         id: orderId,
-        date: new Date().toISOString(),
-        status: 'Confirmed',
+        date: isEditing ? editingOrder!.date : new Date().toISOString(),
+        status: isEditing ? editingOrder!.status : 'Confirmed',
         totalPrice: grandTotalPKR,
         calculationDetails: {
+          ...originalDetails,
           customerInfo: {
             name: customerName.trim(),
             phone: customerPhone.trim(),
@@ -414,16 +630,26 @@ export default function ManualOrdersPage() {
           cuttingLaborPKR: Number(cuttingLaborPKR) || 0,
           totalSqFt: lineItems.reduce((s, i) => s + i.areaSqFt, 0),
           isManualCuttingOrder: true,
+          // Customer-card source: Sir placed it himself from the admin panel.
+          source: 'admin',
         },
       };
 
       const res = await saveOrder(orderPayload);
       if (res.success) {
-        toast({
-          title: 'مینوئل آرڈر محفوظ ہو گیا! (Order Saved)',
-          description: `Order ID: ${orderId} — Total: PKR ${grandTotalPKR.toLocaleString()}`,
-        });
-        router.push('/dashboard/orders');
+        if (isEditing) {
+          toast({
+            title: 'بل اپڈیٹ ہو گیا! (Order Updated)',
+            description: `Order ID: ${orderId} — Total: PKR ${grandTotalPKR.toLocaleString()}`,
+          });
+          setEditingOrder(null);
+        } else {
+          toast({
+            title: 'مینوئل آرڈر محفوظ ہو گیا! (Order Saved)',
+            description: `Order ID: ${orderId} — Total: PKR ${grandTotalPKR.toLocaleString()}`,
+          });
+          router.push('/dashboard/orders');
+        }
       }
     } catch (err: any) {
       toast({
@@ -498,11 +724,13 @@ export default function ManualOrdersPage() {
         </div>
       </div>
 
-      {/* SECTION 1: CUTTING OPTIMIZER — simple single-screen rebuild (2026-12-06) */}
+      {/* SECTION 1: CUTTING OPTIMIZER — 3-STEP WIZARD (2026-12-01) */}
       {activeTab === 'optimizer' && (
         <CuttingOptimizerSimple
           marbles={marbles}
           onSendToManualOrder={handleSendCutPlanToOrder}
+          initialChallanLoad={challanLoad}
+          onChallanLoadApplied={() => setChallanLoad(null)}
         />
       )}
 
@@ -536,6 +764,26 @@ export default function ManualOrdersPage() {
             </CardHeader>
 
             <CardContent className="pt-5 space-y-5">
+              {/* Edit mode banner: this bill is a saved order being changed in-panel. */}
+              {editingOrder && (
+                <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-amber-800 dark:text-amber-200">
+                    پرانا آرڈر بدلا جا رہا ہے — {editingOrder.id} · محفوظ کرتے ہی یہی آرڈر
+                    اپڈیٹ ہو گا، نیا آرڈر نہیں بنے گا۔ (Editing saved order — saving updates
+                    this same order.)
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCancelEdit}
+                    className="shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5 mr-1" />
+                    ترمیم منسوخ کریں (Cancel Edit)
+                  </Button>
+                </div>
+              )}
               {/* Step 1: Customer Details & Billing Basis */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="space-y-1.5">
@@ -675,11 +923,10 @@ export default function ManualOrdersPage() {
                   <TableHeader className="bg-muted/50">
                     <TableRow>
                       <th className="p-2.5 text-left text-xs font-bold w-20">Order #</th>
-                      <th className="p-2.5 text-left text-xs font-bold">Item &amp; Category</th>
-                      <th className="p-2.5 text-left text-xs font-bold">Cut Size / Details</th>
-                      <th className="p-2.5 text-right text-xs font-bold">Qty</th>
-                      <th className="p-2.5 text-right text-xs font-bold">Area (Sq.Ft)</th>
-                      <th className="p-2.5 text-right text-xs font-bold">Rate</th>
+                      <th className="p-2.5 text-left text-xs font-bold">Item — پتھر کا نام / سائز</th>
+                      <th className="p-2.5 text-right text-xs font-bold">Qty (مقدار)</th>
+                      <th className="p-2.5 text-right text-xs font-bold">Total Sq.Ft (فٹ)</th>
+                      <th className="p-2.5 text-right text-xs font-bold">Rate (ریٹ)</th>
                       <th className="p-2.5 text-right text-xs font-bold">Total (PKR)</th>
                       <th className="p-2.5 text-right text-xs font-bold">Actions</th>
                     </TableRow>
@@ -687,7 +934,7 @@ export default function ManualOrdersPage() {
                   <TableBody>
                     {lineItems.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={8} className="text-center py-8 text-muted-foreground text-xs">
+                        <TableCell colSpan={7} className="text-center py-8 text-muted-foreground text-xs">
                           ابھی کوئی آئٹم شامل نہیں ہے۔ اوپر سے نیا آئٹم ڈالیں یا{' '}
                           <button
                             type="button"
@@ -728,14 +975,58 @@ export default function ManualOrdersPage() {
                             </div>
                           </TableCell>
                           <TableCell className="p-2.5 font-sans">
-                            <div className="font-bold text-foreground">{item.title}</div>
-                            <div className="text-[10px] text-muted-foreground">{item.category}</div>
+                            <div className="flex items-start gap-2.5">
+                              {item.imageUrl && (
+                                <Image
+                                  src={item.imageUrl}
+                                  alt={item.title}
+                                  width={44}
+                                  height={44}
+                                  className="rounded-md object-cover shrink-0 border"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-bold text-foreground text-sm leading-tight">{item.title}</div>
+                                <div className="text-xs font-mono text-foreground/80 mt-0.5">{item.dimensionsText}</div>
+                                <div className="text-[10px] text-muted-foreground">{item.category}</div>
+                                {item.notes && (
+                                  <div className="text-[10px] text-muted-foreground mt-0.5">{item.notes}</div>
+                                )}
+                              </div>
+                            </div>
                           </TableCell>
-                          <TableCell className="p-2.5 text-xs">{item.dimensionsText}</TableCell>
-                          <TableCell className="p-2.5 text-right font-bold">{item.quantity}</TableCell>
-                          <TableCell className="p-2.5 text-right">{item.areaSqFt} sq.ft</TableCell>
                           <TableCell className="p-2.5 text-right">
-                            {item.ratePerSqFt > 0 ? `PKR ${item.ratePerSqFt}` : 'Included'}
+                            <Input
+                              type="number"
+                              min="1"
+                              value={item.quantity}
+                              onChange={(e) => handleUpdateLineItem(item.id, { quantity: Number(e.target.value) || 1 })}
+                              className="h-7 w-16 text-right text-xs font-mono ml-auto"
+                              aria-label="Quantity"
+                            />
+                          </TableCell>
+                          <TableCell className="p-2.5 text-right">
+                            <Input
+                              type="number"
+                              step="any"
+                              min="0.1"
+                              value={item.areaSqFt}
+                              onChange={(e) => handleUpdateLineItem(item.id, { areaSqFt: Number(e.target.value) || 0.1 })}
+                              className="h-7 w-20 text-right text-xs font-mono ml-auto"
+                              aria-label="Total square feet"
+                            />
+                            <span className="text-[10px] text-muted-foreground"> sq.ft</span>
+                          </TableCell>
+                          <TableCell className="p-2.5 text-right">
+                            <Input
+                              type="number"
+                              min="0"
+                              value={item.ratePerSqFt}
+                              onChange={(e) => handleUpdateLineItem(item.id, { ratePerSqFt: Number(e.target.value) || 0 })}
+                              className="h-7 w-24 text-right text-xs font-mono ml-auto"
+                              aria-label="Rate per square foot"
+                            />
+                            <span className="text-[10px] text-muted-foreground"> PKR</span>
                           </TableCell>
                           <TableCell className="p-2.5 text-right font-bold text-primary">
                             PKR {item.totalPKR.toLocaleString()}
@@ -792,7 +1083,11 @@ export default function ManualOrdersPage() {
                   ) : (
                     <CheckCircle2 className="h-4 w-4" />
                   )}
-                  <span>آرڈر محفوظ کریں (Save Manual Order)</span>
+                  <span>
+                    {editingOrder
+                      ? 'آرڈر اپڈیٹ کریں (Update Order)'
+                      : 'آرڈر محفوظ کریں (Save Manual Order)'}
+                  </span>
                 </Button>
               </div>
             </CardFooter>
@@ -824,6 +1119,7 @@ export default function ManualOrdersPage() {
                     variant="outline"
                     className="h-24 flex-col gap-2 border-2 hover:border-primary hover:bg-primary/5"
                     onClick={() => {
+                      setBrowserMode('materials');
                       setSelectedCategory('Local Marble');
                       setIsBrowserOpen(true);
                     }}
@@ -835,6 +1131,7 @@ export default function ManualOrdersPage() {
                     variant="outline"
                     className="h-24 flex-col gap-2 border-2 hover:border-primary hover:bg-primary/5"
                     onClick={() => {
+                      setBrowserMode('materials');
                       setSelectedCategory('Local Granite');
                       setIsBrowserOpen(true);
                     }}
@@ -853,7 +1150,12 @@ export default function ManualOrdersPage() {
                   <Button
                     variant="outline"
                     className="h-24 flex-col gap-2 border-2 hover:border-primary hover:bg-primary/5"
-                    onClick={() => router.push('/order/general-supplies-order?admin=true')}
+                    onClick={() => {
+                      setBrowserMode('supplies');
+                      setSelectedCategory('All');
+                      setIsBrowserOpen(true);
+                      loadSupplies();
+                    }}
                   >
                     <Wrench className="h-7 w-7 text-primary" />
                     <span className="text-xs">Supplies Only</span>
@@ -861,7 +1163,11 @@ export default function ManualOrdersPage() {
                   <Button
                     variant="outline"
                     className="h-24 flex-col gap-2 border-2 hover:border-primary hover:bg-primary/5"
-                    onClick={() => setIsBrowserOpen(true)}
+                    onClick={() => {
+                      setBrowserMode('materials');
+                      setSelectedCategory('All');
+                      setIsBrowserOpen(true);
+                    }}
                   >
                     <LayoutGrid className="h-7 w-7 text-primary" />
                     <span className="text-xs">All Products</span>
@@ -943,13 +1249,15 @@ export default function ManualOrdersPage() {
                       <TableRow key={order.id} className="hover:bg-muted/50">
                         <TableCell className="font-mono text-xs">{order.id}</TableCell>
                         <TableCell className="text-sm">
-                          {new Date(order.date).toLocaleDateString('en-GB')}
+                          {order.date && !Number.isNaN(new Date(order.date).getTime())
+                            ? new Date(order.date).toLocaleDateString('en-GB')
+                            : '—'}
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline">{order.status}</Badge>
                         </TableCell>
                         <TableCell className="text-right text-primary font-bold">
-                          PKR {order.totalPrice.toLocaleString()}
+                          PKR {(order.totalPrice ?? 0).toLocaleString()}
                         </TableCell>
                         <TableCell className="text-right">
                           <DropdownMenu>
@@ -985,7 +1293,9 @@ export default function ManualOrdersPage() {
         <DialogContent className="max-w-5xl h-[90vh] flex flex-col p-0">
           <DialogHeader className="p-6 pb-2 border-b shrink-0">
             <div className="flex items-center justify-between">
-              <DialogTitle className="text-2xl">Select Initial Material</DialogTitle>
+              <DialogTitle className="text-2xl">
+                {browserMode === 'supplies' ? 'Select Supply Item' : 'Select Initial Material'}
+              </DialogTitle>
               <DialogClose asChild>
                 <Button variant="ghost" size="icon" className="rounded-full">
                   <X className="h-5 w-5" />
@@ -993,7 +1303,9 @@ export default function ManualOrdersPage() {
               </DialogClose>
             </div>
             <DialogDescription>
-              Choose a product to start the manual quotation process.
+              {browserMode === 'supplies'
+                ? 'Choose a tool, chemical or adhesive — it is added straight to the Manual Order bill above.'
+                : 'Choose a product to add it straight to the Manual Order bill above — no jump to the storefront.'}
             </DialogDescription>
             <div className="flex flex-col sm:flex-row gap-2 mt-4">
               <DropdownMenu>
@@ -1004,7 +1316,10 @@ export default function ManualOrdersPage() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent className="max-h-60 overflow-y-auto">
-                  {categories.map((cat) => (
+                  {(browserMode === 'supplies'
+                    ? ['All', 'Chemical', 'Tool', 'Adhesive', 'Other']
+                    : categories
+                  ).map((cat) => (
                     <DropdownMenuItem
                       key={cat}
                       onSelect={() => {
@@ -1025,7 +1340,7 @@ export default function ManualOrdersPage() {
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 )}
                 <Input
-                  placeholder="Search by material or stone name..."
+                  placeholder={browserMode === 'supplies' ? 'Search supplies by name...' : 'Search by material or stone name...'}
                   className="pl-9 pr-9 h-10"
                   value={materialSearch}
                   onChange={(e) => setMaterialSearch(e.target.value)}
@@ -1044,62 +1359,126 @@ export default function ManualOrdersPage() {
             </div>
           </DialogHeader>
           <ScrollArea className="flex-1 p-6">
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-              {isLoadingMarbles || isSearchingMaterials
-                ? Array.from({ length: 10 }).map((_, i) => (
-                    <ProductCardSkeleton key={i} index={i} />
-                  ))
-                : filteredMarbles.map((marble) => (
-                    <div
-                      key={marble.id}
-                      className="group relative border rounded-lg overflow-hidden cursor-pointer hover:ring-2 hover:ring-primary transition-all shadow-sm bg-card hover:shadow-md"
-                      onClick={() => router.push(`/order/${marble.id}?admin=true`)}
-                    >
-                      <div className="relative aspect-square">
-                        <Image
-                          src={marble.imageUrl || 'https://placehold.co/400x400?text=No+Image'}
-                          alt={marble.name}
-                          fill
-                          referrerPolicy="no-referrer"
-                          className="object-cover"
-                        />
-                        <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors" />
-                      </div>
-                      <div className="p-3">
-                        <p className="font-bold text-xs truncate leading-tight mb-1">
-                          {marble.name}
-                        </p>
-                        <div className="flex justify-between items-center">
-                          <Badge variant="secondary" className="text-[9px] h-4 px-1">
-                            {marble.materialType}
-                          </Badge>
-                          <p className="text-[10px] font-bold text-primary">
-                            PKR {marble.variants[0]?.price || 'N/A'}
+            {browserMode === 'supplies' ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                {isLoadingSupplies || isSearchingMaterials
+                  ? Array.from({ length: 10 }).map((_, i) => (
+                      <ProductCardSkeleton key={i} index={i} />
+                    ))
+                  : filteredSupplies.map((material) => (
+                      <div
+                        key={material.id}
+                        className="group relative border rounded-lg overflow-hidden cursor-pointer hover:ring-2 hover:ring-primary transition-all shadow-sm bg-card hover:shadow-md"
+                        onClick={() => handleAddSupplyToBill(material)}
+                      >
+                        <div className="relative aspect-square">
+                          <Image
+                            src={material.imageUrl || 'https://placehold.co/400x400?text=No+Image'}
+                            alt={material.name}
+                            fill
+                            referrerPolicy="no-referrer"
+                            className="object-cover"
+                          />
+                          <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors" />
+                        </div>
+                        <div className="p-3">
+                          <p className="font-bold text-xs truncate leading-tight mb-1">
+                            {material.name}
                           </p>
+                          <div className="flex justify-between items-center">
+                            <Badge variant="secondary" className="text-[9px] h-4 px-1">
+                              {material.category}
+                            </Badge>
+                            <p className="text-[10px] font-bold text-primary">
+                              PKR {material.salePrice ?? material.price} / {material.unit}
+                            </p>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
-            </div>
-            {!isLoadingMarbles && !isSearchingMaterials && filteredMarbles.length === 0 && (
-              <div className="text-center py-12">
-                <Package className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-                <p className="text-muted-foreground">
-                  No materials found matching &ldquo;{materialSearch || selectedCategory}&rdquo;.
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="mt-3"
-                  onClick={() => {
-                    setMaterialSearch('');
-                    setSelectedCategory('All');
-                  }}
-                >
-                  Reset filters
-                </Button>
+                    ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                {isLoadingMarbles || isSearchingMaterials
+                  ? Array.from({ length: 10 }).map((_, i) => (
+                      <ProductCardSkeleton key={i} index={i} />
+                    ))
+                  : filteredMarbles.map((marble) => (
+                      <div
+                        key={marble.id}
+                        className="group relative border rounded-lg overflow-hidden cursor-pointer hover:ring-2 hover:ring-primary transition-all shadow-sm bg-card hover:shadow-md"
+                        onClick={() => handleAddMarbleToBill(marble)}
+                      >
+                        <div className="relative aspect-square">
+                          <Image
+                            src={marble.imageUrl || 'https://placehold.co/400x400?text=No+Image'}
+                            alt={marble.name}
+                            fill
+                            referrerPolicy="no-referrer"
+                            className="object-cover"
+                          />
+                          <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors" />
+                        </div>
+                        <div className="p-3">
+                          <p className="font-bold text-xs truncate leading-tight mb-1">
+                            {marble.name}
+                          </p>
+                          <div className="flex justify-between items-center">
+                            <Badge variant="secondary" className="text-[9px] h-4 px-1">
+                              {marble.materialType}
+                            </Badge>
+                            <p className="text-[10px] font-bold text-primary">
+                              PKR {marble.variants[0]?.price || 'N/A'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
               </div>
             )}
+            {browserMode === 'supplies'
+              ? !isLoadingSupplies &&
+                !isSearchingMaterials &&
+                filteredSupplies.length === 0 && (
+                  <div className="text-center py-12">
+                    <Package className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
+                    <p className="text-muted-foreground">
+                      No supplies found matching &ldquo;{materialSearch || selectedCategory}&rdquo;.
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => {
+                        setMaterialSearch('');
+                        setSelectedCategory('All');
+                      }}
+                    >
+                      Reset filters
+                    </Button>
+                  </div>
+                )
+              : !isLoadingMarbles &&
+                !isSearchingMaterials &&
+                filteredMarbles.length === 0 && (
+                  <div className="text-center py-12">
+                    <Package className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
+                    <p className="text-muted-foreground">
+                      No materials found matching &ldquo;{materialSearch || selectedCategory}&rdquo;.
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => {
+                        setMaterialSearch('');
+                        setSelectedCategory('All');
+                      }}
+                    >
+                      Reset filters
+                    </Button>
+                  </div>
+                )}
           </ScrollArea>
         </DialogContent>
       </Dialog>

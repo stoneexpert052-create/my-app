@@ -979,6 +979,9 @@ export default function OrderPage() {
         variant: currentVariant!,
         customerInfo: customerInfo,
         requirements: requirements,
+        // Customer-card source: 'admin' when Sir edits/places it in admin
+        // mode (?admin=true), otherwise the customer ordered via the app.
+        source: isAdmin ? 'admin' : 'app',
       },
       applicationType: requirements.map(r => r.type).join(', '),
     };

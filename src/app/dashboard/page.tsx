@@ -135,6 +135,36 @@ export default function DashboardPage() {
       </div>
       <DashboardStats />
 
+      {/* UNIFIED HUB — one clear arrangement (Sir's order, 2026-12-06) */}
+      <Card className="border-slate-900/40 dark:border-amber-500/40 bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950 shadow-sm">
+        <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4">
+          <div className="space-y-1">
+            <div className="text-xs font-bold text-amber-400 dark:text-slate-900">
+              ایک جگہ — سب کچھ · Unified Hub
+            </div>
+            <CardTitle className="text-xl font-bold">
+              آرڈر + کٹنگ آپٹیمائزر + نمائندے + کسٹمر کارڈ
+            </CardTitle>
+            <CardDescription className="text-xs sm:text-sm max-w-3xl text-slate-300 dark:text-slate-800">
+              سب کچھ ایک ہی جگہ — آرڈر دیکھیں، کٹنگ آپٹیمائزر کھولیں، نمائندوں کی آج کی سرگرمی دیکھیں، اور ہر کسٹمر کا کارڈ کھولیں۔
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button asChild className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold gap-2 shadow-sm">
+              <Link href="/dashboard/hub">
+                ہب کھولیں
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="border-white/40 text-white hover:bg-white/10 dark:border-slate-900/40 dark:text-slate-950 dark:hover:bg-slate-900/10 font-bold gap-2">
+              <Link href="/dashboard/customers">
+                کسٹمر کارڈ
+              </Link>
+            </Button>
+          </div>
+        </CardHeader>
+      </Card>
+
       {/* CUTTING OPTIMIZER PRO & MANUAL ORDER HUB CARD */}
       <Card className="border-emerald-500/35 bg-gradient-to-r from-emerald-500/10 via-card to-card shadow-sm">
         <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4">

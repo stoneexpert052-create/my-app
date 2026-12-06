@@ -14,11 +14,14 @@ import {
 } from '@/components/ui/sidebar';
 import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Home, LayoutGrid, Package, ShoppingCart, LogOut, Settings, KeyRound, Users, PenSquare, Layers, Search, Hammer, Wrench, Building2, FileText, UserCheck, Lightbulb, Scissors, BarChart3 } from 'lucide-react';
+import { Home, LayoutGrid, Package, ShoppingCart, LogOut, Settings, KeyRound, Users, PenSquare, Layers, Search, Hammer, Wrench, Building2, FileText, UserCheck, Lightbulb, Scissors, BarChart3, IdCard } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
 
 const navItems = [
   { href: '/dashboard', icon: LayoutGrid, label: 'Dashboard' },
+  // Unified hub (Sir's order, 2026-12-06): orders + cutting optimizer +
+  // representatives + customer cards in ONE clear arrangement at the top.
+  { href: '/dashboard/hub', icon: LayoutGrid, label: 'ہب — سب کچھ ایک جگہ (Unified Hub)', isHub: true },
   { href: '/dashboard/lampshade-studio', icon: Lightbulb, label: '3D Lampshade & Litho Studio (3D لیمپ شیڈ)' },
   { href: '/dashboard/brochure', icon: FileText, label: 'Brochure & Price List (بروشر و ریٹ لسٹ)' },
   { href: '/dashboard/representatives', icon: UserCheck, label: 'Regional Representatives (نمائندے)' },
@@ -30,6 +33,7 @@ const navItems = [
   { href: '/dashboard/manage-stock', icon: Layers, label: 'Manage Stock' },
   { href: '/dashboard/searches', icon: Search, label: 'Search Analytics' },
   { href: '/dashboard/visitors', icon: BarChart3, label: 'Visitors & Search Ranking (وزٹر اور رینکنگ)' },
+  { href: '/dashboard/customers', icon: IdCard, label: 'کسٹمر کارڈ (Customer Cards)', isCustomer: true },
   { href: '/dashboard/orders', icon: ShoppingCart, label: 'Orders' },
   { href: '/dashboard/service-providers', icon: Users, label: 'Service Providers' },
   { href: '/dashboard/manual-orders', icon: Scissors, label: 'Cutting Optimizer & Manual Orders (کٹنگ آپٹیمائزر و آرڈر)', isOptimizer: true },
@@ -69,6 +73,8 @@ export function DashboardSidebarNav() {
             const isBrochure = item.href === '/dashboard/brochure';
             const isStudio = item.href === '/dashboard/lampshade-studio';
             const isOptimizer = (item as any).isOptimizer || item.href === '/dashboard/manual-orders';
+            const isHub = (item as any).isHub || item.href === '/dashboard/hub';
+            const isCustomer = (item as any).isCustomer || item.href === '/dashboard/customers';
             return (
               <SidebarMenuItem key={item.href}>
                 <SidebarMenuButton
@@ -76,7 +82,11 @@ export function DashboardSidebarNav() {
                   isActive={getActiveState(item.href)}
                   tooltip={item.label}
                   className={
-                    isOptimizer
+                    isHub
+                      ? "bg-slate-900 text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 font-bold border border-slate-900 dark:border-amber-500 shadow-xs"
+                      : isCustomer
+                      ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-300 font-bold border border-amber-500/35 shadow-xs"
+                      : isOptimizer
                       ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-950 dark:text-emerald-200 font-bold border border-emerald-500/35 shadow-xs"
                       : isStudio 
                       ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-300 font-bold border border-amber-500/35" 
@@ -87,10 +97,18 @@ export function DashboardSidebarNav() {
                 >
                   <Link href={item.href} onClick={() => setOpenMobile(false)} className="flex items-center w-full justify-between">
                     <div className="flex items-center gap-2">
-                      <item.icon className={isOptimizer ? "text-emerald-600 dark:text-emerald-400 font-bold" : isStudio || isBrochure ? "text-amber-600 dark:text-amber-400 font-bold" : undefined} />
+                      <item.icon className={isHub ? "text-white dark:text-slate-950 font-bold" : isCustomer ? "text-amber-600 dark:text-amber-400 font-bold" : isOptimizer ? "text-emerald-600 dark:text-emerald-400 font-bold" : isStudio || isBrochure ? "text-amber-600 dark:text-amber-400 font-bold" : undefined} />
                       <span>{item.label}</span>
                     </div>
-                    {isOptimizer ? (
+                    {isHub ? (
+                      <span className="text-[10px] bg-white text-slate-950 dark:bg-slate-950 dark:text-amber-400 font-extrabold px-1.5 py-0.5 rounded-full uppercase tracking-wider shadow-xs">
+                        ایک جگہ
+                      </span>
+                    ) : isCustomer ? (
+                      <span className="text-[10px] bg-amber-500 text-white font-extrabold px-1.5 py-0.5 rounded-full uppercase tracking-wider shadow-xs">
+                        کارڈ
+                      </span>
+                    ) : isOptimizer ? (
                       <span className="text-[10px] bg-emerald-600 text-white font-extrabold px-1.5 py-0.5 rounded-full uppercase tracking-wider shadow-xs">
                         PRO
                       </span>

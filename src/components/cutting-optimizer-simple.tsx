@@ -1,30 +1,29 @@
 'use client';
 
 /**
- * Cutting Optimizer — LOCKED 3-COLUMN WORKSPACE (2026-12-06, Sir's upgrade).
+ * Cutting Optimizer — ROUND 5 DESIGN RESTORED (2026-12-06, Sir's order).
  *
- * One single screen, nothing moves, nothing jumps:
- *   TOP    — fixed header bar: 5 locked steps (1 Category, 2 Block & Stock,
- *            3 Optimize Cut, 4 Bill / Quote, 5 WhatsApp / Print) + Blade Kerf,
- *            Edge Trimming and the Photo / AutoCAD view toggle.
- *   LEFT   — ~18%: Block entry + vertically scrollable slab thumbnail strip.
- *            Each slab has its own camera/upload icon; one tap applies the
- *            master block photo to all slabs. Clicking a slab selects it and
- *            shows a large preview beside the canvas.
- *   CENTER — ~52%: one stationary dual-mode diagram canvas. The frame never
- *            resizes or disappears when the category or sizes change.
- *            Photo mode maps the real slab photo onto the exact inch size;
- *            AutoCAD mode is classic AutoCAD model space — BLACK screen
- *            (#0a0a0a) with WHITE lines, dimensions and piece IDs, faint
- *            dark-grey grid — and it is the DEFAULT view (Sir's rule, 2026-12-06:
- *            the screen must look like AutoCAD: black screen, white lines).
- *   RIGHT  — ~30%: context-aware measurements + billing. ONLY the fields
- *            change with the category; the outer layout never moves.
+ * Back to the design from where today's changes started (commit 3984ab3):
+ * a single-column stacked flow, light background, NO 3-column workspace,
+ * NO black AutoCAD screen. From top to bottom:
+ *   1. Title bar — plain title + Blade Kerf / Edge Trim + Photo / AutoCAD
+ *      view toggle. AutoCAD mode is now a CLEAN LIGHT blueprint (white
+ *      background, dark lines) — the black screen is gone.
+ *   2. Stock strip — Add Stock button + marble thumbnails scrolling
+ *      horizontally; clicking a stock loads it into the slab strip below.
+ *   3. Job button line — Stairs, Kitchen, Window Sill, Flooring, Vanity.
+ *   4. Measurements form — the job's own fields, above the diagram.
+ *   5. Diagram box — slab preview, book-match / random, zoom, the slab
+ *      cutting canvas (photo or light blueprint) and the remnants strip.
+ *   6. Bill — the ONE shared calculation, with customer name + share.
+ *
+ * All of today's FUNCTIONAL work is kept on top of this old design:
+ * floor-laying + border designs, challan loading into the optimizer,
+ * in-panel manual-order calculators, in-admin bill editing, rep bill
+ * editing (rate/wastage locked), and the Hub / customer-card / audit work.
  *
  * One shared bill calculation feeds BOTH the bill view and the order total,
  * so the two can never disagree again (old bug: bill 59,486 vs order 54,986).
- * The old flooring toolbar / side-dock is NOT mounted anymore — flooring is
- * drawn by the same locked canvas as every other job.
  *
  * Honest limits (kept on purpose, nothing faked):
  *   - Phone-photo "auto-correction" is best-effort only: rotate + auto
@@ -42,6 +41,7 @@ import type {
   StockSlabConfig,
   UnitType,
 } from '@/components/cutting-optimizer-pro';
+import type { ChallanLoad } from '@/lib/challan-to-optimizer';
 
 // Re-exported so existing mount points keep importing their types from one place.
 export type {
@@ -129,6 +129,10 @@ interface SimpleOptimizerProps {
     parts: CutPartInput[];
     summary: OptimizationSummary;
   }) => void;
+  /** A challan opened in the optimizer: its pieces are loaded onto the diagram once. */
+  initialChallanLoad?: ChallanLoad | null;
+  /** Called after the challan load is applied, so the parent can clear it. */
+  onChallanLoadApplied?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -211,6 +215,18 @@ const FLOOR_PATTERNS: Array<{ id: FloorPattern; ur: string; en: string }> = [
   { id: 'herringbone', ur: 'ہرنگ بون', en: 'Herringbone' },
   { id: 'border', ur: 'بارڈر', en: 'Border' },
   { id: 'medallion', ur: 'میڈلین', en: 'Medallion' },
+];
+
+// 12x24 laying designs (diagram-side design picker). These map onto the
+// existing pattern ids — the calculator's pattern buttons are untouched;
+// this picker drives the same state from the diagram side, and always
+// uses 12x24 tiles, because these are 12x24 laying designs.
+const FLOOR_LAYING_DESIGNS: Array<{ id: FloorPattern; ur: string }> = [
+  { id: 'random', ur: 'سیدھا اسٹیک' },
+  { id: 'brick', ur: 'برک / رننگ بانڈ' },
+  { id: 'herringbone', ur: 'ہرنگ بون' },
+  { id: 'bookmatch2', ur: 'بک میچ 2 طرفہ' },
+  { id: 'bookmatch4', ur: 'بک میچ 4 طرفہ (ڈائمنڈ)' },
 ];
 
 const PIECE_COLORS = ['#c8a24a', '#7a8b6f', '#a2675a', '#5f7a8a', '#8a6d5c', '#b8860b'];
@@ -312,6 +328,7 @@ function packPieces(
   kerfIn: number,
   bookmatch: boolean,
   bmStyle: 'diamond' | 'butterfly',
+  packOpts?: { brick?: boolean; herringbone?: boolean },
 ): { slabs: PackedSlab[]; unplaced: SimplePiece[] } {
   const expanded: SimplePiece[] = [];
   pieces.forEach((p) => {
@@ -377,14 +394,21 @@ function packPieces(
       }
     }
   } else {
-    expanded.forEach((p) =>
+    // Herringbone: every other tile turns 90° (swap width/length) so the
+    // slab diagram shows the same herringbone the room plan shows.
+    // (The room plan draws the 45° herringbone; the cut layout alternates
+    // tile orientation — same tiles, same count, just turned.)
+    expanded.forEach((p, i) => {
+      const rotated = !!packOpts?.herringbone && i % 2 === 1;
+      const w = (rotated ? p.lengthIn : p.widthIn) + kerfIn;
+      const l = (rotated ? p.widthIn : p.lengthIn) + kerfIn;
       blocks.push({
-        w: p.widthIn + kerfIn,
-        l: p.lengthIn + kerfIn,
+        w,
+        l,
         pairId: -1,
-        rects: [{ piece: p, dx: 0, dy: 0, w: p.widthIn + kerfIn, l: p.lengthIn + kerfIn }],
-      }),
-    );
+        rects: [{ piece: p, dx: 0, dy: 0, w, l }],
+      });
+    });
   }
 
   const slabs: PackedSlab[] = [];
@@ -421,7 +445,11 @@ function packPieces(
       if (!placed) {
         const maxY = rows.reduce((m, r) => Math.max(m, r.y + r.h), 0);
         if (maxY + b.l <= slabLIn) {
-          px = 0;
+          // Brick / running bond: odd rows start half a tile in, exactly
+          // like the room plan — the offset is visible in the slab diagram.
+          const rowIndex = rows.length;
+          const offset = packOpts?.brick && rowIndex % 2 === 1 ? b.w / 2 : 0;
+          px = offset > 0 && offset + b.w <= slabWIn ? offset : 0;
           py = maxY;
           placed = true;
         }
@@ -507,10 +535,9 @@ function buildDxf(rects: Array<{ x: number; y: number; w: number; l: number; lab
 // Component
 // ---------------------------------------------------------------------------
 
-export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: SimpleOptimizerProps) {
-  // --- Header state: locked steps + view mode + kerf/trim ------------------
-  const [step, setStep] = useState(1);
-  const [viewMode, setViewMode] = useState<ViewMode>('cad');
+export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, initialChallanLoad, onChallanLoadApplied }: SimpleOptimizerProps) {
+  // --- View mode + kerf/trim ------------------------------------------------
+  const [viewMode, setViewMode] = useState<ViewMode>('photo');
   const [kerfIn, setKerfIn] = useState(0.2);
   const [edgeTrimIn, setEdgeTrimIn] = useState(0.5);
 
@@ -542,6 +569,11 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
   const [bmStyle, setBmStyle] = useState<'diamond' | 'butterfly'>('diamond');
   const [zoom, setZoom] = useState(1);
 
+  // Challan opened in the optimizer (Sir, 2026-12-06): its pieces are loaded
+  // onto the cutting diagram once; the banner stays until Sir clears it.
+  const [challanBanner, setChallanBanner] = useState<ChallanLoad | null>(null);
+  const challanAppliedRef = useRef(false);
+
   // Flooring: room + tile + pattern.
   const [roomLenFt, setRoomLenFt] = useState(14);
   const [roomWidFt, setRoomWidFt] = useState(12);
@@ -549,6 +581,10 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
   const [tileW, setTileW] = useState(12);
   const [tileL, setTileL] = useState(24);
   const [pattern, setPattern] = useState<FloorPattern>('bookmatch2');
+  // Border design for the floor planner (diagram-side picker only — the
+  // calculator's own pattern buttons are untouched). Separate from the
+  // laying pattern, so brick / herringbone can also have a border.
+  const [floorBorder, setFloorBorder] = useState<'none' | 'border' | 'medallion'>('none');
 
   // Kitchen / vanity fields.
   const [kLen, setKLen] = useState(96);
@@ -645,6 +681,34 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
       // Storage full/blocked: stock still works for this session.
     }
   }, [lots, stockLoaded]);
+
+  // Challan opened in the optimizer: put its pieces / sizes on the cutting
+  // diagram once, fitted into the available stock. Runs once per load.
+  useEffect(() => {
+    if (!initialChallanLoad || challanAppliedRef.current) return;
+    challanAppliedRef.current = true;
+    const load = initialChallanLoad;
+    setJob(load.job);
+    setBookmatch(load.bookMatch);
+    if (load.job === 'flooring') {
+      if (load.roomLenFt) setRoomLenFt(load.roomLenFt);
+      if (load.roomWidFt) setRoomWidFt(load.roomWidFt);
+    } else {
+      setPieces(
+        load.pieces.map((p) => ({
+          id: p.id,
+          label: p.label,
+          lengthIn: p.lengthIn,
+          widthIn: p.widthIn,
+          qty: p.qty,
+        })),
+      );
+    }
+    if (load.customerName) setCustomerName(load.customerName);
+    setChallanBanner(load);
+    onChallanLoadApplied?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialChallanLoad]);
 
   useEffect(() => {
     if (!stockLoaded) return;
@@ -813,15 +877,40 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
     const tiles: SimplePiece[] = [
       { id: 'fl-tile', label: `ٹائل ${tw}×${tl}`, lengthIn: tl, widthIn: tw, qty: count },
     ];
-    if (pattern === 'border') {
+    // Border strips come from the pattern OR the diagram-side border design
+    // picker (floorBorder), so brick / herringbone can also have a border.
+    if (pattern === 'border' || floorBorder === 'border' || floorBorder === 'medallion') {
       const per = 2 * Math.ceil((roomLenFt * 12) / tl) + 2 * Math.ceil((roomWidFt * 12) / tl);
       tiles.push({ id: 'fl-border', label: 'بارڈر پٹی', lengthIn: tl, widthIn: 6, qty: per });
     }
-    if (pattern === 'medallion') {
+    if (pattern === 'medallion' || floorBorder === 'medallion') {
       tiles.push({ id: 'fl-medallion', label: 'میڈلین', lengthIn: 24, widthIn: 24, qty: 1, shape: 'circle' });
     }
     return tiles;
-  }, [job, roomLenFt, roomWidFt, tileSizeId, tileW, tileL, pattern]);
+  }, [job, roomLenFt, roomWidFt, tileSizeId, tileW, tileL, pattern, floorBorder]);
+
+  // Room-layout diagram values — SAME tile size as floorPieces above, so
+  // the room plan and the slab diagram below can never disagree.
+  const floorRoom = useMemo(() => {
+    const tw = tileSizeId === '12x24' ? 12 : tileSizeId === '24x24' ? 24 : tileW;
+    const tl = tileSizeId === '12x24' ? 24 : tileSizeId === '24x24' ? 24 : tileL;
+    const roomWIn = roomWidFt * 12;
+    const roomLIn = roomLenFt * 12;
+    const cols = Math.max(1, Math.ceil(roomWIn / tw));
+    const rows = Math.max(1, Math.ceil(roomLIn / tl));
+    return {
+      tw,
+      tl,
+      roomWIn,
+      roomLIn,
+      cols,
+      rows,
+      drawCols: Math.min(cols, 30),
+      drawRows: Math.min(rows, 30),
+      capped: cols > 30 || rows > 30,
+      diagCount: Math.ceil((roomWIn + roomLIn) / tw) + 1,
+    };
+  }, [tileSizeId, tileW, tileL, roomLenFt, roomWidFt]);
 
   const piecesForJob: SimplePiece[] = job === 'flooring' ? floorPieces : pieces;
 
@@ -835,8 +924,12 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
   const usableW = Math.max(1, selectedLot.widthIn - edgeTrimIn * 2);
   const usableL = Math.max(1, selectedLot.lengthIn - edgeTrimIn * 2);
   const packed = useMemo(
-    () => packPieces(piecesForJob, usableW, usableL, kerfIn, bmForJob, effectiveBmStyle),
-    [piecesForJob, usableW, usableL, kerfIn, bmForJob, effectiveBmStyle],
+    () =>
+      packPieces(piecesForJob, usableW, usableL, kerfIn, bmForJob, effectiveBmStyle, {
+        brick: job === 'flooring' && pattern === 'brick',
+        herringbone: job === 'flooring' && pattern === 'herringbone',
+      }),
+    [piecesForJob, usableW, usableL, kerfIn, bmForJob, effectiveBmStyle, job, pattern],
   );
 
   const remnants = useMemo(
@@ -1066,66 +1159,55 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
     if (next.length > 0) setPreviewAttId(next[0].id);
   };
 
-  const goStep = (n: number) => {
-    setStep(n);
-    const targets = [catRef.current, stockRef.current, canvasRef.current, billRef.current, shareRef.current];
-    targets[n - 1]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  const STEPS = [
-    { n: 1, ur: 'کیٹگری / ڈیزائن', en: 'Category' },
-    { n: 2, ur: 'بلاک اور اسٹاک', en: 'Stock' },
-    { n: 3, ur: 'کٹنگ بنائیں', en: 'Optimize' },
-    { n: 4, ur: 'بل / کوٹیشن', en: 'Bill' },
-    { n: 5, ur: 'واٹس ایپ / پرنٹ', en: 'Share' },
-  ];
-
   const totalPiecesCount = piecesForJob.reduce((s, p) => s + p.qty, 0);
 
-  // --- Render: locked 3-column workspace --------------------------------------
+  // --- Render: Round 5 stacked flow ------------------------------------------
   return (
     <div dir="rtl" className="w-full rounded-[14px] border border-[#d8d4c9] bg-[#eceae5] text-[#1c1e1c] shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
-      {/* TOP FIXED HEADER BAR — 5 locked steps + kerf/trim + view toggle */}
-      <header className="sticky top-0 z-20 rounded-t-[14px] border-b-2 border-[#b8860b]/60 bg-white p-3 shadow-[0_2px_6px_rgba(28,30,28,0.12)]">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-lg font-extrabold text-[#1c1e1c]">
-            کٹنگ آپٹیمائزر <span className="text-xs font-bold text-[#5c6058]">Cutting Optimizer</span>
+      {/* Challan opened in the optimizer: show which order's pieces are on the diagram. */}
+      {challanBanner && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[14px] border-b-2 border-amber-500/60 bg-amber-500/15 px-3 py-2 text-xs font-bold">
+          <span>
+            چالان سے لوڈ ہوا — آرڈر #{challanBanner.orderId}
+            {challanBanner.customerName ? ` · ${challanBanner.customerName}` : ''} ·{' '}
+            {challanBanner.source === 'delivery' ? 'ڈیلیوری چالان' : challanBanner.source === 'production' ? 'پروڈکشن چالان' : 'کوٹیشن'} ·{' '}
+            {challanBanner.materialName} ·{' '}
+            {challanBanner.job === 'flooring'
+              ? `کمرہ ${challanBanner.roomLenFt ?? ''} × ${challanBanner.roomWidFt ?? ''} فٹ`
+              : `${challanBanner.pieces.reduce((s, p) => s + p.qty, 0)} پیس`}
+            {' '}— نیچے ڈایاگرام میں دیکھیں کہ یہ اسٹاک سے کیسے کٹے گا۔
           </span>
-          <span className="flex flex-wrap items-center gap-1.5">
-            {STEPS.map((s) => (
-              <button
-                key={s.n}
-                type="button"
-                onClick={() => goStep(s.n)}
-                className={`rounded-[12px] border-[1.5px] px-3 py-2 text-xs font-extrabold ${
-                  step === s.n
-                    ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542] shadow'
-                    : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c] hover:bg-[#e9e6df]'
-                }`}
-              >
-                {s.n}. {s.ur}
-              </button>
-            ))}
-          </span>
-          {/* View mode toggle — locked in the header */}
-          <span className="ms-auto inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
-            <button
-              type="button"
-              onClick={() => setViewMode('photo')}
-              className={`rounded-lg px-3 py-2 text-xs font-extrabold ${viewMode === 'photo' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
-            >
-              🖼️ اصلی ماربل تصویر
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('cad')}
-              className={`rounded-lg px-3 py-2 text-xs font-extrabold ${viewMode === 'cad' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
-            >
-              📐 آٹو کیڈ (کالی سکرین)
-            </button>
-          </span>
+          <button
+            type="button"
+            onClick={() => setChallanBanner(null)}
+            className="rounded-md border border-amber-600/50 bg-white px-2 py-1 text-[11px] font-extrabold text-amber-700 hover:bg-amber-500/20"
+          >
+            ہٹائیں
+          </button>
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-bold text-[#5c6058]">
+      )}
+      {/* Title bar — Round 5 look: plain title + kerf/trim + view toggle, nothing fixed */}
+      <div className="flex flex-wrap items-center gap-2 rounded-t-[14px] border-b-2 border-[#b8860b]/60 bg-white px-3 py-2.5">
+        <span className="text-lg font-extrabold text-[#1c1e1c]">
+          کٹنگ آپٹیمائزر <span className="text-xs font-bold text-[#5c6058]">Cutting Optimizer</span>
+        </span>
+        <span className="ms-auto inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
+          <button
+            type="button"
+            onClick={() => setViewMode('photo')}
+            className={`rounded-lg px-3 py-2 text-xs font-extrabold ${viewMode === 'photo' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
+          >
+            🖼️ اصلی ماربل تصویر
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('cad')}
+            className={`rounded-lg px-3 py-2 text-xs font-extrabold ${viewMode === 'cad' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
+          >
+            📐 آٹو کیڈ (صاف خاکہ)
+          </button>
+        </span>
+        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#5c6058]">
           <label className="flex items-center gap-1">
             آرے کی کاٹ (Blade Kerf — انچ):
             <input
@@ -1155,12 +1237,11 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
             منتخب: {selectedLot.materialName} ({selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot;)
           </span>
         </div>
-      </header>
-
-      {/* 3-COLUMN WORKSPACE — fixed widths on desktop, stacked on mobile */}
-      <div className="grid gap-3 p-3 lg:grid-cols-[18%_52%_30%]">
-        {/* ============ LEFT PANEL (~18%): Block + slab strip ============ */}
-        <aside ref={stockRef} className="min-w-0 rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
+      </div>
+      {/* STACKED WORKSPACE — Round 5 single-column flow: stock strip, job line, form, diagram, bill */}
+      <div className="space-y-3 p-3">
+        {/* ============ STOCK STRIP — on top (Round 5) ============ */}
+        <section ref={stockRef} className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
           <div className="flex items-center gap-2">
             <span className="text-base font-extrabold text-[#1c1e1c]">بلاک اور اسٹاک</span>
             <button
@@ -1270,12 +1351,12 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
 
           {/* Block / lot list */}
           <div className="mt-2 text-xs font-extrabold text-[#5c6058]">بلاک منتخب کریں:</div>
-          <div className="mt-1 max-h-44 space-y-1 overflow-y-auto pe-1">
+          <div className="mt-1 flex gap-1.5 overflow-x-auto pb-1">
             {lots.map((lot) => {
               const active = lot.id === selectedLot.id;
               return (
                 <button key={lot.id} type="button" onClick={() => selectLot(lot.id)}
-                  className={`flex w-full items-center gap-2 rounded-[10px] border-[1.5px] p-1.5 text-right ${
+                  className={`flex w-64 shrink-0 items-center gap-2 rounded-[10px] border-[1.5px] p-1.5 text-right ${
                     active ? 'border-[#b8860b] bg-[#f6ead0] ring-1 ring-[#b8860b]/50' : 'border-[#d8d4c9] bg-[#f7f5f0]'
                   }`}>
                   <span className="h-10 w-12 shrink-0 overflow-hidden rounded-md bg-[#e9e6df]">
@@ -1307,12 +1388,12 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
               </button>
             )}
           </div>
-          <div className="mt-1 max-h-[300px] space-y-1 overflow-y-auto pe-1">
+          <div className="mt-1 flex gap-1.5 overflow-x-auto pb-1">
             {Array.from({ length: slabCount }).map((_, i) => {
               const photo = slabPhotos[selectedLot.id]?.[i] ?? selectedLot.imageUrl;
               const active = i === activeSlabIdx;
               return (
-                <div key={i} className={`flex items-center gap-2 rounded-[10px] border-[1.5px] p-1.5 ${
+                <div key={i} className={`flex w-64 shrink-0 items-center gap-2 rounded-[10px] border-[1.5px] p-1.5 ${
                   active ? 'border-[#b8860b] bg-[#f6ead0]' : 'border-[#d8d4c9] bg-[#f7f5f0]'
                 }`}>
                   <button type="button" onClick={() => setActiveSlabIdx(i)} className="flex min-w-0 flex-1 items-center gap-2 text-right">
@@ -1370,11 +1451,9 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
           </label>
 
           {stockNote && <div className="mt-2 text-[11px] font-bold text-[#2e7d4f]">{stockNote}</div>}
-        </aside>
-
-        {/* ============ CENTER PANEL (~52%): locked dual-mode canvas ============ */}
-        <section ref={canvasRef} className="min-w-0 rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
-          {/* Category selector — visual, one row only */}
+        </section>
+        <section className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
+          {/* Job button line — Stairs / Kitchen / Window Sill / Flooring / Vanity (Round 5) */}
           <div ref={catRef} className="flex flex-wrap items-center gap-1.5">
             <span className="text-base font-extrabold text-[#1c1e1c]">کیٹگری:</span>
             {JOBS.map((j) => (
@@ -1399,290 +1478,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
               پہلے والا نمونہ لگائیں
             </button>
           </div>
-
-          {/* Selected slab preview card — beside the main canvas */}
-          <div className="mt-2 flex items-center gap-2 rounded-[12px] border-[1.5px] border-[#b8860b]/60 bg-[#f7f5f0] p-2">
-            <span className="h-16 w-24 shrink-0 overflow-hidden rounded-[10px] border border-[#d8d4c9] bg-[#e9e6df]">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={activeSlabPhoto} alt={`منتخب سلیب ${activeSlabIdx + 1}`} className="h-full w-full object-cover" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-extrabold text-[#1c1e1c]">
-                {jobUr} — سلیب {activeSlabIdx + 1} · {selectedLot.materialName}
-              </span>
-              <span className="block text-xs text-[#5c6058]">
-                {selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot; · کٹی سلیب: {bill.slabsUsed} · بچی سلیب: {bill.slabsLeft} · پیس: {totalPiecesCount}
-              </span>
-              <span className="block text-[11px] text-[#5c6058]">
-                {viewMode === 'photo' ? 'اصلی ماربل تصویر والا منظر' : 'آٹو کیڈ والا منظر (کالی سکرین، سفید لائنیں)'} · زوم: {Math.round(zoom * 100)}٪
-              </span>
-            </span>
-            <span className="flex shrink-0 items-center gap-1">
-              <button type="button" onClick={() => rotateActiveSlabPhoto(-90)} title="تصویر بائیں گھمائیں"
-                className="rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2.5 py-2 text-xs font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">
-                ↺ گھمائیں
-              </button>
-              <button type="button" onClick={() => rotateActiveSlabPhoto(90)} title="تصویر دائیں گھمائیں"
-                className="rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2.5 py-2 text-xs font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">
-                گھمائیں ↻
-              </button>
-            </span>
-          </div>
-
-          {/* Diagram header — ONE book-match / random toggle + zoom, locked */}
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (job === 'flooring') setPattern('bookmatch2');
-                  setBookmatch(true);
-                }}
-                className={`rounded-lg px-4 py-2 text-sm font-extrabold ${bmForJob ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
-              >
-                🦋 بک میچ
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (job === 'flooring') setPattern('random');
-                  setBookmatch(false);
-                }}
-                className={`rounded-lg px-4 py-2 text-sm font-extrabold ${!bmForJob ? 'bg-[#5f7a8a] text-white' : 'text-[#1c1e1c]'}`}
-              >
-                🎲 رینڈم
-              </button>
-            </span>
-            {bmForJob && (
-              <span className="inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
-                <button
-                  type="button"
-                  onClick={() => { setBmStyle('diamond'); if (job === 'flooring') setPattern('bookmatch2'); }}
-                  className={`rounded-lg px-3 py-2 text-xs font-extrabold ${effectiveBmStyle === 'diamond' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
-                >
-                  ◆ ڈائمنڈ (2 طرفہ)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setBmStyle('butterfly'); if (job === 'flooring') setPattern('bookmatch4'); }}
-                  className={`rounded-lg px-3 py-2 text-xs font-extrabold ${effectiveBmStyle === 'butterfly' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
-                >
-                  🦋 تتلی (4 طرفہ)
-                </button>
-              </span>
-            )}
-            {job === 'stairs' && (
-              <span className="rounded-lg border border-[#b8860b]/60 bg-[#f6ead0] px-2 py-1.5 text-[11px] font-bold text-[#7a5a00]">
-                لٹک ہمیشہ بک میچ — رینڈم میں بھی لٹک بک میچ ہی رہے گا
-              </span>
-            )}
-            <span className="ms-auto inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
-              <button type="button" aria-label="زوم آؤٹ" onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
-                className="rounded-lg px-3 py-2 text-sm font-extrabold text-[#1c1e1c] hover:bg-[#f7f5f0]">−</button>
-              <button type="button" onClick={() => setZoom(1)}
-                className="rounded-lg px-3 py-2 text-xs font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">{Math.round(zoom * 100)}٪</button>
-              <button type="button" aria-label="زوم ان" onClick={() => setZoom((z) => Math.min(2, +(z + 0.25).toFixed(2)))}
-                className="rounded-lg px-3 py-2 text-sm font-extrabold text-[#1c1e1c] hover:bg-[#f7f5f0]">+</button>
-            </span>
-          </div>
-
-          {/* Flooring pattern preview (room layout, simplified) */}
-          {job === 'flooring' && (
-            <div className="mt-2 rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] p-2">
-              <div className="mb-1 text-xs font-extrabold text-[#5c6058]">
-                کمرہ {roomLenFt}×{roomWidFt} فٹ — نمونہ: {FLOOR_PATTERNS.find((p) => p.id === pattern)?.ur} · ٹائل {tileSizeId === 'custom' ? `${tileW}×${tileL}` : tileSizeId} · تقریباً {floorPieces[0]?.qty ?? 0} ٹائل
-              </div>
-              <svg viewBox="0 0 200 120" className="h-28 w-full rounded-[10px] border border-[#c9c4b8] bg-white" role="img" aria-label="کمرے کا نمونہ">
-                <rect x={4} y={4} width={192} height={112} fill="#fdfcf9" stroke="#1c1e1c" strokeWidth={1.5} />
-                {pattern === 'brick' && (
-                  <g stroke="#c9c4b8" strokeWidth={0.8}>
-                    {[1, 2, 3, 4, 5].map((r) => (
-                      <line key={r} x1={4} y1={4 + r * 18.6} x2={196} y2={4 + r * 18.6} />
-                    ))}
-                    {[0, 1, 2, 3, 4, 5].map((r) =>
-                      [0, 1, 2, 3].map((c) => (
-                        <line key={`${r}-${c}`} x1={4 + c * 48 + (r % 2) * 24} y1={4 + r * 18.6} x2={4 + c * 48 + (r % 2) * 24} y2={22.6 + r * 18.6} />
-                      )),
-                    )}
-                  </g>
-                )}
-                {pattern === 'herringbone' && (
-                  <g stroke="#c9c4b8" strokeWidth={0.8}>
-                    {Array.from({ length: 12 }).map((_, i) => (
-                      <line key={i} x1={4 + i * 16} y1={116} x2={4 + i * 16 + 60} y2={4} />
-                    ))}
-                    {Array.from({ length: 12 }).map((_, i) => (
-                      <line key={`b${i}`} x1={4 + i * 16} y1={4} x2={4 + i * 16 + 60} y2={116} />
-                    ))}
-                  </g>
-                )}
-                {(pattern === 'bookmatch2' || pattern === 'bookmatch4') && (
-                  <g>
-                    <rect x={4} y={4} width={96} height={112} fill="#c8a24a" fillOpacity={0.35} />
-                    <rect x={100} y={4} width={96} height={112} fill="#7a8b6f" fillOpacity={0.35} />
-                    <line x1={100} y1={4} x2={100} y2={116} stroke="#b8860b" strokeWidth={1.5} />
-                    {pattern === 'bookmatch4' && <line x1={4} y1={60} x2={196} y2={60} stroke="#b8860b" strokeWidth={1.5} />}
-                  </g>
-                )}
-                {pattern === 'random' && (
-                  <g stroke="#c9c4b8" strokeWidth={0.8}>
-                    {[1, 2, 3].map((r) => (
-                      <line key={r} x1={4} y1={4 + r * 28} x2={196} y2={4 + r * 28} />
-                    ))}
-                    {[1, 2, 3, 4, 5].map((c) => (
-                      <line key={c} x1={4 + c * 32} y1={4} x2={4 + c * 32} y2={116} />
-                    ))}
-                  </g>
-                )}
-                {(pattern === 'border' || pattern === 'medallion') && (
-                  <g>
-                    <rect x={12} y={12} width={176} height={96} fill="none" stroke="#b8860b" strokeWidth={3} />
-                    {pattern === 'medallion' && <circle cx={100} cy={60} r={22} fill="#c8a24a" fillOpacity={0.5} stroke="#b8860b" strokeWidth={1.5} />}
-                    <g stroke="#c9c4b8" strokeWidth={0.8}>
-                      {[1, 2, 3].map((r) => (
-                        <line key={r} x1={16} y1={12 + r * 24} x2={184} y2={12 + r * 24} />
-                      ))}
-                      {[1, 2, 3, 4, 5].map((c) => (
-                        <line key={c} x1={16 + c * 28} y1={16} x2={16 + c * 28} y2={104} />
-                      ))}
-                    </g>
-                  </g>
-                )}
-              </svg>
-            </div>
-          )}
-
-          {/* LOCKED CANVAS — fixed height, never resizes with content */}
-          <div className={`mt-2 h-[540px] overflow-auto rounded-[12px] border-[1.5px] ${viewMode === 'cad' ? 'border-[#333] bg-[#0a0a0a]' : 'border-[#c9c4b8] bg-[#f7f5f0]'}`}>
-            <div ref={svgWrapRef} style={{ transform: `scale(${zoom})`, transformOrigin: 'top right' }}>
-              {packed.slabs.length === 0 && (
-                <div className={`m-3 rounded-[12px] border-[1.5px] p-4 text-sm ${viewMode === 'cad' ? 'border-[#444] bg-[#111] text-[#e5e5e5]' : 'border-[#d8d4c9] bg-white text-[#5c6058]'}`}>
-                  ابھی کوئی پیس نہیں ہے — دائیں پینل سے ناپ لکھ کر پیس بنائیں، ڈایاگرام یہیں بنے گا۔
-                </div>
-              )}
-              {packed.slabs.map((slab, si) => (
-                <div key={si} className={`m-3 rounded-[12px] border-[1.5px] p-2 ${viewMode === 'cad' ? 'border-[#444] bg-[#0a0a0a]' : 'border-[#d8d4c9] bg-white'}`}>
-                  <div className={`mb-1 text-sm font-bold ${viewMode === 'cad' ? 'text-white' : 'text-[#5f7a8a]'}`}>
-                    سلیب {si + 1} — {selectedLot.materialName} ({selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot;)
-                    {viewMode === 'cad' ? ' · آٹو کیڈ (کالی سکرین، سفید لائنیں)' : ' · اصلی تصویر'}
-                  </div>
-                  <svg
-                    viewBox={viewMode === 'cad' ? `-16 -16 ${selectedLot.widthIn + 32} ${selectedLot.lengthIn + 32}` : `0 0 ${selectedLot.widthIn} ${selectedLot.lengthIn}`}
-                    className={`w-full rounded-[10px] border ${viewMode === 'cad' ? 'border-[#333]' : 'border-[#c9c4b8]'}`}
-                    style={{ maxHeight: 460, background: viewMode === 'cad' ? '#0a0a0a' : '#f7f5f0' }}
-                    role="img"
-                    aria-label={`سلیب ${si + 1} کٹنگ ڈایاگرام`}
-                  >
-                    <defs>
-                      <pattern id={`slabTex-${si}`} patternUnits="userSpaceOnUse" width={selectedLot.widthIn} height={selectedLot.lengthIn}>
-                        <image href={activeSlabPhoto} x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} preserveAspectRatio="none" />
-                      </pattern>
-                      <pattern id={`grid-${si}`} width={12} height={12} patternUnits="userSpaceOnUse">
-                        <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#262626" strokeWidth={0.4} />
-                      </pattern>
-                    </defs>
-                    {viewMode === 'cad' ? (
-                      <g>
-                        <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill={`url(#grid-${si})`} stroke="#ffffff" strokeWidth={1.5} />
-                        {/* Dimension lines */}
-                        <line x1={0} y1={-8} x2={selectedLot.widthIn} y2={-8} stroke="#ffffff" strokeWidth={0.7} />
-                        <line x1={0} y1={-11} x2={0} y2={-5} stroke="#ffffff" strokeWidth={0.7} />
-                        <line x1={selectedLot.widthIn} y1={-11} x2={selectedLot.widthIn} y2={-5} stroke="#ffffff" strokeWidth={0.7} />
-                        <text x={selectedLot.widthIn / 2} y={-10} textAnchor="middle" fill="#ffffff" fontSize={4} fontWeight="bold">
-                          {selectedLot.widthIn}&quot;
-                        </text>
-                        <line x1={-8} y1={0} x2={-8} y2={selectedLot.lengthIn} stroke="#ffffff" strokeWidth={0.7} />
-                        <text x={-10} y={selectedLot.lengthIn / 2} textAnchor="middle" fill="#ffffff" fontSize={4} fontWeight="bold"
-                          transform={`rotate(-90 -10 ${selectedLot.lengthIn / 2})`}>
-                          {selectedLot.lengthIn}&quot;
-                        </text>
-                        <text x={2} y={-13} fill="#ffffff" fontSize={3.2} fontWeight="bold">KERF {kerfIn}&quot; · TRIM {edgeTrimIn}&quot;</text>
-                      </g>
-                    ) : (
-                      <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill={`url(#slabTex-${si})`} />
-                    )}
-                    {slab.rects.map((pl, pi) => {
-                      const color = pl.pairId > 0 ? PIECE_COLORS[pl.pairId % PIECE_COLORS.length] : PIECE_COLORS[pi % PIECE_COLORS.length];
-                      const isCircle = pl.piece.shape === 'circle';
-                      if (viewMode === 'cad') {
-                        return (
-                          <g key={pi}>
-                            {isCircle ? (
-                              <circle cx={pl.xIn + pl.wIn / 2} cy={pl.yIn + pl.lIn / 2} r={Math.min(pl.wIn, pl.lIn) / 2}
-                                fill={pl.pairId > 0 ? 'rgba(255,255,255,0.08)' : 'none'} stroke="#ffffff" strokeWidth={1} strokeDasharray={pl.pairId > 0 ? '0' : '3 2'} />
-                            ) : (
-                              <rect x={pl.xIn} y={pl.yIn} width={pl.wIn} height={pl.lIn}
-                                fill={pl.pairId > 0 ? 'rgba(255,255,255,0.08)' : 'none'} stroke="#ffffff" strokeWidth={pl.pairId > 0 ? 1.4 : 0.8}
-                                strokeDasharray={pl.pairId > 0 ? '0' : '3 2'} />
-                            )}
-                            <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2 - 1.5} textAnchor="middle" dominantBaseline="middle"
-                              fill="#ffffff" fontSize={Math.max(3, Math.min(5, pl.wIn / 6))} fontWeight="bold">
-                              P{pi + 1} {pl.piece.label}
-                            </text>
-                            <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2 + 3.5} textAnchor="middle" dominantBaseline="middle"
-                              fill="#ffffff" fontSize={Math.max(2.6, Math.min(4, pl.wIn / 7))}>
-                              {Math.round(pl.lIn)}×{Math.round(pl.wIn)}&quot;
-                            </text>
-                          </g>
-                        );
-                      }
-                      return (
-                        <g key={pi}>
-                          {isCircle ? (
-                            <circle cx={pl.xIn + pl.wIn / 2} cy={pl.yIn + pl.lIn / 2} r={Math.min(pl.wIn, pl.lIn) / 2}
-                              fill={`url(#slabTex-${si})`} fillOpacity={0.9} stroke="#f5c542" strokeWidth={1.2} />
-                          ) : (
-                            <rect x={pl.xIn} y={pl.yIn} width={pl.wIn} height={pl.lIn}
-                              fill={`url(#slabTex-${si})`} fillOpacity={0.85}
-                              stroke={pl.pairId > 0 ? '#f5c542' : '#ffffff'} strokeWidth={pl.pairId > 0 ? 1.2 : 0.8} />
-                          )}
-                          <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2} textAnchor="middle" dominantBaseline="middle"
-                            fill="#ffffff" fontSize={Math.max(3, Math.min(6, pl.wIn / 5))} fontWeight="bold"
-                            style={{ paintOrder: 'stroke', stroke: 'rgba(0,0,0,0.45)', strokeWidth: 2 }}>
-                            {pl.piece.label} {Math.round(pl.lIn)}×{Math.round(pl.wIn)}
-                            {bmForJob && pl.pairId > 0 ? ' · بک میچ' : ''}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </svg>
-                </div>
-              ))}
-              {packed.unplaced.length > 0 && (
-                <div className="m-3 rounded-[12px] border border-[#b3261e]/50 bg-[#fbe9e7] p-3 text-xs font-bold text-[#b3261e]">
-                  {packed.unplaced.length} پیس اس سلیب میں نہیں آئے — اور سلیب چاہیے۔
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Remnants strip — usable leftovers, save back to stock */}
-          <div className="mt-2 rounded-[12px] border-[1.5px] border-[#2e7d4f]/40 bg-[#f7f5f0] p-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-extrabold text-[#1c1e1c]">بچے ہوئے پیس (Remnants):</span>
-              {remnants.length === 0 ? (
-                <span className="text-xs text-[#5c6058]">ابھی کوئی بچا ہوا پیس نہیں — پیس کاٹنے کے بعد یہیں دکھے گا۔</span>
-              ) : (
-                <>
-                  <span className="flex flex-wrap gap-1">
-                    {remnants.map((r) => (
-                      <span key={r.id} className="rounded-full border-[1.5px] border-[#2e7d4f]/50 bg-white px-2.5 py-1 text-[11px] font-bold text-[#1c1e1c]">
-                        {r.label} — {r.widthIn}×{r.lengthIn}&quot;
-                      </span>
-                    ))}
-                  </span>
-                  <button type="button" onClick={saveRemnantsToStock}
-                    className="ms-auto rounded-[10px] bg-[#2e7d4f] px-3 py-2 text-xs font-extrabold text-white hover:bg-[#276b43]">
-                    اسٹاک میں محفوظ کریں
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
         </section>
-
-        {/* ============ RIGHT PANEL (~30%): measurements + billing ============ */}
-        <aside className="min-w-0 space-y-3">
           {/* Category smart form — ONLY these fields change per category */}
           <section className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
             <div className="mb-2 text-base font-extrabold text-[#1c1e1c]">
@@ -1914,7 +1710,391 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
               </div>
             )}
           </section>
+        {/* ============ DIAGRAM BOX — big diagram below the job form (Round 5) ============ */}
+        <section ref={canvasRef} className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
+          {/* Selected slab preview card — beside the main canvas */}
+          <div className="mt-2 flex items-center gap-2 rounded-[12px] border-[1.5px] border-[#b8860b]/60 bg-[#f7f5f0] p-2">
+            <span className="h-16 w-24 shrink-0 overflow-hidden rounded-[10px] border border-[#d8d4c9] bg-[#e9e6df]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={activeSlabPhoto} alt={`منتخب سلیب ${activeSlabIdx + 1}`} className="h-full w-full object-cover" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-extrabold text-[#1c1e1c]">
+                {jobUr} — سلیب {activeSlabIdx + 1} · {selectedLot.materialName}
+              </span>
+              <span className="block text-xs text-[#5c6058]">
+                {selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot; · کٹی سلیب: {bill.slabsUsed} · بچی سلیب: {bill.slabsLeft} · پیس: {totalPiecesCount}
+              </span>
+              <span className="block text-[11px] text-[#5c6058]">
+                {viewMode === 'photo' ? 'اصلی ماربل تصویر والا منظر' : 'آٹو کیڈ والا منظر (صاف خاکہ)'} · زوم: {Math.round(zoom * 100)}٪
+              </span>
+            </span>
+            <span className="flex shrink-0 items-center gap-1">
+              <button type="button" onClick={() => rotateActiveSlabPhoto(-90)} title="تصویر بائیں گھمائیں"
+                className="rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2.5 py-2 text-xs font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">
+                ↺ گھمائیں
+              </button>
+              <button type="button" onClick={() => rotateActiveSlabPhoto(90)} title="تصویر دائیں گھمائیں"
+                className="rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2.5 py-2 text-xs font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">
+                گھمائیں ↻
+              </button>
+            </span>
+          </div>
 
+          {/* Diagram header — ONE book-match / random toggle + zoom, locked */}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (job === 'flooring') setPattern('bookmatch2');
+                  setBookmatch(true);
+                }}
+                className={`rounded-lg px-4 py-2 text-sm font-extrabold ${bmForJob ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
+              >
+                🦋 بک میچ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (job === 'flooring') setPattern('random');
+                  setBookmatch(false);
+                }}
+                className={`rounded-lg px-4 py-2 text-sm font-extrabold ${!bmForJob ? 'bg-[#5f7a8a] text-white' : 'text-[#1c1e1c]'}`}
+              >
+                🎲 رینڈم
+              </button>
+            </span>
+            {bmForJob && (
+              <span className="inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
+                <button
+                  type="button"
+                  onClick={() => { setBmStyle('diamond'); if (job === 'flooring') setPattern('bookmatch2'); }}
+                  className={`rounded-lg px-3 py-2 text-xs font-extrabold ${effectiveBmStyle === 'diamond' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
+                >
+                  ◆ ڈائمنڈ (2 طرفہ)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setBmStyle('butterfly'); if (job === 'flooring') setPattern('bookmatch4'); }}
+                  className={`rounded-lg px-3 py-2 text-xs font-extrabold ${effectiveBmStyle === 'butterfly' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
+                >
+                  🦋 تتلی (4 طرفہ)
+                </button>
+              </span>
+            )}
+            {job === 'stairs' && (
+              <span className="rounded-lg border border-[#b8860b]/60 bg-[#f6ead0] px-2 py-1.5 text-[11px] font-bold text-[#7a5a00]">
+                لٹک ہمیشہ بک میچ — رینڈم میں بھی لٹک بک میچ ہی رہے گا
+              </span>
+            )}
+            <span className="ms-auto inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
+              <button type="button" aria-label="زوم آؤٹ" onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
+                className="rounded-lg px-3 py-2 text-sm font-extrabold text-[#1c1e1c] hover:bg-[#f7f5f0]">−</button>
+              <button type="button" onClick={() => setZoom(1)}
+                className="rounded-lg px-3 py-2 text-xs font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">{Math.round(zoom * 100)}٪</button>
+              <button type="button" aria-label="زوم ان" onClick={() => setZoom((z) => Math.min(2, +(z + 0.25).toFixed(2)))}
+                className="rounded-lg px-3 py-2 text-sm font-extrabold text-[#1c1e1c] hover:bg-[#f7f5f0]">+</button>
+            </span>
+          </div>
+
+          {/* Flooring design picker + room layout diagram — same clean light blueprint
+              style as the slab diagrams below (Sir: the floor planner gets
+              its diagram next to the calculator, light blueprint).
+              The calculator in the right panel is untouched. The room plan
+              and the slab diagram below both come from the SAME pieces
+              (floorPieces: same tile size, same count), so they can never
+              disagree. */}
+          {job === 'flooring' && (
+            <>
+              {/* Design picker — 12x24 laying designs + border designs */}
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-2">
+                <span className="text-xs font-extrabold text-[#1c1e1c]">12×24 ڈیزائن:</span>
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  {FLOOR_LAYING_DESIGNS.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => { setPattern(d.id); setTileSizeId('12x24'); }}
+                      className={`rounded-[10px] border-[1.5px] px-2.5 py-1.5 text-xs font-extrabold ${
+                        pattern === d.id ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
+                      }`}
+                    >
+                      {d.ur}
+                    </button>
+                  ))}
+                </span>
+                <span className="text-xs font-extrabold text-[#1c1e1c]">بارڈر ڈیزائن:</span>
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => { setFloorBorder('none'); if (pattern === 'border' || pattern === 'medallion') setPattern('random'); }}
+                    className={`rounded-[10px] border-[1.5px] px-2.5 py-1.5 text-xs font-extrabold ${
+                      floorBorder === 'none' && pattern !== 'border' && pattern !== 'medallion' ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
+                    }`}
+                  >
+                    بغیر بارڈر
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFloorBorder('border')}
+                    className={`rounded-[10px] border-[1.5px] px-2.5 py-1.5 text-xs font-extrabold ${
+                      floorBorder === 'border' || pattern === 'border' ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
+                    }`}
+                  >
+                    بارڈر پٹی
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFloorBorder('medallion')}
+                    className={`rounded-[10px] border-[1.5px] px-2.5 py-1.5 text-xs font-extrabold ${
+                      floorBorder === 'medallion' || pattern === 'medallion' ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
+                    }`}
+                  >
+                    میڈلین + بارڈر
+                  </button>
+                </span>
+              </div>
+
+              {/* Room layout diagram — light blueprint canvas */}
+              <div className="mt-2 rounded-[12px] border-[1.5px] border-[#c9c4b8] bg-white p-2">
+                <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-extrabold text-[#1c1e1c]">
+                  <span>🏠 کمرے کا نقشہ — {activeRoom.name}</span>
+                  <span className="text-[#7a5a00]">
+                    {roomLenFt}×{roomWidFt} فٹ · {FLOOR_PATTERNS.find((p) => p.id === pattern)?.ur} · ٹائل {floorRoom.tw}×{floorRoom.tl} · {floorPieces[0]?.qty ?? 0} ٹائل
+                  </span>
+                  {floorBorder !== 'none' && (
+                    <span className="text-[#7a5a00]">· بارڈر: {floorBorder === 'medallion' ? 'میڈلین + بارڈر' : 'بارڈر پٹی'}</span>
+                  )}
+                  <span className="text-[#5c6058]">ماربل: {lotName(activeRoom.lotId)}</span>
+                </div>
+                <svg
+                  viewBox={`-24 -24 ${floorRoom.roomWIn + 48} ${floorRoom.roomLIn + 48}`}
+                  className="h-64 w-full rounded-[10px] border border-[#c9c4b8]"
+                  style={{ background: '#ffffff' }}
+                  role="img"
+                  aria-label="کمرے کا نقشہ — فلورنگ ڈایاگرام"
+                >
+                  <defs>
+                    <pattern id="roomGrid" width={12} height={12} patternUnits="userSpaceOnUse">
+                      <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#e5e2da" strokeWidth={0.4} />
+                    </pattern>
+                    <clipPath id="roomClip">
+                      <rect x={0} y={0} width={floorRoom.roomWIn} height={floorRoom.roomLIn} />
+                    </clipPath>
+                  </defs>
+                  <rect x={0} y={0} width={floorRoom.roomWIn} height={floorRoom.roomLIn} fill="url(#roomGrid)" stroke="#1c1e1c" strokeWidth={1.5} />
+                  {/* Dimension lines — room size on top, like the slab diagrams */}
+                  <line x1={0} y1={-8} x2={floorRoom.roomWIn} y2={-8} stroke="#1c1e1c" strokeWidth={0.7} />
+                  <line x1={0} y1={-11} x2={0} y2={-5} stroke="#1c1e1c" strokeWidth={0.7} />
+                  <line x1={floorRoom.roomWIn} y1={-11} x2={floorRoom.roomWIn} y2={-5} stroke="#1c1e1c" strokeWidth={0.7} />
+                  <text x={floorRoom.roomWIn / 2} y={-10} textAnchor="middle" fill="#1c1e1c" fontSize={5} fontWeight="bold">
+                    {roomWidFt} فٹ ({floorRoom.roomWIn}&quot;)
+                  </text>
+                  <line x1={-8} y1={0} x2={-8} y2={floorRoom.roomLIn} stroke="#1c1e1c" strokeWidth={0.7} />
+                  <text x={-10} y={floorRoom.roomLIn / 2} textAnchor="middle" fill="#1c1e1c" fontSize={5} fontWeight="bold"
+                    transform={`rotate(-90 -10 ${floorRoom.roomLIn / 2})`}>
+                    {roomLenFt} فٹ ({floorRoom.roomLIn}&quot;)
+                  </text>
+                  {/* Tile grid — the real tiles, to scale, same pattern as the slab diagram */}
+                  <g clipPath="url(#roomClip)" stroke="#1c1e1c" strokeWidth={0.6} strokeOpacity={0.35}>
+                    {pattern === 'herringbone' ? (
+                      <>
+                        {Array.from({ length: floorRoom.diagCount }).map((_, i) => (
+                          <line key={`h1-${i}`} x1={i * floorRoom.tw - floorRoom.roomLIn} y1={0} x2={i * floorRoom.tw} y2={floorRoom.roomLIn} />
+                        ))}
+                        {Array.from({ length: floorRoom.diagCount }).map((_, i) => (
+                          <line key={`h2-${i}`} x1={i * floorRoom.tw} y1={0} x2={i * floorRoom.tw - floorRoom.roomLIn} y2={floorRoom.roomLIn} />
+                        ))}
+                      </>
+                    ) : pattern === 'brick' ? (
+                      <>
+                        {Array.from({ length: floorRoom.drawRows + 1 }).map((_, r) => (
+                          <line key={`br-${r}`} x1={0} y1={r * floorRoom.tl} x2={floorRoom.roomWIn} y2={r * floorRoom.tl} />
+                        ))}
+                        {Array.from({ length: floorRoom.drawRows }).map((_, r) => (
+                          <g key={`brow-${r}`}>
+                            {Array.from({ length: floorRoom.drawCols + 1 }).map((_, c) => (
+                              <line key={`bv-${r}-${c}`} x1={c * floorRoom.tw + (r % 2 === 1 ? floorRoom.tw / 2 : 0)} y1={r * floorRoom.tl} x2={c * floorRoom.tw + (r % 2 === 1 ? floorRoom.tw / 2 : 0)} y2={Math.min((r + 1) * floorRoom.tl, floorRoom.roomLIn)} />
+                            ))}
+                          </g>
+                        ))}
+                      </>
+                    ) : (
+                      <>
+                        {Array.from({ length: floorRoom.drawCols + 1 }).map((_, c) => (
+                          <line key={`gv-${c}`} x1={c * floorRoom.tw} y1={0} x2={c * floorRoom.tw} y2={floorRoom.roomLIn} />
+                        ))}
+                        {Array.from({ length: floorRoom.drawRows + 1 }).map((_, r) => (
+                          <line key={`gh-${r}`} x1={0} y1={r * floorRoom.tl} x2={floorRoom.roomWIn} y2={r * floorRoom.tl} />
+                        ))}
+                      </>
+                    )}
+                  </g>
+                  {/* Book-match mirror lines + shading */}
+                  {(pattern === 'bookmatch2' || pattern === 'bookmatch4') && (
+                    <g>
+                      <rect x={0} y={0} width={floorRoom.roomWIn / 2} height={floorRoom.roomLIn} fill="#1c1e1c" fillOpacity={0.05} />
+                      <line x1={floorRoom.roomWIn / 2} y1={0} x2={floorRoom.roomWIn / 2} y2={floorRoom.roomLIn} stroke="#b8860b" strokeWidth={1.5} />
+                      {pattern === 'bookmatch4' && (
+                        <>
+                          <rect x={0} y={0} width={floorRoom.roomWIn} height={floorRoom.roomLIn / 2} fill="#1c1e1c" fillOpacity={0.04} />
+                          <line x1={0} y1={floorRoom.roomLIn / 2} x2={floorRoom.roomWIn} y2={floorRoom.roomLIn / 2} stroke="#b8860b" strokeWidth={1.5} />
+                        </>
+                      )}
+                    </g>
+                  )}
+                  {/* Border + medallion */}
+                  {(pattern === 'border' || pattern === 'medallion' || floorBorder !== 'none') && (
+                    <g>
+                      <rect x={6} y={6} width={floorRoom.roomWIn - 12} height={floorRoom.roomLIn - 12} fill="none" stroke="#b8860b" strokeWidth={2} />
+                      {(pattern === 'medallion' || floorBorder === 'medallion') && (
+                        <circle cx={floorRoom.roomWIn / 2} cy={floorRoom.roomLIn / 2} r={12} fill="#1c1e1c" fillOpacity={0.04} stroke="#b8860b" strokeWidth={1.5} />
+                      )}
+                    </g>
+                  )}
+                  {floorRoom.capped && (
+                    <text x={4} y={floorRoom.roomLIn - 4} fill="#9ca3af" fontSize={5}>
+                      بڑا کمرہ — گرڈ مختصر دکھایا گیا ہے
+                    </text>
+                  )}
+                </svg>
+                <div className="mt-1 text-[11px] font-bold text-[#5c6058]">
+                  ٹائل: {floorPieces[0]?.qty ?? 0} (کنارے کی کٹی ہوئی بھی شامل)
+                  {floorPieces.length > 1 ? ` + ${floorPieces.slice(1).map((p) => `${p.label} ×${p.qty}`).join(' + ')}` : ''} · یہی پیس نیچے سلیب ڈایاگرام میں کٹیں گے — کٹی سلیب: {bill.slabsUsed}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* CANVAS — fixed height, never resizes with content */}
+          <div className={`mt-2 h-[540px] overflow-auto rounded-[12px] border-[1.5px] ${viewMode === 'cad' ? 'border-[#c9c4b8] bg-white' : 'border-[#c9c4b8] bg-[#f7f5f0]'}`}>
+            <div ref={svgWrapRef} style={{ transform: `scale(${zoom})`, transformOrigin: 'top right' }}>
+              {packed.slabs.length === 0 && (
+                <div className={`m-3 rounded-[12px] border-[1.5px] p-4 text-sm ${viewMode === 'cad' ? 'border-[#d8d4c9] bg-white text-[#5c6058]' : 'border-[#d8d4c9] bg-white text-[#5c6058]'}`}>
+                  ابھی کوئی پیس نہیں ہے — دائیں پینل سے ناپ لکھ کر پیس بنائیں، ڈایاگرام یہیں بنے گا۔
+                </div>
+              )}
+              {packed.slabs.map((slab, si) => (
+                <div key={si} className={`m-3 rounded-[12px] border-[1.5px] p-2 ${viewMode === 'cad' ? 'border-[#d8d4c9] bg-white' : 'border-[#d8d4c9] bg-white'}`}>
+                  <div className={`mb-1 text-sm font-bold ${viewMode === 'cad' ? 'text-[#1c1e1c]' : 'text-[#5f7a8a]'}`}>
+                    سلیب {si + 1} — {selectedLot.materialName} ({selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot;)
+                    {viewMode === 'cad' ? ' · آٹو کیڈ (صاف خاکہ)' : ' · اصلی تصویر'}
+                  </div>
+                  <svg
+                    viewBox={viewMode === 'cad' ? `-16 -16 ${selectedLot.widthIn + 32} ${selectedLot.lengthIn + 32}` : `0 0 ${selectedLot.widthIn} ${selectedLot.lengthIn}`}
+                    className={`w-full rounded-[10px] border ${'border-[#c9c4b8]'}`}
+                    style={{ maxHeight: 460, background: viewMode === 'cad' ? '#ffffff' : '#f7f5f0' }}
+                    role="img"
+                    aria-label={`سلیب ${si + 1} کٹنگ ڈایاگرام`}
+                  >
+                    <defs>
+                      <pattern id={`slabTex-${si}`} patternUnits="userSpaceOnUse" width={selectedLot.widthIn} height={selectedLot.lengthIn}>
+                        <image href={activeSlabPhoto} x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} preserveAspectRatio="none" />
+                      </pattern>
+                      <pattern id={`grid-${si}`} width={12} height={12} patternUnits="userSpaceOnUse">
+                        <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#e5e2da" strokeWidth={0.4} />
+                      </pattern>
+                    </defs>
+                    {viewMode === 'cad' ? (
+                      <g>
+                        <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill={`url(#grid-${si})`} stroke="#1c1e1c" strokeWidth={1.5} />
+                        {/* Dimension lines */}
+                        <line x1={0} y1={-8} x2={selectedLot.widthIn} y2={-8} stroke="#1c1e1c" strokeWidth={0.7} />
+                        <line x1={0} y1={-11} x2={0} y2={-5} stroke="#1c1e1c" strokeWidth={0.7} />
+                        <line x1={selectedLot.widthIn} y1={-11} x2={selectedLot.widthIn} y2={-5} stroke="#1c1e1c" strokeWidth={0.7} />
+                        <text x={selectedLot.widthIn / 2} y={-10} textAnchor="middle" fill="#1c1e1c" fontSize={4} fontWeight="bold">
+                          {selectedLot.widthIn}&quot;
+                        </text>
+                        <line x1={-8} y1={0} x2={-8} y2={selectedLot.lengthIn} stroke="#1c1e1c" strokeWidth={0.7} />
+                        <text x={-10} y={selectedLot.lengthIn / 2} textAnchor="middle" fill="#1c1e1c" fontSize={4} fontWeight="bold"
+                          transform={`rotate(-90 -10 ${selectedLot.lengthIn / 2})`}>
+                          {selectedLot.lengthIn}&quot;
+                        </text>
+                        <text x={2} y={-13} fill="#1c1e1c" fontSize={3.2} fontWeight="bold">KERF {kerfIn}&quot; · TRIM {edgeTrimIn}&quot;</text>
+                      </g>
+                    ) : (
+                      <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill={`url(#slabTex-${si})`} />
+                    )}
+                    {slab.rects.map((pl, pi) => {
+                      const color = pl.pairId > 0 ? PIECE_COLORS[pl.pairId % PIECE_COLORS.length] : PIECE_COLORS[pi % PIECE_COLORS.length];
+                      const isCircle = pl.piece.shape === 'circle';
+                      if (viewMode === 'cad') {
+                        return (
+                          <g key={pi}>
+                            {isCircle ? (
+                              <circle cx={pl.xIn + pl.wIn / 2} cy={pl.yIn + pl.lIn / 2} r={Math.min(pl.wIn, pl.lIn) / 2}
+                                fill={pl.pairId > 0 ? 'rgba(28,30,28,0.06)' : 'none'} stroke="#1c1e1c" strokeWidth={1} strokeDasharray={pl.pairId > 0 ? '0' : '3 2'} />
+                            ) : (
+                              <rect x={pl.xIn} y={pl.yIn} width={pl.wIn} height={pl.lIn}
+                                fill={pl.pairId > 0 ? 'rgba(28,30,28,0.06)' : 'none'} stroke="#1c1e1c" strokeWidth={pl.pairId > 0 ? 1.4 : 0.8}
+                                strokeDasharray={pl.pairId > 0 ? '0' : '3 2'} />
+                            )}
+                            <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2 - 1.5} textAnchor="middle" dominantBaseline="middle"
+                              fill="#1c1e1c" fontSize={Math.max(3, Math.min(5, pl.wIn / 6))} fontWeight="bold">
+                              P{pi + 1} {pl.piece.label}
+                            </text>
+                            <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2 + 3.5} textAnchor="middle" dominantBaseline="middle"
+                              fill="#1c1e1c" fontSize={Math.max(2.6, Math.min(4, pl.wIn / 7))}>
+                              {Math.round(pl.lIn)}×{Math.round(pl.wIn)}&quot;
+                            </text>
+                          </g>
+                        );
+                      }
+                      return (
+                        <g key={pi}>
+                          {isCircle ? (
+                            <circle cx={pl.xIn + pl.wIn / 2} cy={pl.yIn + pl.lIn / 2} r={Math.min(pl.wIn, pl.lIn) / 2}
+                              fill={`url(#slabTex-${si})`} fillOpacity={0.9} stroke="#f5c542" strokeWidth={1.2} />
+                          ) : (
+                            <rect x={pl.xIn} y={pl.yIn} width={pl.wIn} height={pl.lIn}
+                              fill={`url(#slabTex-${si})`} fillOpacity={0.85}
+                              stroke={pl.pairId > 0 ? '#f5c542' : '#ffffff'} strokeWidth={pl.pairId > 0 ? 1.2 : 0.8} />
+                          )}
+                          <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2} textAnchor="middle" dominantBaseline="middle"
+                            fill="#ffffff" fontSize={Math.max(3, Math.min(6, pl.wIn / 5))} fontWeight="bold"
+                            style={{ paintOrder: 'stroke', stroke: 'rgba(0,0,0,0.45)', strokeWidth: 2 }}>
+                            {pl.piece.label} {Math.round(pl.lIn)}×{Math.round(pl.wIn)}
+                            {bmForJob && pl.pairId > 0 ? ' · بک میچ' : ''}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
+              ))}
+              {packed.unplaced.length > 0 && (
+                <div className="m-3 rounded-[12px] border border-[#b3261e]/50 bg-[#fbe9e7] p-3 text-xs font-bold text-[#b3261e]">
+                  {packed.unplaced.length} پیس اس سلیب میں نہیں آئے — اور سلیب چاہیے۔
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Remnants strip — usable leftovers, save back to stock */}
+          <div className="mt-2 rounded-[12px] border-[1.5px] border-[#2e7d4f]/40 bg-[#f7f5f0] p-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-extrabold text-[#1c1e1c]">بچے ہوئے پیس (Remnants):</span>
+              {remnants.length === 0 ? (
+                <span className="text-xs text-[#5c6058]">ابھی کوئی بچا ہوا پیس نہیں — پیس کاٹنے کے بعد یہیں دکھے گا۔</span>
+              ) : (
+                <>
+                  <span className="flex flex-wrap gap-1">
+                    {remnants.map((r) => (
+                      <span key={r.id} className="rounded-full border-[1.5px] border-[#2e7d4f]/50 bg-white px-2.5 py-1 text-[11px] font-bold text-[#1c1e1c]">
+                        {r.label} — {r.widthIn}×{r.lengthIn}&quot;
+                      </span>
+                    ))}
+                  </span>
+                  <button type="button" onClick={saveRemnantsToStock}
+                    className="ms-auto rounded-[10px] bg-[#2e7d4f] px-3 py-2 text-xs font-extrabold text-white hover:bg-[#276b43]">
+                    اسٹاک میں محفوظ کریں
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
           {/* One-piece calculator + piece list (non-flooring jobs) */}
           {job !== 'flooring' && (
             <section className="rounded-[14px] border-[1.5px] border-[#2e7d4f]/40 bg-[#f7f5f0] p-3">
@@ -2084,7 +2264,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
               </button>
             </div>
           </section>
-        </aside>
+
       </div>
     </div>
   );

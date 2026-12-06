@@ -1,7 +1,8 @@
 
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Dialog,
   DialogContent,
@@ -14,11 +15,12 @@ import { StoneExpertBill } from './stone-expert-bill';
 import { ChallanPrint } from './challan-print';
 import { ProductionChallanPrint } from './production-challan-print';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
-import { ZoomIn, ZoomOut, RotateCw, FileText, FileSpreadsheet, Truck, Loader2, Share2, Copy, ArrowLeft, Printer } from 'lucide-react';
+import { ZoomIn, ZoomOut, RotateCw, FileText, FileSpreadsheet, Truck, Loader2, Share2, Copy, ArrowLeft, Printer, Scissors } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import type { Requirement } from '@/lib/types';
 import html2canvas from 'html2canvas';
 import { Separator } from '@/components/ui/separator';
+import { requirementsToChallanLoad, saveChallanLoad, type ChallanLoad } from '@/lib/challan-to-optimizer';
 
 
 type PreviewType = 'quotation' | 'challan' | 'production-challan';
@@ -40,6 +42,29 @@ export function PreviewDialog({
   const [isGenerating, setIsGenerating] = useState(false);
   const [isCopying, setIsCopying] = useState(false);
   const previewContainerRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
+
+  // Challan -> Cutting Optimizer: carry this order's pieces / sizes into the
+  // optimizer so the cutting diagram shows how this order is to be cut.
+  const challanLoad: ChallanLoad | null = useMemo(() => {
+    const source: ChallanLoad['source'] =
+      activeView === 'challan' ? 'delivery' : activeView === 'production-challan' ? 'production' : 'quotation';
+    return requirementsToChallanLoad(printData?.requirements, {
+      orderId: String(printData?.details || ''),
+      customerName: String(printData?.name || ''),
+      source,
+    });
+  }, [printData, activeView]);
+
+  const handleOpenInOptimizer = () => {
+    if (!challanLoad) {
+      toast({ variant: 'destructive', title: 'کوئی کٹنگ پیس نہیں ملا', description: 'This challan has no cut pieces to open in the optimizer.' });
+      return;
+    }
+    saveChallanLoad(challanLoad);
+    setIsOpen(false);
+    router.push('/dashboard/manual-orders');
+  };
 
   const handleShare = async () => {
     if (!previewContainerRef.current) {
@@ -261,6 +286,10 @@ export function PreviewDialog({
                 <Button onClick={handleShare} disabled={isGenerating} variant="outline">
                     {isGenerating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Share2 className="mr-2 h-4 w-4" />}
                     Share
+                </Button>
+                <Button onClick={handleOpenInOptimizer} disabled={!challanLoad} variant="outline" className="border-amber-500/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10" title="چالان کے پیس کٹنگ آپٹیمائزر میں کھولیں">
+                    <Scissors className="mr-2 h-4 w-4" />
+                    کٹنگ آپٹیمائزر میں کھولیں
                 </Button>
                 <Button onClick={() => typeof window !== 'undefined' && window.print()} className="bg-primary text-primary-foreground hover:bg-primary/90">
                     <Printer className="mr-2 h-4 w-4" />
