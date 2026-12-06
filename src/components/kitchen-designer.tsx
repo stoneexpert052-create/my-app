@@ -32,6 +32,8 @@ import { useCalculation, KitchenDesignerState } from '@/context/calculation-cont
 import { useLanguage } from '@/context/language-context';
 import { Slider } from './ui/slider';
 import { cn } from '@/lib/utils';
+import { getSlabWidthInches } from '@/lib/slab-width';
+import { SlabWidthWarning } from '@/components/slab-width-warning';
 
 export type LayoutType = 'straight' | 'l-shape-right' | 'l-shape-left' | 'u-shape';
 
@@ -1070,6 +1072,19 @@ export function KitchenDesigner({
             </Button>
           </div>
         </div>
+
+        {/* Slab-width fit warning — live, as the active piece width is typed.
+            Kitchen counters use 6-sutar material; the standard counter slab
+            is 24" wide, so a wider piece will not come out of it in one piece. */}
+        {activePiece && (
+          <div className="px-2.5 pb-2.5">
+            <SlabWidthWarning
+              enteredWidthIn={getInches(activePiece.width, selectedUnit)}
+              {...getSlabWidthInches(selectedVariant)}
+              pieceLabel={activePieceLabel}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

@@ -15,6 +15,7 @@ import {
   getBundledFixingMaterials,
   getClientInstantMarbles,
   getClientInstantFixingMaterials,
+  isSeedPlaceholderImageUrl,
 } from '@/lib/instant-catalog';
 import type { Marble, MarbleVariant, FixingMaterial } from '@/lib/types';
 import { ProductCalculatorStudio } from '@/components/product-calculator-studio';
@@ -68,6 +69,11 @@ export default function ProductDetailPage() {
   const [item, setItem] = useState<Marble | FixingMaterial | null>(() => initialMatch?.item || null);
   const [itemType, setItemType] = useState<'stone' | 'fixing' | null>(() => initialMatch?.type || null);
   const [isLoading, setIsLoading] = useState(() => !initialMatch);
+  // liveReady: true once the first live Firestore load has settled. Until
+  // then the page shows the bundled seed copy, whose picture for many
+  // products is a generic house photo — the gallery shows the loading
+  // spinner instead of that photo until the real picture arrives.
+  const [liveReady, setLiveReady] = useState(false);
   const [activeImage, setActiveImage] = useState<string>(() => initialMatch?.item?.imageUrl || '');
   const [selectedVariant, setSelectedVariant] = useState<MarbleVariant | null>(() =>
     initialMatch?.type === 'stone' && (initialMatch.item as Marble).variants?.length
@@ -153,7 +159,10 @@ export default function ProductDetailPage() {
       } catch (error) {
         console.error("Failed to load product details:", error);
       } finally {
-        if (active) setIsLoading(false);
+        if (active) {
+          setIsLoading(false);
+          setLiveReady(true);
+        }
       }
     }
     loadProduct();
@@ -165,7 +174,7 @@ export default function ProductDetailPage() {
   // Auto-open fullscreen lightbox when requested via Live Voice (?lightbox=1)
   useEffect(() => {
     if (!requestedLightbox || !item || lightboxTriggeredRef.current) return;
-    const hasImg = Boolean(item.imageUrl && item.imageUrl.trim() !== '' && !item.imageUrl.includes('placehold.co'));
+    const hasImg = Boolean(item.imageUrl && item.imageUrl.trim() !== '' && !item.imageUrl.includes('placehold.co') && !isSeedPlaceholderImageUrl(item.imageUrl));
     if (!hasImg) return;
     lightboxTriggeredRef.current = true;
     const isStoneItem = itemType === 'stone';
@@ -353,10 +362,17 @@ export default function ProductDetailPage() {
             
             {/* Left Column: Full-size Image Showcase */}
             {(() => {
+              // The bundled seed copy uses a generic house photo for many
+              // products. It is NOT the product photo: while the live data
+              // is still loading, show the spinner instead of it; once live
+              // data has settled, treat it as "no real photo" (Coming Soon)
+              // so the house photo never appears.
+              const isPlaceholderImage = isSeedPlaceholderImageUrl(item.imageUrl);
               const hasRealImage = Boolean(
                 item.imageUrl &&
                 item.imageUrl.trim() !== '' &&
-                !item.imageUrl.includes('placehold.co')
+                !item.imageUrl.includes('placehold.co') &&
+                !isPlaceholderImage
               );
               const rawGalleryItems = hasRealImage
                 ? buildProductGallery(
@@ -385,6 +401,16 @@ export default function ProductDetailPage() {
                   (g, idx) => g.url === activeSeoImage || rawGalleryItems[idx]?.url === activeImage
                 )
               );
+
+              if (isPlaceholderImage && !liveReady) {
+                return (
+                  <div className="space-y-4">
+                    <div className="relative aspect-square md:aspect-[4/3] w-full overflow-hidden rounded-2xl border shadow-lg bg-slate-950 flex items-center justify-center">
+                      <LoadingSpinner size="lg" label="تصویر لوڈ ہو رہی ہے…" labelClassName="text-white/85" />
+                    </div>
+                  </div>
+                );
+              }
 
               if (!hasRealImage) {
                 return (

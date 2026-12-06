@@ -11,6 +11,7 @@ import {
   getClientInstantMarbles,
   getClientInstantFixingMaterials,
   getClientInstantServiceProviders,
+  isSeedPlaceholderImageUrl,
 } from '@/lib/instant-catalog';
 import type { Marble, FixingMaterial, ServiceProvider } from '@/lib/types';
 import { MarbleCard } from '@/components/marble-card';
@@ -448,9 +449,10 @@ function ProductsContent() {
                   <>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8 [content-visibility:auto] [contain-intrinsic-size:1200px]">
                       {filteredStones.slice(0, visibleCount).map((marble) => (
-                        <MarbleCard 
-                          key={marble.id} 
-                          marble={marble} 
+                        <MarbleCard
+                          key={marble.id}
+                          marble={marble}
+                          catalogReady={catalogReady}
                           onImageClick={handleMarbleClick}
                         />
                       ))}
@@ -692,7 +694,7 @@ function ProductsContent() {
                   selectedMarble.imageUrl,
                   selectedMarble.name,
                   selectedMarble.gallery
-                );
+                ).filter((g) => !isSeedPlaceholderImageUrl(g.url));
                 const activeIdx = Math.max(
                   0,
                   marbleGallery.findIndex((g) => g.url === activeMarbleImage)
@@ -703,13 +705,13 @@ function ProductsContent() {
                     <div
                       className="relative aspect-video md:aspect-auto md:h-full min-h-[250px] w-full overflow-hidden cursor-pointer hover:opacity-95 transition-opacity group/image bg-slate-950"
                       onClick={() => {
-                        if (activeMarbleImage && activeMarbleImage.trim()) {
+                        if (activeMarbleImage && activeMarbleImage.trim() && !isSeedPlaceholderImageUrl(activeMarbleImage)) {
                           openGallery(marbleGallery, activeIdx);
                         }
                       }}
                       title={activeMarbleImage && activeMarbleImage.trim() ? 'Click to view full screen' : 'Coming Soon'}
                     >
-                      {activeMarbleImage && activeMarbleImage.trim() && !activeMarbleImage.includes('placehold.co') ? (
+                      {activeMarbleImage && activeMarbleImage.trim() && !activeMarbleImage.includes('placehold.co') && !isSeedPlaceholderImageUrl(activeMarbleImage) ? (
                         <>
                           <Image
                             src={activeMarbleImage}

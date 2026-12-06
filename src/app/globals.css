@@ -91,15 +91,70 @@ body {
   .print-hidden {
     display: none !important;
   }
-  
+
+  /* A bill opened in a dialog must print as full A4 pages, not as the
+     small on-screen box it lives in. Radix renders the dialog fixed +
+     centred with a 90vh cap, and its ScrollArea viewport clips
+     everything below the fold — none of that may survive into print.
+     The rules below expand the dialog and its scroll containers, and
+     hide the page behind the dialog, so only the bill prints. */
+  body {
+    overflow: visible !important;
+  }
+
+  body:has(.radix-dialog-portal [role="dialog"]) > *:not(.radix-dialog-portal) {
+    display: none !important;
+  }
+
+  [role="dialog"] {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    transform: none !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    display: block !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  [data-radix-scroll-area-root],
+  [data-radix-scroll-area-viewport] {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    display: block !important;
+  }
+
+  [data-radix-scroll-area-scrollbar] {
+    display: none !important;
+  }
+
+  .print-page thead {
+    display: table-header-group;
+  }
+
+  .print-page tr {
+    break-inside: avoid;
+  }
+
+  .print-page h2 {
+    break-after: avoid;
+  }
+
   .print-page {
     width: 210mm;
     min-height: 297mm;
-    height: 100%;
+    height: auto;
     margin: 0 auto;
     box-sizing: border-box;
     background: none !important;
-    overflow: hidden;
+    overflow: visible;
     page-break-after: always;
   }
 

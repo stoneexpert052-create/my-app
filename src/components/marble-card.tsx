@@ -16,6 +16,7 @@ import { Badge } from './ui/badge';
 import { formatSaleBadgeText } from '@/lib/utils';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { getSeoImageUrl, getSeoImageAlt } from '@/lib/seo';
+import { isSeedPlaceholderImageUrl } from '@/lib/instant-catalog';
 import { LoadingSpinner } from '@/components/loading-spinner';
 import React, { useState, useEffect } from 'react';
 
@@ -24,17 +25,30 @@ interface MarbleCardProps {
   onImageClick?: (marble: Marble) => void;
   onDesignClick?: (id: string) => void;
   itemNumber?: number;
+  /**
+   * True once the first live catalog load has settled. While it is false
+   * the card may still be showing the bundled seed copy, whose picture for
+   * many products is a generic house photo — show the loading spinner
+   * instead of that photo until the real picture arrives.
+   */
+  catalogReady?: boolean;
 }
 
-export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick, onDesignClick, itemNumber }: MarbleCardProps) {
+export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick, onDesignClick, itemNumber, catalogReady = true }: MarbleCardProps) {
   const { openGallery } = useFullscreenImage();
   const OriginIcon = marble.origin === 'Local' ? Truck : Globe;
   const isPerPiece = ['Vanity', 'Inlay', 'Antique'].includes(marble.materialType);
 
+  // The bundled seed copy uses a generic house photo for many products.
+  // It is NOT the product photo: while the live catalog is still loading,
+  // show the spinner instead of it; once live data has settled, treat it
+  // as "no real photo" (Coming Soon) so the house photo never appears.
+  const isPlaceholderImage = isSeedPlaceholderImageUrl(marble.imageUrl);
   const hasRealImage = Boolean(
     marble.imageUrl &&
     marble.imageUrl.trim() !== '' &&
-    !marble.imageUrl.includes('placehold.co')
+    !marble.imageUrl.includes('placehold.co') &&
+    !isPlaceholderImage
   );
   const imageUrl = hasRealImage
     ? getSeoImageUrl(marble.imageUrl, marble.name, { productId: marble.id })
@@ -72,7 +86,11 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
           prefetch={false}
           className="aspect-square w-full overflow-hidden relative block bg-slate-950"
         >
-          {hasRealImage && !imgError ? (
+          {isPlaceholderImage && !catalogReady ? (
+            <div className="h-full w-full flex items-center justify-center bg-slate-950">
+              <LoadingSpinner size="md" label="تصویر لوڈ ہو رہی ہے…" labelClassName="text-white/85" />
+            </div>
+          ) : hasRealImage && !imgError ? (
             <>
               <Image
                 src={imageUrl}

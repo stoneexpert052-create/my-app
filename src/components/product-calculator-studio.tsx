@@ -157,6 +157,22 @@ export function ProductCalculatorStudio({
   }) => {
     const reqType = activeCalc as RequirementType;
     const targetVariant = data.variant || validVariant;
+    // Zero-price guard: a material with no rate is Coming Soon — it must
+    // never enter the quotation with a zero rate.
+    if ((targetVariant.price ?? 0) <= 0) {
+      toast({
+        variant: 'destructive',
+        title:
+          language === 'ur'
+            ? 'کمنگ سون — اس مواد کی قیمت ابھی نہیں لگی'
+            : 'Coming Soon — this material has no rate yet',
+        description:
+          language === 'ur'
+            ? `${marble.name} کی قیمت ابھی نہیں لگی، اس لیے اسے کوٹیشن میں شامل نہیں کیا جا سکتا۔`
+            : `${marble.name} has no rate set yet, so it cannot be added to the quotation.`,
+      });
+      return;
+    }
     const reqId = addRequirement(reqType, marble, targetVariant);
     updateRequirement(reqId, {
       total: Math.round(data.total || 0),

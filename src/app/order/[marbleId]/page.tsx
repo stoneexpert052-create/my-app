@@ -4,10 +4,10 @@ import { Header } from '@/components/header';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { Button } from '@/components/ui/button';
-import { Pencil, PlusCircle, ChevronDown, Save, ArrowLeft, MapPin, Loader2, Send, X, Gem, Truck, Globe, Info, CheckCircle2, Wrench, Package, LayoutGrid, Eye, Calculator, Share2, ArrowRight, Maximize2, Minimize2, ArrowUp, ArrowDown, ArrowUpToLine, ArrowDownToLine, Trash2, Settings, Plus, Scale, Search, Check, Scissors, Upload, Camera, RotateCw, FileText } from 'lucide-react';
+import { Pencil, PlusCircle, ChevronDown, Save, ArrowLeft, MapPin, Loader2, Send, X, Gem, Truck, Globe, Info, CheckCircle2, Wrench, Package, LayoutGrid, Eye, Calculator, Share2, ArrowRight, Maximize2, Minimize2, ArrowUp, ArrowDown, ArrowUpToLine, ArrowDownToLine, Trash2, Settings, Plus, Scale, Search, Check, Scissors, Upload, Camera, RotateCw, FileText, Printer, Download } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import type { Marble, MarbleVariant, Requirement, RequirementType, Customer, Order, FixingMaterial } from '@/lib/types';
 import { marbles as initialMarbles, materialTypes, fixingMaterialCategories, sizeOptions, thicknessOptions } from '@/lib/data';
@@ -54,7 +54,9 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useLanguage } from '@/context/language-context';
 import { cn } from '@/lib/utils';
-import RequirementCard from '@/components/requirement-card';
+import RequirementCard, { findMatchingVariant, calculateCostForMarble } from '@/components/requirement-card';
+import { filterMarblesForRequirement } from '@/lib/calculator-categories';
+import { hasPricedVariant, getPricedVariant } from '@/lib/slab-width';
 import { StoneExpertBill } from '@/components/stone-expert-bill';
 import {
   CalculatorVoiceGuide,
@@ -67,6 +69,102 @@ const OrderCalcFallback = () => (
     Loading tool...
   </div>
 );
+
+// Inline comparison row — same cost logic as the requirement card's own
+// "Compare with other materials" strip, shown right under the top compare
+// banner so the client can compare without leaving the quotation page.
+function InlineCompareRow({ req, marblesList, onSwap }: {
+  req: Requirement;
+  marblesList: Marble[];
+  onSwap: (reqId: number, marble: Marble, total: number, details: any) => void;
+}) {
+  const { language } = useLanguage();
+  const comparisons = useMemo(() => {
+    const available = filterMarblesForRequirement(marblesList, req, null, 'recommended');
+    return available.map(m => {
+      const variant = findMatchingVariant(req.variant, m);
+      const { total, details } = calculateCostForMarble(req, m, variant);
+      return { marble: m, variant, total, details };
+    }).filter(item => item.variant && item.total > 0 && (item.variant.price ?? 0) > 0)
+      .sort((a, b) => a.total - b.total);
+  }, [req, marblesList]);
+
+  if (comparisons.length === 0) return null;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between px-1">
+        <h4 className="text-[11px] font-bold text-foreground tracking-wider uppercase">
+          {req.name} — {language === 'ur' ? 'پیمائش کی بنیاد پر لاگت کا موازنہ' : 'Cost Comparison based on Measurement'}
+        </h4>
+        <span className="text-[10px] text-blue-600 italic font-medium">
+          {language === 'ur' ? 'تبدیل کرنے کے لیے کسی بھی مواد پر کلک کریں' : 'Click any material to swap'}
+        </span>
+      </div>
+      <div className="flex gap-3 overflow-x-auto pb-2 pt-1">
+        {comparisons.map((item) => {
+          const isCurrent = item.marble.id === req.marbleId;
+          const diff = item.total - req.total;
+          const percentDiff = req.total > 0 ? (diff / req.total) * 100 : 0;
+          return (
+            <button
+              key={item.marble.id}
+              type="button"
+              onClick={() => { if (!isCurrent) onSwap(req.id, item.marble, item.total, item.details); }}
+              className={`flex-shrink-0 flex items-start gap-3 p-2.5 rounded-lg border text-left transition-all duration-200 w-[240px] focus:outline-none cursor-pointer ${
+                isCurrent
+                  ? 'border-blue-600 bg-blue-50/20 ring-1 ring-blue-600'
+                  : 'border-border bg-card/50 hover:bg-muted/50 hover:border-blue-300'
+              }`}
+            >
+              <div className="relative h-12 w-12 rounded-md overflow-hidden shrink-0 border border-muted/50 bg-muted">
+                {item.marble.imageUrl ? (
+                  <Image
+                    src={item.marble.imageUrl}
+                    alt={item.marble.name}
+                    fill
+                    className="object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-muted flex items-center justify-center text-[10px] text-muted-foreground">
+                    No Image
+                  </div>
+                )}
+              </div>
+              <div className="flex-1 min-w-0 space-y-0.5">
+                <p className="text-xs font-bold text-foreground truncate" title={item.marble.name}>
+                  {item.marble.name}
+                </p>
+                <p className="text-[10px] text-muted-foreground">
+                  {language === 'ur' ? 'ریٹ:' : 'Rate:'} <span className="text-foreground font-semibold">PKR <span className="text-blue-600 font-bold">{item.variant?.price?.toLocaleString() || 0}</span>/sq.ft{item.variant ? ` · ${item.variant.size} ${item.variant.thickness}` : ''}</span>
+                </p>
+                <p className="text-xs font-bold text-foreground">
+                  PKR <span className="text-blue-600 font-extrabold">{item.total.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                </p>
+                <div className="flex items-center gap-1.5 mt-1">
+                  {isCurrent ? (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-500/10 text-blue-500">
+                      {language === 'ur' ? 'موجودہ' : 'Current'}
+                    </span>
+                  ) : diff < 0 ? (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-green-500/10 text-green-600">
+                      {language === 'ur' ? `${Math.abs(percentDiff).toFixed(0)}% بچت` : `Save ${Math.abs(percentDiff).toFixed(0)}%`}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-muted text-muted-foreground">
+                      {language === 'ur' ? `+${percentDiff.toFixed(0)}% زائد` : `+${percentDiff.toFixed(0)}%`}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 const VanityDesigner = dynamic(
   () => import('@/components/vanity-designer').then((m) => m.VanityDesigner),
@@ -305,6 +403,33 @@ export default function OrderPage() {
   const [isCustomerDialogOpen, setIsCustomerDialogOpen] = useState(false);
   const [isBillDialogOpen, setIsBillDialogOpen] = useState(false);
   const billAutoOpenedRef = React.useRef(false);
+  // Full-bill A4 print / PDF download (View Detailed Bill dialog).
+  const billRef = useRef<HTMLDivElement>(null);
+  const [isDownloadingBill, setIsDownloadingBill] = useState(false);
+  // TOOLS (?pickTools=1): "Create Quotation" from a tool card opens the
+  // Tools & Chemicals selection at once — once per page load.
+  const pickToolsAutoOpenedRef = React.useRef(false);
+  // COMPARE (every flow): fixed compare bar at the top of the quotation —
+  // inline compare right here, or View All opens the full compare page.
+  const [showInlineCompare, setShowInlineCompare] = useState(false);
+  const comparableRequirements = useMemo(
+    () => requirements.filter(req => req.type !== 'fixing_material' && req.type !== 'labor_quote' && req.marble),
+    [requirements]
+  );
+  const handleInlineSwap = (reqId: number, targetMarble: Marble, calculatedTotal: number, calculatedDetails: any) => {
+    const req = requirements.find(r => r.id === reqId);
+    if (!req) return;
+    const targetVariant = findMatchingVariant(req.variant, targetMarble);
+    if (!targetVariant) return;
+    updateRequirement(reqId, {
+      marble: targetMarble,
+      marbleId: targetMarble.id,
+      variant: targetVariant,
+      variantId: targetVariant.id,
+      total: calculatedTotal,
+      details: calculatedDetails,
+    });
+  };
   const [isFixingMaterialDialogOpen, setIsFixingMaterialDialogOpen] = useState(false);
   const [isSuccessDialogOpen, setIsSuccessDialogOpen] = useState(false);
   const [lastPlacedOrder, setLastPlacedOrder] = useState<Order | null>(null);
@@ -641,6 +766,100 @@ export default function OrderPage() {
     }
   }, [searchParams, requirements.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // TOOLS (Create Quotation from a tool card): when the URL carries
+  // ?pickTools=1, open the full-screen Tools & Chemicals selection at
+  // once — the customer picks tools first; name/address comes later at
+  // Place Order / bill time. Runs once per page load so closing the
+  // selection does not re-open it.
+  useEffect(() => {
+    if (searchParams.get('pickTools') === '1' && isGeneralSuppliesOrder && !pickToolsAutoOpenedRef.current) {
+      pickToolsAutoOpenedRef.current = true;
+      setIsFixingMaterialDialogOpen(true);
+    }
+  }, [searchParams, isGeneralSuppliesOrder]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Once the auto-opened tools selection is closed, drop ?pickTools=1
+  // from the URL so a later refresh stays on the normal order page
+  // instead of re-opening the selection.
+  useEffect(() => {
+    if (!isFixingMaterialDialogOpen && pickToolsAutoOpenedRef.current && searchParams.get('pickTools') === '1') {
+      router.replace('/order/general-supplies-order');
+    }
+  }, [isFixingMaterialDialogOpen, searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // BILL PRINT: print the FULL bill as A4 pages. The print CSS
+  // (globals.css) expands the dialog + scroll containers in print and
+  // hides the page behind the dialog, so the whole bill — not just the
+  // visible part — is printed.
+  const handlePrintBill = () => {
+    if (typeof window !== 'undefined') window.print();
+  };
+
+  // BILL DOWNLOAD: download the FULL bill as a multi-page A4 PDF.
+  // Captures the bill element itself at its full scroll size — not the
+  // visible dialog viewport — so nothing is cut off. Same
+  // html2canvas + jsPDF A4 pattern as the labour quotation export.
+  const handleDownloadBillPdf = async () => {
+    if (!billRef.current) return;
+    setIsDownloadingBill(true);
+    toast({ title: 'Generating PDF...', description: 'Preparing the full A4 bill for download.' });
+    try {
+      const element = billRef.current;
+      const images = element.querySelectorAll('img');
+      await Promise.all(
+        Array.from(images).map((img) =>
+          img.complete
+            ? Promise.resolve(true)
+            : new Promise((resolve) => {
+                img.onload = () => resolve(true);
+                img.onerror = () => resolve(true);
+              })
+        )
+      );
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas'),
+        import('jspdf'),
+      ]);
+      const canvas = await html2canvas(element, {
+        scale: 2,
+        useCORS: true,
+        allowTaint: true,
+        logging: false,
+        backgroundColor: '#ffffff',
+        windowWidth: element.scrollWidth || 800,
+        windowHeight: element.scrollHeight || 1100,
+      });
+      const imgData = canvas.toDataURL('image/jpeg', 0.98);
+      const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = pdf.internal.pageSize.getHeight();
+      const imgHeight = (canvas.height * pdfWidth) / canvas.width;
+      let heightLeft = imgHeight;
+      let position = 0;
+      pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, imgHeight);
+      heightLeft -= pdfHeight;
+      while (heightLeft > 0) {
+        position -= pdfHeight;
+        pdf.addPage();
+        pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, imgHeight);
+        heightLeft -= pdfHeight;
+      }
+      const safeNo = (quotationNumber || 'quotation').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const filename = `Stone_Expert_Bill_${safeNo}.pdf`;
+      pdf.save(filename);
+      toast({ title: 'PDF Downloaded', description: `${filename} — full bill, A4 pages.` });
+    } catch (e: any) {
+      console.error('Bill PDF generation failed:', e);
+      toast({
+        variant: 'destructive',
+        title: 'PDF Download Failed',
+        description: 'Could not generate the PDF. Please try Print → Save as PDF.',
+      });
+    } finally {
+      setIsDownloadingBill(false);
+    }
+  };
+
 
   const handleShareLocation = () => {
     if (!navigator.geolocation) {
@@ -690,6 +909,17 @@ export default function OrderPage() {
         toast({ variant: 'destructive', title: 'Select a Format' });
         return;
     }
+    // Zero-price guard: a material with no rate is Coming Soon.
+    if ((currentVariant.price ?? 0) <= 0) {
+        toast({
+            variant: 'destructive',
+            title: language === 'ur' ? 'کمنگ سون — اس مواد کی قیمت ابھی نہیں لگی' : 'Coming Soon — this material has no rate yet',
+            description: language === 'ur'
+                ? `${selectedMarble.name} کی قیمت ابھی نہیں لگی، اس لیے اسے کوٹیشن میں شامل نہیں کیا جا سکتا۔`
+                : `${selectedMarble.name} has no rate set yet, so it cannot be added to the quotation.`,
+        });
+        return;
+    }
     const newReqId = addRequirement(type, selectedMarble, currentVariant);
     if (newReqId !== -1) {
       setEditingRequirementId(newReqId);
@@ -698,6 +928,17 @@ export default function OrderPage() {
 
   const handleAddOrUpdatePerPieceItem = () => {
     if (!selectedMarble || perPieceQuantity <= 0) return;
+    // Zero-price guard: a material with no rate is Coming Soon.
+    if ((currentVariant?.price ?? 0) <= 0) {
+        toast({
+            variant: 'destructive',
+            title: language === 'ur' ? 'کمنگ سون — اس مواد کی قیمت ابھی نہیں لگی' : 'Coming Soon — this material has no rate yet',
+            description: language === 'ur'
+                ? `${selectedMarble.name} کی قیمت ابھی نہیں لگی، اس لیے اسے کوٹیشن میں شامل نہیں کیا جا سکتا۔`
+                : `${selectedMarble.name} has no rate set yet, so it cannot be added to the quotation.`,
+        });
+        return;
+    }
     
     const existingReq = requirements.find(r => r.marbleId === selectedMarble.id && r.details?.isPerPiece);
     if (existingReq) {
@@ -810,8 +1051,19 @@ export default function OrderPage() {
     const req = requirements.find(r => r.id === changingMaterialId);
     if (!req) return;
 
-    const newVariant = newMarble.variants[0];
-    if (!newVariant) return;
+    const newVariant = getPricedVariant(newMarble) ?? newMarble.variants[0];
+    // Zero-price guard: a material with no rate is Coming Soon — it must
+    // never enter the quotation with a zero rate.
+    if (!newVariant || (newVariant.price ?? 0) <= 0) {
+        toast({
+            variant: 'destructive',
+            title: language === 'ur' ? 'کمنگ سون — اس مواد کی قیمت ابھی نہیں لگی' : 'Coming Soon — this material has no rate yet',
+            description: language === 'ur'
+                ? `${newMarble.name} کی قیمت ابھی نہیں لگی، اس لیے اسے کوٹیشن میں شامل نہیں کیا جا سکتا۔`
+                : `${newMarble.name} has no rate set yet, so it cannot be added to the quotation.`,
+        });
+        return;
+    }
 
     const details = { ...req.details };
     const newRate = newVariant.price || 0;
@@ -1170,6 +1422,10 @@ export default function OrderPage() {
             {/* Materials Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {selectorFilteredMarbles.map((marble) => {
+                // Zero-price guard: variants exist but none priced = Coming Soon.
+                // (A marble with no variants at all keeps the existing
+                // synthetic-default behaviour and is NOT blocked here.)
+                const isComingSoon = (marble.variants?.length ?? 0) > 0 && !hasPricedVariant(marble);
                 const recommended = allowedCats.includes(
                   marble.category
                     ? marble.category
@@ -1197,6 +1453,11 @@ export default function OrderPage() {
                       {recommended && (
                         <span className="absolute top-3 left-3 bg-primary text-primary-foreground text-[10px] font-extrabold px-2.5 py-1 rounded-md uppercase tracking-wider shadow-sm">
                           {language === 'ur' ? 'تجویز کردہ' : 'Recommended'}
+                        </span>
+                      )}
+                      {isComingSoon && (
+                        <span className="absolute top-3 left-3 bg-amber-500 text-white text-[10px] font-extrabold px-2.5 py-1 rounded-md uppercase tracking-wider shadow-sm">
+                          Coming Soon • کمنگ سون
                         </span>
                       )}
                       <div className="absolute bottom-2 right-2 bg-black/60 backdrop-blur-xs text-[9px] text-white px-2 py-0.5 rounded tracking-wide opacity-0 group-hover:opacity-100 transition-opacity">
@@ -1252,7 +1513,18 @@ export default function OrderPage() {
 
                       <Button
                         onClick={() => {
-                          const defVariant = marble.variants?.[0] || {
+                          // Zero-price guard: Coming Soon materials cannot be selected.
+                          if (isComingSoon) {
+                            toast({
+                              variant: 'destructive',
+                              title: language === 'ur' ? 'کمنگ سون — اس مواد کی قیمت ابھی نہیں لگی' : 'Coming Soon — this material has no rate yet',
+                              description: language === 'ur'
+                                ? `${marble.name} کی قیمت ابھی نہیں لگی، اس لیے اسے کوٹیشن میں شامل نہیں کیا جا سکتا۔`
+                                : `${marble.name} has no rate set yet, so it cannot be added to the quotation.`,
+                            });
+                            return;
+                          }
+                          const defVariant = getPricedVariant(marble) ?? marble.variants?.[0] || {
                             id: `${marble.id}-default`,
                             size: 'Slab (110x60)',
                             thickness: '20mm',
@@ -1284,10 +1556,13 @@ export default function OrderPage() {
                             }
                           }
                         }}
-                        className="w-full bg-primary hover:bg-primary/95 text-primary-foreground font-bold text-sm h-10 mt-2"
+                        disabled={isComingSoon}
+                        className="w-full bg-primary hover:bg-primary/95 text-primary-foreground font-bold text-sm h-10 mt-2 disabled:opacity-60"
                       >
-                        {language === 'ur' ? 'منتخب کریں اور کیلکولیٹر شروع کریں' : 'Select & Open Calculator'}
-                        <ArrowRight className="ml-2 h-4 w-4" />
+                        {isComingSoon
+                          ? (language === 'ur' ? 'کمنگ سون — قیمت ابھی نہیں لگی' : 'Coming Soon — no rate yet')
+                          : (language === 'ur' ? 'منتخب کریں اور کیلکولیٹر شروع کریں' : 'Select & Open Calculator')}
+                        {!isComingSoon && <ArrowRight className="ml-2 h-4 w-4" />}
                       </Button>
                     </CardContent>
                   </Card>
@@ -1825,6 +2100,70 @@ export default function OrderPage() {
                        <div className="text-center">
                           <h2 className="text-2xl font-bold tracking-wider border-b-2 border-current inline-block px-8 pb-2">QUOTATION</h2>
                       </div>
+
+                      {/* Compare bar — fixed at the top in EVERY flow (kitchen, stairs,
+                          vanity, flooring, window sill, general supplies, any material),
+                          NOT gated on having a requirement yet. Inline compare shows the
+                          cards right here; View All opens the full compare page. */}
+                      <div className="bg-blue-500/10 p-4 rounded-lg border border-blue-500/20 print-hidden">
+                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                          <div className="flex items-start gap-2.5">
+                            <Scale className="h-5 w-5 text-blue-500 mt-0.5 shrink-0" />
+                            <div>
+                              <h3 className="text-sm font-bold text-foreground">
+                                {language === 'ur' ? 'تمام مواد کا موازنہ کریں' : 'Compare All Materials'}
+                              </h3>
+                              <p className="text-xs text-muted-foreground">
+                                {language === 'ur'
+                                  ? 'دیکھیں کہ آپ کی پیمائش کے مطابق دیگر سنگِ مرمر کی لاگت کیا ہوگی۔'
+                                  : 'See how other marbles look and cost for your configured measurements'}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 self-stretch sm:self-auto">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => setShowInlineCompare(prev => !prev)}
+                              className="border-blue-200 text-blue-600 hover:bg-blue-50 hover:text-blue-700 font-bold text-xs"
+                              size="sm"
+                            >
+                              <Scale className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                              {showInlineCompare
+                                ? (language === 'ur' ? 'موازنہ چھپائیں' : 'Hide Comparison')
+                                : (language === 'ur' ? 'یہیں موازنہ دیکھیں' : 'Compare here')}
+                            </Button>
+                            <Button
+                              onClick={() => router.push(`/order/${params.marbleId}/compare`)}
+                              className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs"
+                              size="sm"
+                            >
+                              {language === 'ur' ? 'تمام دیکھیں' : 'View All'}
+                            </Button>
+                          </div>
+                        </div>
+                        {showInlineCompare && (
+                          <div className="mt-4 pt-3 border-t border-dashed border-blue-200 space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
+                            {comparableRequirements.length === 0 ? (
+                              <p className="text-xs text-muted-foreground">
+                                {language === 'ur'
+                                  ? 'موازنہ کرنے سے پہلے براہ کرم کوئی کچن، سیڑھیاں، فلورنگ یا فیساڈ آئٹم شامل کریں — پھر موازنہ یہیں نظر آئے گا۔'
+                                  : 'Please add a Kitchen, Stairs, Floor or Facade item first — the comparison will appear right here.'}
+                              </p>
+                            ) : (
+                              comparableRequirements.map(req => (
+                                <InlineCompareRow
+                                  key={req.id}
+                                  req={req}
+                                  marblesList={marblesList}
+                                  onSwap={handleInlineSwap}
+                                />
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
+
                          <div className="grid grid-cols-2 gap-8 pb-4 border-b">
                             <div>
                                <h3 className="font-bold text-muted-foreground uppercase text-sm mb-2">Prepared For:</h3>
@@ -1853,31 +2192,6 @@ export default function OrderPage() {
                                <p><span className="font-semibold">Date:</span> {currentDate}</p>
                             </div>
                         </div>
-
-                        {requirements.length > 0 && (
-                          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-blue-500/10 p-4 rounded-lg border border-blue-500/20 print-hidden">
-                            <div className="flex items-start gap-2.5">
-                              <Scale className="h-5 w-5 text-blue-500 mt-0.5 shrink-0" />
-                              <div>
-                                <h3 className="text-sm font-bold text-foreground">
-                                  {language === 'ur' ? 'تمام مواد کا موازنہ کریں' : 'Compare All Materials'}
-                                </h3>
-                                <p className="text-xs text-muted-foreground">
-                                  {language === 'ur' 
-                                    ? 'دیکھیں کہ آپ کی پیمائش کے مطابق دیگر سنگِ مرمر کی لاگت کیا ہوگی۔' 
-                                    : 'See how other marbles look and cost for your configured measurements'}
-                                </p>
-                              </div>
-                            </div>
-                            <Button 
-                              onClick={() => router.push(`/order/${params.marbleId}/compare`)}
-                              className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shrink-0 self-stretch sm:self-auto"
-                              size="sm"
-                            >
-                              {language === 'ur' ? 'تمام موازنہ دیکھیں' : 'View All Comparisons'}
-                            </Button>
-                          </div>
-                        )}
 
                       <div className="space-y-4">
                            {requirements.map(req => (
@@ -1923,7 +2237,7 @@ export default function OrderPage() {
                                         onChange={(e) => setPerPieceQuantity(parseInt(e.target.value) || 1)}
                                         className="h-10 w-24"
                                         />
-                                        <Button onClick={handleAddOrUpdatePerPieceItem}>
+                                        <Button onClick={handleAddOrUpdatePerPieceItem} disabled={(currentVariant?.price ?? 0) <= 0}>
                                           {requirements.some(r => r.marbleId === selectedMarble.id && r.details?.isPerPiece) ? 'Update Quantity' : 'Add to Quotation'}
                                         </Button>
                                     </CardContent>
@@ -2029,15 +2343,35 @@ export default function OrderPage() {
         </div>
       </main>
 
-        {/* Detailed Stone Expert bill — the same shared design on every calculator */}
+        {/* Detailed Stone Expert bill — the same shared design on every calculator.
+            A4-wide dialog (210mm bill + padding) so the whole bill fits
+            across — on a phone it shrinks to the screen instead of being
+            cut off sideways. Print / Download give the FULL bill: the
+            print CSS expands the dialog in print, and the PDF captures
+            the bill element at its full scroll size. */}
         <Dialog open={isBillDialogOpen} onOpenChange={setIsBillDialogOpen}>
-            <DialogContent className="sm:max-w-3xl max-h-[90vh] flex flex-col p-0">
+            <DialogContent className="w-[96vw] sm:max-w-[860px] max-h-[90vh] flex flex-col p-0 print:max-w-none print:w-auto print:max-h-none print:border-0 print:shadow-none">
                 <DialogHeader className="p-6 pb-2 print-hidden">
-                    <DialogTitle className="text-2xl">{language === 'ur' ? 'تفصیلی بل' : 'Detailed Bill'}</DialogTitle>
-                    <DialogDescription>{language === 'ur' ? 'سٹون ایکسپرٹ کا تفصیلی بل — تمام تفصیل، لیبر اور ڈیلیوری کے ساتھ' : 'Stone Expert detailed bill — with full detail, labour and delivery'}</DialogDescription>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                            <DialogTitle className="text-2xl">{language === 'ur' ? 'تفصیلی بل' : 'Detailed Bill'}</DialogTitle>
+                            <DialogDescription>{language === 'ur' ? 'سٹون ایکسپرٹ کا تفصیلی بل — تمام تفصیل، لیبر اور ڈیلیوری کے ساتھ' : 'Stone Expert detailed bill — with full detail, labour and delivery'}</DialogDescription>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <Button variant="outline" size="sm" onClick={handlePrintBill}>
+                                <Printer className="mr-2 h-4 w-4" />
+                                {language === 'ur' ? 'پرنٹ کریں' : 'Print'}
+                            </Button>
+                            <Button size="sm" onClick={handleDownloadBillPdf} disabled={isDownloadingBill}>
+                                {isDownloadingBill ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+                                {language === 'ur' ? 'ڈاؤن لوڈ کریں' : 'Download PDF'}
+                            </Button>
+                        </div>
+                    </div>
                 </DialogHeader>
                 <ScrollArea className="flex-1 px-6 pb-6">
                     <StoneExpertBill
+                        ref={billRef}
                         name={customerInfo.name || ''}
                         phone={customerInfo.phone || ''}
                         address={customerInfo.address || ''}
@@ -2475,15 +2809,18 @@ export default function OrderPage() {
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 pb-6">
                             {filteredMarblesForSearch.map(marble => {
                                 const isCurrent = requirements.find(r => r.id === changingMaterialId)?.marbleId === marble.id;
-                                const bestVariant = marble.variants[0];
+                                // Zero-price guard: variants exist but none priced = Coming Soon.
+                                const isComingSoon = (marble.variants?.length ?? 0) > 0 && !hasPricedVariant(marble);
+                                const bestVariant = getPricedVariant(marble) ?? marble.variants[0];
                                 return (
                                     <Card 
                                         key={marble.id} 
                                         className={cn(
-                                            "cursor-pointer hover:border-indigo-500/50 transition-all duration-200 hover:shadow-md flex flex-col overflow-hidden bg-background",
+                                            "flex flex-col overflow-hidden bg-background transition-all duration-200",
+                                            isComingSoon ? "opacity-70 cursor-not-allowed" : "cursor-pointer hover:border-indigo-500/50 hover:shadow-md",
                                             isCurrent ? "border-2 border-indigo-600 ring-2 ring-indigo-600/15" : ""
                                         )}
-                                        onClick={() => handleMaterialSelectionForRequirement(marble)}
+                                        onClick={() => { if (!isComingSoon) handleMaterialSelectionForRequirement(marble); }}
                                     >
                                         <div className="relative aspect-video w-full bg-slate-950">
                                             {marble.imageUrl && marble.imageUrl.trim() ? (
@@ -2505,6 +2842,11 @@ export default function OrderPage() {
                                             <div className="absolute top-2 right-2 bg-black/60 text-white text-[10px] font-semibold px-2 py-0.5 rounded shadow whitespace-nowrap">
                                                 {marble.origin}
                                             </div>
+                                            {isComingSoon && (
+                                                <div className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow whitespace-nowrap">
+                                                    Coming Soon • کمنگ سون
+                                                </div>
+                                            )}
                                         </div>
                                         <CardHeader className="p-3 flex-1 flex flex-col justify-between">
                                             <div className="space-y-1">
@@ -2513,9 +2855,13 @@ export default function OrderPage() {
                                             </div>
                                             <div className="mt-3 pt-2 border-t flex justify-between items-center text-[11px]">
                                                 <span className="text-muted-foreground">Price/قیمت:</span>
-                                                <span className="font-bold text-indigo-600">
-                                                    {bestVariant ? `PKR ${bestVariant.price?.toLocaleString()}/sft · ${(bestVariant.size || '').split('(')[0].trim()} ${bestVariant.thickness || ''}`.trim() : 'N/A'}
-                                                </span>
+                                                {isComingSoon ? (
+                                                    <span className="font-bold text-amber-600">Coming Soon • کمنگ سون</span>
+                                                ) : (
+                                                    <span className="font-bold text-indigo-600">
+                                                        {bestVariant ? `PKR ${bestVariant.price?.toLocaleString()}/sft · ${(bestVariant.size || '').split('(')[0].trim()} ${bestVariant.thickness || ''}`.trim() : 'N/A'}
+                                                    </span>
+                                                )}
                                             </div>
                                         </CardHeader>
                                     </Card>

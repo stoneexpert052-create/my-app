@@ -57,6 +57,8 @@ import {
 import { useLanguage } from '@/context/language-context';
 import { useCalculation } from '@/context/calculation-context';
 import { cn } from '@/lib/utils';
+import { getSlabWidthInches } from '@/lib/slab-width';
+import { SlabWidthWarning } from '@/components/slab-width-warning';
 
 interface StairDesignerProps {
   marble: Marble;
@@ -2415,6 +2417,20 @@ export function StairDesigner({
             </Button>
           </div>
         </div>
+
+        {/* Slab-width fit warning — live, as the tread depth is typed.
+            Stairs use 6-sutar material; the standard counter slab is 24"
+            wide, so a tread deeper than that will not come out of it in one
+            piece. (Chowki/landing pieces are joined by nature, so they are
+            not warned about here.) */}
+        {activeSegment?.kind === 'steps' && (
+          <div className="px-2.5 pb-2.5">
+            <SlabWidthWarning
+              enteredWidthIn={toInches(activeSegment.width, selectedUnit)}
+              {...getSlabWidthInches(variant)}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

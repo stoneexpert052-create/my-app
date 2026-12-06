@@ -31,6 +31,8 @@ import { VanityLayout } from './vanity-layout';
 import { edgeProfiles, type ProfileType } from './order-form';
 import { useLanguage } from '@/context/language-context';
 import { cn } from '@/lib/utils';
+import { getSlabWidthInches } from '@/lib/slab-width';
+import { SlabWidthWarning } from '@/components/slab-width-warning';
 import {
   Dialog,
   DialogContent,
@@ -1667,6 +1669,19 @@ export function VanityDesigner({
             </Button>
           </div>
         </div>
+
+        {/* Slab-width fit warning — live, as the active vanity width is typed.
+            Vanities use 6-sutar material; the standard counter slab is 24"
+            wide, so a wider top will not come out of it in one piece. */}
+        {activeVanity && (
+          <div className="px-2.5 pb-2.5">
+            <SlabWidthWarning
+              enteredWidthIn={getInches(activeVanity.width, selectedUnit)}
+              {...getSlabWidthInches(selectedVariant)}
+              pieceLabel={activeVanity.name}
+            />
+          </div>
+        )}
       </div>
 
       {/* Add / Rename Vanity Dialog */}

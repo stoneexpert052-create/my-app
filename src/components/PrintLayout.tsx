@@ -17,7 +17,7 @@ export const PrintLayout = React.forwardRef<HTMLDivElement, PrintLayoutProps>(
     return (
       <div ref={ref} className="font-sans bg-white text-black">
          <div 
-           className="w-[210mm] min-h-[297mm] mx-auto bg-no-repeat bg-top bg-contain flex flex-col" 
+           className="w-full max-w-[210mm] min-h-[297mm] mx-auto bg-no-repeat bg-top bg-contain flex flex-col" 
            style={hasLetterhead ? { backgroundImage: `url(${letterheadUrl})` } : {}}
          >
              {!hasLetterhead ? (

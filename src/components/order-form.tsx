@@ -9,6 +9,8 @@ import { useToast } from '@/hooks/use-toast';
 import { Separator } from '@/components/ui/separator';
 import { PlusCircle, Eye, ChevronDown, DraftingCompass, Trash2, Save, XSquare, ArrowUpRight, ArrowUpLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { getSlabWidthInches } from '@/lib/slab-width';
+import { SlabWidthWarning } from '@/components/slab-width-warning';
 import Image from 'next/image';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -979,6 +981,9 @@ export function OrderForm({
   }
   
   const appTitle = applicationType ? applicationType.charAt(0).toUpperCase() + applicationType.slice(1) : 'Measurements';
+  // Slab-width reference for the fit warning (window sills use 6-sutar
+  // counter material; the standard counter slab is 24" wide).
+  const slabWidthRef = getSlabWidthInches(variant);
   const selectedProfileIcon = edgeProfiles[globalProfileType]?.icon || edgeProfiles.none.icon;
 
   
@@ -1439,6 +1444,22 @@ export function OrderForm({
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-0">
+                {/* Slab-width fit warnings — live, as sill widths are typed.
+                    Window sills use 6-sutar material; the standard counter
+                    slab is 24" wide, so a deeper sill will not come out of
+                    it in one piece. */}
+                {windowSillRows
+                  .map((row, index) => ({ row, index, wIn: getValueInInches(row.width) }))
+                  .filter((x) => x.wIn > slabWidthRef.slabWidthIn)
+                  .map((x) => (
+                    <div key={x.row.id} className="px-4 sm:px-6 pt-4">
+                      <SlabWidthWarning
+                        enteredWidthIn={x.wIn}
+                        {...slabWidthRef}
+                        pieceLabel={language === 'ur' ? `سل # ${x.index + 1}` : `Sill #${x.index + 1}`}
+                      />
+                    </div>
+                  ))}
                 {/* Desktop Tabular View */}
                 <div className="hidden md:block">
                   <Table>

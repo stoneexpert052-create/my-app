@@ -14,6 +14,7 @@ import { useCalculation } from '@/context/calculation-context';
 import { useLanguage } from '@/context/language-context';
 import { marbles } from '@/lib/data';
 import { filterMarblesForRequirement } from '@/lib/calculator-categories';
+import { hasPricedVariant } from '@/lib/slab-width';
 
 interface RequirementCardProps {
   req: Requirement;
@@ -210,10 +211,11 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
   }, [req, marblesList]);
 
   // Calculate comparison costs for each compatible marble
+  // (zero-price / Coming Soon materials are never offered as a swap target)
   const comparisons = useMemo(() => {
     if (isFixingMaterial || req.type === 'labor_quote' || !req.marble) return [];
     
-    return availableMarbles.map(m => {
+    return availableMarbles.filter(m => hasPricedVariant(m)).map(m => {
       const variant = findMatchingVariant(req.variant, m);
       const { total, details: calcDetails } = calculateCostForMarble(req, m, variant);
       return {
@@ -222,12 +224,13 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
         total,
         details: calcDetails
       };
-    }).sort((a, b) => a.total - b.total); // Sort by total cost so user sees budget options clearly
+    }).filter(item => item.variant && (item.variant.price ?? 0) > 0).sort((a, b) => a.total - b.total); // Sort by total cost so user sees budget options clearly
   }, [availableMarbles, req, isFixingMaterial]);
 
   const handleSwapMaterial = (targetMarble: Marble, calculatedTotal: number, calculatedDetails: any) => {
     const targetVariant = findMatchingVariant(req.variant, targetMarble);
-    if (!targetVariant) return;
+    // Zero-price guard: a material with no rate is Coming Soon — never swap to it.
+    if (!targetVariant || (targetVariant.price ?? 0) <= 0) return;
     
     updateRequirement(req.id, {
       marble: targetMarble,

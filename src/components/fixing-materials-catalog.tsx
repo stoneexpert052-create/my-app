@@ -209,6 +209,18 @@ export function FixingMaterialsCatalog({
 
   // Handle direct cart quantity changes
   const handleUpdateCartQuantity = (material: FixingMaterial, requestedQty: number) => {
+    // Zero-price guard: a tool/chemical with no rate is Coming Soon — it must
+    // never enter the quotation with a zero rate.
+    if (requestedQty > 0 && !(typeof material.price === 'number' && material.price > 0)) {
+      toast({
+        variant: 'destructive',
+        title: language === 'ur' ? 'کمنگ سون — اس چیز کی قیمت ابھی نہیں لگی' : 'Coming Soon — this item has no rate yet',
+        description: language === 'ur'
+          ? `${material.name} کی قیمت ابھی نہیں لگی، اس لیے اسے کوٹیشن میں شامل نہیں کیا جا سکتا۔`
+          : `${material.name} has no rate set yet, so it cannot be added to the quotation.`,
+      });
+      return;
+    }
     const existing = cartQuantities[material.id];
     if (requestedQty <= 0) {
       if (existing) {
@@ -458,6 +470,8 @@ export function FixingMaterialsCatalog({
           const cartItem = cartQuantities[material.id];
           const hasInCart = !!cartItem;
           const currentInputQty = quantities[material.id] ?? (cartItem?.qty || 1);
+          // Zero-price guard: no valid rate = Coming Soon, not selectable.
+          const hasValidPrice = typeof material.price === 'number' && material.price > 0;
 
           return (
             <motion.div 
@@ -552,9 +566,13 @@ export function FixingMaterialsCatalog({
                   {/* Pricing Indicator */}
                   <div className="flex items-baseline justify-between py-1 bg-muted/30 px-2.5 rounded-lg border border-border/40">
                     <span className="text-[11px] text-muted-foreground font-semibold uppercase">{language === 'ur' ? 'قیمت' : 'Price'}</span>
-                    <span className="text-base font-black text-foreground">
-                      PKR {material.price.toLocaleString()} <span className="text-xs font-normal text-muted-foreground">/ {material.unit}</span>
-                    </span>
+                    {hasValidPrice ? (
+                      <span className="text-base font-black text-foreground">
+                        PKR {material.price.toLocaleString()} <span className="text-xs font-normal text-muted-foreground">/ {material.unit}</span>
+                      </span>
+                    ) : (
+                      <span className="text-sm font-extrabold text-amber-600">Coming Soon • کمنگ سون</span>
+                    )}
                   </div>
 
                   {/* Quantity and Actions bar */}
@@ -566,6 +584,7 @@ export function FixingMaterialsCatalog({
                           variant="ghost" 
                           size="icon" 
                           className="h-8 w-8 rounded-lg hover:bg-muted shrink-0 text-foreground"
+                          disabled={!hasValidPrice}
                           onClick={() => {
                             const nextQty = Math.max(0, currentInputQty - 1);
                             setQuantities(prev => ({ ...prev, [material.id]: nextQty }));
@@ -581,6 +600,7 @@ export function FixingMaterialsCatalog({
                           type="number"
                           min="0"
                           value={currentInputQty === 0 ? '' : currentInputQty}
+                          disabled={!hasValidPrice}
                           onChange={(e) => {
                             const val = parseInt(e.target.value) || 0;
                             setQuantities(prev => ({ ...prev, [material.id]: val }));
@@ -596,6 +616,7 @@ export function FixingMaterialsCatalog({
                           variant="ghost" 
                           size="icon" 
                           className="h-8 w-8 rounded-lg hover:bg-muted shrink-0 text-foreground"
+                          disabled={!hasValidPrice}
                           onClick={() => {
                             const nextQty = currentInputQty + 1;
                             setQuantities(prev => ({ ...prev, [material.id]: nextQty }));
@@ -628,6 +649,7 @@ export function FixingMaterialsCatalog({
                           ? "bg-muted hover:bg-muted/80 text-foreground border border-border"
                           : "bg-blue-600 hover:bg-blue-700 text-white"
                       }`}
+                      disabled={!hasValidPrice}
                       onClick={() => {
                         const qtyToSet = currentInputQty > 0 ? currentInputQty : 1;
                         if (!hasInCart && currentInputQty <= 0) {
@@ -636,7 +658,9 @@ export function FixingMaterialsCatalog({
                         handleUpdateCartQuantity(material, qtyToSet);
                       }}
                     >
-                      {hasInCart ? (language === 'ur' ? 'مقدار تبدیل کریں' : 'Update Quantity') : tAddToCart}
+                      {!hasValidPrice
+                        ? (language === 'ur' ? 'کمنگ سون — قیمت ابھی نہیں لگی' : 'Coming Soon — no rate yet')
+                        : hasInCart ? (language === 'ur' ? 'مقدار تبدیل کریں' : 'Update Quantity') : tAddToCart}
                     </Button>
                   </div>
                 </div>

@@ -197,7 +197,7 @@ export const FixingMaterialCard = React.memo(function FixingMaterialCard({ mater
 
       <CardFooter className="p-4 pt-0">
         <Button asChild className="w-full font-bold text-sm h-11 group-hover:bg-primary group-hover:text-primary-foreground transition-all rounded-xl">
-          <Link href="/order/general-supplies-order" prefetch={false} className="flex items-center justify-center">
+          <Link href="/order/general-supplies-order?pickTools=1" prefetch={false} className="flex items-center justify-center">
             <Calculator className="mr-2 h-4 w-4" />
             Create Quotation
           </Link>

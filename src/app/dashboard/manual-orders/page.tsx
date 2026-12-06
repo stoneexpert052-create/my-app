@@ -69,12 +69,12 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import config from '@/lib/config.json';
 import {
-  CuttingOptimizerPro,
+  CuttingOptimizerSimple,
   type StockSlabConfig,
   type CutPartInput,
   type OptimizationSummary,
   type UnitType,
-} from '@/components/cutting-optimizer-pro';
+} from '@/components/cutting-optimizer-simple';
 
 interface ManualOrderLineItem {
   id: string;
@@ -498,14 +498,10 @@ export default function ManualOrdersPage() {
         </div>
       </div>
 
-      {/* SECTION 1: CUTTING OPTIMIZER — 3-STEP WIZARD (2026-12-01) */}
+      {/* SECTION 1: CUTTING OPTIMIZER — simple single-screen rebuild (2026-12-06) */}
       {activeTab === 'optimizer' && (
-        <CuttingOptimizerPro
+        <CuttingOptimizerSimple
           marbles={marbles}
-          wizardMode={true}
-          // Sir's spec (2026-12-05): ONE optimizer, three places — admin
-          // sees all stock here.
-          stockScope={{ mode: 'admin' }}
           onSendToManualOrder={handleSendCutPlanToOrder}
         />
       )}

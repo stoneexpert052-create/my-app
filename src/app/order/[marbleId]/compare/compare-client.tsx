@@ -23,6 +23,7 @@ import {
   getRecommendedCategoriesForRequirement,
   isFacadeItem
 } from '@/lib/calculator-categories';
+import { hasPricedVariant } from '@/lib/slab-width';
 
 export default function CompareClient({ marbleId: propMarbleId }: { marbleId?: string } = {}) {
   const router = useRouter();
@@ -123,6 +124,17 @@ export default function CompareClient({ marbleId: propMarbleId }: { marbleId?: s
     calculatedTotal: number,
     calculatedDetails: any
   ) => {
+    // Zero-price guard: a material with no rate is Coming Soon — never swap to it.
+    if (!targetVariant || (targetVariant.price ?? 0) <= 0) {
+      toast({
+        variant: 'destructive',
+        title: language === 'ur' ? 'کمنگ سون — اس مواد کی قیمت ابھی نہیں لگی' : 'Coming Soon — this material has no rate yet',
+        description: language === 'ur'
+          ? `${targetMarble.name} کی قیمت ابھی نہیں لگی، اس لیے اسے کوٹیشن میں شامل نہیں کیا جا سکتا۔`
+          : `${targetMarble.name} has no rate set yet, so it cannot be added to the quotation.`,
+      });
+      return;
+    }
     updateRequirement(reqId, {
       marble: targetMarble,
       marbleId: targetMarble.id,
@@ -219,8 +231,10 @@ export default function CompareClient({ marbleId: propMarbleId }: { marbleId?: s
                     new Set(allCompatibleMarbles.map(m => getMarbleCategory(m)))
                   ).filter(Boolean);
 
-                  // Calculate comparisons
+                  // Calculate comparisons (zero-price / Coming Soon materials
+                  // are never offered as a swap target)
                   const reqComparisons = displayedMarbles
+                    .filter(m => hasPricedVariant(m))
                     .map(m => {
                       const variant = findMatchingVariant(req.variant, m);
                       const { total, details: calcDetails } = calculateCostForMarble(req, m, variant);
@@ -231,7 +245,7 @@ export default function CompareClient({ marbleId: propMarbleId }: { marbleId?: s
                         details: calcDetails,
                       };
                     })
-                    .filter(item => item.variant && item.total > 0)
+                    .filter(item => item.variant && (item.variant.price ?? 0) > 0 && item.total > 0)
                     .sort((a, b) => a.total - b.total);
 
                   const isFacade = isFacadeItem(req);

@@ -9,6 +9,28 @@ import costsConfig from '@/lib/costs.json';
 const BROKEN_IMAGE_URL = 'https://images.unsplash.com/photo-1502005229762-fc1b2b812ca5';
 const VALID_IMAGE_URL = 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a';
 
+// Generic Unsplash stand-in photos that are NOT the product and must never
+// be shown as the product photo:
+// - photo-1600585154340-be6161a56a0c: a modern house exterior — the seed
+//   data used it as the fallback image for dozens of products, so the
+//   house flashed on every card while the live catalog was still loading.
+// - photo-1502005229762-fc1b2b812ca5: the older broken house photo.
+// - photo-1584622650111-993a426fbf0a: the bathroom photo this file used to
+//   replace the broken one — also a generic stand-in, not the stone.
+// While the live catalog is still loading, cards show the loading spinner
+// instead of these; once live data has settled they fall back to the
+// "Coming Soon" empty state, never to the stand-in photo.
+const SEED_PLACEHOLDER_IMAGE_IDS = [
+  '1600585154340-be6161a56a0c',
+  '1502005229762-fc1b2b812ca5',
+  '1584622650111-993a426fbf0a',
+];
+
+export function isSeedPlaceholderImageUrl(url?: string): boolean {
+  if (!url) return false;
+  return SEED_PLACEHOLDER_IMAGE_IDS.some((id) => url.includes(id));
+}
+
 export function cleanMarbleImageUrl(url?: string): string {
   if (url && (url.includes(BROKEN_IMAGE_URL) || url.includes('502005229762-fc1b2b812ca5'))) {
     return url

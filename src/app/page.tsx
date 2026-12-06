@@ -47,7 +47,7 @@ import config from '@/lib/config.json';
 import initialHomepageContent from '@/lib/homepage-content.json';
 import { RepresentativesSection } from '@/components/representatives-section';
 import { getHomepageContent, getMarbles, getFixingMaterials, getHomepageConfig, getServiceProviders, getPartnerCompanies, getDailyRates, getCatalogSource, subscribeToAppUpdates, deduplicateCategories, type PartnerCompany } from '@/lib/admin-actions';
-import { getBundledMarbles, getBundledFixingMaterials, getBundledServiceProviders, getClientInstantMarbles, getClientInstantFixingMaterials } from '@/lib/instant-catalog';
+import { getBundledMarbles, getBundledFixingMaterials, getBundledServiceProviders, getClientInstantMarbles, getClientInstantFixingMaterials, isSeedPlaceholderImageUrl } from '@/lib/instant-catalog';
 import { doc, getDoc } from 'firebase/firestore';
 import { useFirestore } from '@/firebase/provider';
 import { defaultDailyRates } from '@/lib/data';
@@ -1204,22 +1204,32 @@ export default function Home() {
                              }}
                              className="relative aspect-video w-full overflow-hidden rounded-xl group cursor-pointer border border-border/60 shadow-md"
                            >
-                             <Image
-                               src={item.imageUrl || `https://placehold.co/800x450?text=${encodeURIComponent(item.name)}`}
-                               alt={item.name}
-                               fill
-                               sizes="(max-width: 1024px) 100vw, 50vw"
-                               className="object-cover group-hover:scale-105 transition-transform duration-300"
-                               priority={idx === 0}
-                               loading={idx === 0 ? 'eager' : 'lazy'}
-                               decoding="async"
-                               onLoad={() => {
-                                 if (idx === 0) setHeroImgLoaded(true);
-                               }}
-                               onError={() => {
-                                 if (idx === 0) setHeroImgLoaded(true);
-                               }}
-                             />
+                             {/* The seed copy uses a generic house photo for
+                                 many products: while the live catalog is still
+                                 loading, show the spinner here instead of
+                                 that house photo. */}
+                             {isSeedPlaceholderImageUrl(item.imageUrl) && !liveReady ? (
+                               <div className="absolute inset-0 flex items-center justify-center bg-slate-950">
+                                 <LoadingSpinner size="lg" label="تصویر لوڈ ہو رہی ہے…" labelClassName="text-white/85" />
+                               </div>
+                             ) : (
+                               <Image
+                                 src={item.imageUrl || `https://placehold.co/800x450?text=${encodeURIComponent(item.name)}`}
+                                 alt={item.name}
+                                 fill
+                                 sizes="(max-width: 1024px) 100vw, 50vw"
+                                 className="object-cover group-hover:scale-105 transition-transform duration-300"
+                                 priority={idx === 0}
+                                 loading={idx === 0 ? 'eager' : 'lazy'}
+                                 decoding="async"
+                                 onLoad={() => {
+                                   if (idx === 0) setHeroImgLoaded(true);
+                                 }}
+                                 onError={() => {
+                                   if (idx === 0) setHeroImgLoaded(true);
+                                 }}
+                               />
+                             )}
                              {idx === 0 && !heroImgLoaded && (
                                <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-950/60 pointer-events-none">
                                  <LoadingSpinner size="lg" label="تصویر لوڈ ہو رہی ہے…" labelClassName="text-white/85" />
@@ -1519,6 +1529,7 @@ export default function Home() {
                                       <MarbleCard
                                         key={marble.id}
                                         marble={marble}
+                                        catalogReady={liveReady}
                                         onImageClick={handleImageClick}
                                         onDesignClick={(id) => {
                                           router.push(`/product-detail/${id}#product-calculators`);
@@ -1545,6 +1556,7 @@ export default function Home() {
                                                 <CarouselItem key={marble.id} className="pl-4 basis-full sm:basis-1/2 md:basis-1/3 lg:basis-1/4">
                                                     <MarbleCard
                                                         marble={marble}
+                                                        catalogReady={liveReady}
                                                         onImageClick={handleImageClick}
                                                         onDesignClick={(id) => {
                                                             router.push(`/product-detail/${id}#product-calculators`);
