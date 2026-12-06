@@ -99,6 +99,8 @@ interface ReqBill {
   labourRate: number | null;
   labourLabel: string;
   labourCost: number;
+  /** Full charge for this item on the bill: material + edge + extras + labour. */
+  total: number;
 }
 
 /** Fixing labour for a calculator type — top of Sir's quoted range, labelled with the range. */
@@ -120,7 +122,7 @@ function labourFor(type: string, netSqFt: number): { rate: number; label: string
   return null;
 }
 
-function buildReqBill(req: Requirement): ReqBill {
+export function buildReqBill(req: Requirement): ReqBill {
   const details: any = req.details || {};
   const marble: any = req.marble || {};
   const variant: any = req.variant || marble?.variants?.[0] || null;
@@ -199,11 +201,21 @@ function buildReqBill(req: Requirement): ReqBill {
     }
   } else if (req.type === 'kitchen') {
     const unit = details.selectedUnit || 'inches';
+    // Only the pieces the chosen layout actually uses are real pieces.
+    // The designer keeps default 96"x24" left/right pieces in state even
+    // for a straight counter, so listing all three printed two phantom
+    // 16 sqft rows while the calculator's own net area counted the top
+    // only — the rows summed to 54.50 against a 22.50 subtotal.
+    // Quotations saved before the layout field existed keep the old
+    // behaviour (list every sized piece).
+    const layout = details.layout as string | undefined;
+    const hasLeft = !layout || layout === 'l-shape-left' || layout === 'u-shape';
+    const hasRight = !layout || layout === 'l-shape-right' || layout === 'u-shape';
     const pieces: { label: string; l: any; w: any }[] = [
       { label: 'Kitchen Top', l: details.topPiece?.length, w: details.topPiece?.width },
-      { label: 'Left Piece', l: details.leftPiece?.length, w: details.leftPiece?.width },
-      { label: 'Right Piece', l: details.rightPiece?.length, w: details.rightPiece?.width },
     ];
+    if (hasLeft) pieces.push({ label: 'Left Piece', l: details.leftPiece?.length, w: details.leftPiece?.width });
+    if (hasRight) pieces.push({ label: 'Right Piece', l: details.rightPiece?.length, w: details.rightPiece?.width });
     for (const p of pieces) {
       if (num(p.l) > 0 && num(p.w) > 0) {
         const lIn = toInches(p.l, unit);
@@ -218,6 +230,26 @@ function buildReqBill(req: Requirement): ReqBill {
         });
       }
     }
+    // L/U shapes: the corner square belongs to both the top and the side
+    // piece in the drawing, so the calculator counts it once (net area).
+    // Show the shared corner as a deduction row so the table adds up to
+    // the net area exactly instead of overstating it.
+    const topWIn = toInches(details.topPiece?.width, unit);
+    const cornerDeduction = (sideW: any, sideL: any, sideLabel: string) => {
+      if (num(sideL) <= 0 || num(sideW) <= 0 || topWIn <= 0) return;
+      const overlap = (topWIn * toInches(sideW, unit)) / 144;
+      if (overlap <= 0) return;
+      rows.push({
+        description: `Less: shared corner — top × ${sideLabel} (counted once)`,
+        qty: '1',
+        dimensions: `${fmtDim(details.topPiece?.width)}" × ${fmtDim(sideW)}"`,
+        unitArea: -overlap,
+        totalArea: -overlap,
+        golaRft: null,
+      });
+    };
+    if (hasLeft) cornerDeduction(details.leftPiece?.width, details.leftPiece?.length, 'left');
+    if (hasRight) cornerDeduction(details.rightPiece?.width, details.rightPiece?.length, 'right');
     for (const isl of details.islands || []) {
       if (num(isl.length) > 0 && num(isl.width) > 0) {
         const lIn = toInches(isl.length, unit);
@@ -475,16 +507,34 @@ function buildReqBill(req: Requirement): ReqBill {
     grossSqFt = netSqFt;
   }
 
+  // The item's full charge on the bill — material + edge profiling +
+  // extras + fixing labour. This is the single number the Place Order
+  // total is built from, so the customer is charged exactly what the
+  // bill shows (delivery is added once, at the quotation level).
+  const total =
+    materialCost + edgeCost + extras.reduce((a, e) => a + e.amount, 0) + labourCost;
+
   return {
     req, materialName, imageUrl, variantLabel, rate, isFixedPrice, rows,
     netSqFt, wastagePct, wastageSqFt, grossSqFt, materialCost,
-    edgeRft, edgeCost, extras, labourRate, labourLabel, labourCost,
+    edgeRft, edgeCost, extras, labourRate, labourLabel, labourCost, total,
   };
 }
 
-export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((props, ref) => {
-  const { requirements = [], letterheadUrl, deliveryCost = 0 } = props;
+/** What one requirement actually costs on the bill (material + edge + extras + fixing labour, before delivery). */
+export function billTotalForRequirement(req: Requirement): number {
+  return buildReqBill(req).total;
+}
 
+/**
+ * SINGLE SOURCE OF TRUTH for what a quotation costs.
+ * The detailed bill and the Place Order total are both built from this —
+ * material + edge profiling + extras + fixing labour, plus one delivery
+ * charge. The calculators' stored req.total does NOT include fixing
+ * labour (labour is only computed here), which is why the bill used to
+ * show PKR 4,500 more than Place Order charged for the same quotation.
+ */
+export function calculateBillTotals(requirements: Requirement[], deliveryCost = 0) {
   const reqBills = requirements.map(buildReqBill);
 
   // Delivery — Sir's rule, on every calculator the same way:
@@ -504,6 +554,17 @@ export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((prop
   const extrasTotal = reqBills.reduce((a, b) => a + b.extras.reduce((x, e) => x + e.amount, 0), 0);
   const labourTotal = reqBills.reduce((a, b) => a + b.labourCost, 0);
   const grandTotal = materialTotal + edgeTotal + extrasTotal + labourTotal + delivery;
+
+  return { reqBills, materialTotal, edgeTotal, extrasTotal, labourTotal, delivery, trips, grandTotal };
+}
+
+export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((props, ref) => {
+  const { requirements = [], letterheadUrl, deliveryCost = 0 } = props;
+
+  // Same totals the Place Order button charges — one calculation, both surfaces.
+  const { reqBills, delivery, trips, grandTotal } = calculateBillTotals(requirements, deliveryCost);
+  const perTrip = (costsJson as any).deliveryCostPerTrip ?? 6000;
+  const sqftPerTrip = (costsJson as any).sqftPerDeliveryTrip ?? 200;
 
   const materialNames = Array.from(new Set(reqBills.map((b) => b.materialName))).join(' • ');
   const scopeOfWork = Array.from(

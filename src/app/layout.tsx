@@ -234,15 +234,15 @@ export default function RootLayout({
                 openingHoursSpecification: {
                   '@type': 'OpeningHoursSpecification',
                   dayOfWeek: [
+                    'Sunday',
                     'Monday',
                     'Tuesday',
                     'Wednesday',
                     'Thursday',
-                    'Friday',
                     'Saturday',
                   ],
-                  opens: '09:00',
-                  closes: '20:00',
+                  opens: '08:30',
+                  closes: '17:00',
                 },
                 areaServed: [
                   'Islamabad',

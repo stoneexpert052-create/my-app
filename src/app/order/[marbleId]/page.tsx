@@ -57,7 +57,7 @@ import { cn } from '@/lib/utils';
 import RequirementCard, { findMatchingVariant, calculateCostForMarble } from '@/components/requirement-card';
 import { filterMarblesForRequirement } from '@/lib/calculator-categories';
 import { hasPricedVariant, getPricedVariant } from '@/lib/slab-width';
-import { StoneExpertBill } from '@/components/stone-expert-bill';
+import { StoneExpertBill, calculateBillTotals } from '@/components/stone-expert-bill';
 import {
   CalculatorVoiceGuide,
   type GuidedCalculatorType,
@@ -574,9 +574,12 @@ export default function OrderPage() {
   const [quotationNumber, setQuotationNumber] = useState('');
   const [currentDate, setCurrentDate] = useState('');
   
+  // Place Order charges exactly what the detailed bill shows: the bill's
+  // own calculation (material + edge + extras + fixing labour + delivery).
+  // The calculators' stored req.total leaves fixing labour out, so summing
+  // it charged PKR 4,500 less than the bill on the same quotation.
   const grandTotal = useMemo(() => {
-    const itemsTotal = requirements.reduce((acc, req) => acc + (req.total || 0), 0);
-    return itemsTotal + deliveryCost;
+    return Math.round(calculateBillTotals(requirements, deliveryCost).grandTotal);
   }, [requirements, deliveryCost]);
 
 
@@ -959,7 +962,9 @@ export default function OrderPage() {
     setIsPlacingOrder(true);
     const existingOrderId = searchParams.get('orderId');
     const itemsTotal = requirements.reduce((acc, req) => acc + (req.total || 0), 0);
-    const finalTotal = itemsTotal + deliveryCost;
+    // Charge exactly what the bill shows — same calculation, labour included.
+    const billTotals = calculateBillTotals(requirements, deliveryCost);
+    const finalTotal = Math.round(billTotals.grandTotal);
 
     const orderData: Omit<Order, 'id' | 'date'> & { id?: string, userId?: string } = {
       id: existingOrderId || undefined,
@@ -985,7 +990,7 @@ export default function OrderPage() {
       
       const businessPhone = config.businessWhatsAppNumber;
       if (businessPhone) {
-        const itemsSummary = requirements.map(r => `* ${r.name}: PKR ${r.total.toLocaleString()}`).join('\n');
+        const itemsSummary = billTotals.reqBills.map(b => `* ${b.req.name}: PKR ${Math.round(b.total).toLocaleString()}`).join('\n');
         const orderMessage = `*السلام علیکم!*\n\n*سٹون ایکسپرٹ ویب سائٹ پر ایک نیا آرڈر بُک کیا گیا ہے!*\n\n*آرڈر آئی ڈی:* ${result.order.id}\n*کسٹمر کا نام:* ${customerInfo.name}\n*فون نمبر:* ${customerInfo.phone || 'N/A'}\n*ٹوٹل رقم:* PKR ${finalTotal.toLocaleString()}\n\n*تفصیلات:*\n${itemsSummary}\n\nبراہ کرم اس آرڈر کی تصدیق فرمائیں۔ شکریہ!\n*سٹون ایکسپرٹ، جی ٹی روڈ راولپنڈی*`;
         const whatsappUrl = `https://wa.me/${businessPhone}?text=${encodeURIComponent(orderMessage)}`;
         
@@ -1016,7 +1021,8 @@ export default function OrderPage() {
     const data = lastPlacedOrder;
     const businessPhone = config.businessWhatsAppNumber;
     
-    const itemsSummary = data.calculationDetails?.requirements.map(r => `* ${r.name}: PKR ${r.total.toLocaleString()}`).join('\n');
+    const shareBillTotals = calculateBillTotals(data.calculationDetails?.requirements || [], 0);
+    const itemsSummary = shareBillTotals.reqBills.map(b => `* ${b.req.name}: PKR ${Math.round(b.total).toLocaleString()}`).join('\n');
     const message = `*السلام علیکم!*\n\n*کوٹیشن برائے ${data.customerName}*\n\n*آرڈر آئی ڈی:* ${data.id}\n\n*آئٹمز:*\n${itemsSummary}\n\n*ٹوٹل رقم:* PKR ${data.totalPrice.toLocaleString()}\n\nسٹون ایکسپرٹ کے ساتھ تعاون کرنے کا شکریہ!\n*سٹون ایکسپرٹ*`;
     
     // Check if we should send to business or just let admin forward it

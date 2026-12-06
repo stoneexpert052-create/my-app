@@ -9,6 +9,7 @@ import { Pencil, Trash2, RefreshCw, Scale, Globe, Briefcase } from 'lucide-react
 import type { Requirement, Marble, MarbleVariant } from '@/lib/types';
 import { requirementConfig } from '@/lib/requirements-config';
 import { edgeProfiles } from './order-form';
+import { billTotalForRequirement } from './stone-expert-bill';
 import { Input } from './ui/input';
 import { useCalculation } from '@/context/calculation-context';
 import { useLanguage } from '@/context/language-context';
@@ -193,6 +194,10 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
   const [isComparing, setIsComparing] = useState(false);
   
   const details = req.details || {};
+  // What this item actually costs on the bill (material + edge + extras +
+  // fixing labour). The calculator's stored req.total leaves fixing labour
+  // out, so the card used to show less than the bill charges for the item.
+  const itemBillTotal = useMemo(() => billTotalForRequirement(req), [req]);
   const isFixingMaterial = req.type === 'fixing_material';
   const isPerPiece = details.isPerPiece === true;
 
@@ -335,7 +340,7 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
                 </div>
                 <div className="flex justify-between items-center text-lg font-bold text-foreground">
                   <span>Total:</span>
-                  <span className="text-foreground ml-2 font-bold">PKR <span className="text-blue-600 font-extrabold">{req.total.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
+                  <span className="text-foreground ml-2 font-bold">PKR <span className="text-blue-600 font-extrabold">{itemBillTotal.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
                 </div>
               </div>
             </div>
@@ -459,7 +464,7 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
                       {(details.totalUsedAreaSqFt || 0).toFixed(2)} sq.ft Net Pieces)
                     </span>
                     <span className="font-semibold text-foreground">
-                      PKR <span className="text-blue-600 font-bold">{req.total.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                      PKR <span className="text-blue-600 font-bold">{itemBillTotal.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
                     </span>
                   </div>
                 </div>
@@ -533,7 +538,7 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
               <Separator />
               <div className="flex justify-between items-center text-base sm:text-lg font-bold pt-1 text-foreground">
                 <span>{language === 'ur' ? 'کل رقم:' : 'Total for this item:'}</span>
-                <span className="text-foreground font-bold">PKR <span className="text-blue-600 font-extrabold text-xl">{req.total.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
+                <span className="text-foreground font-bold">PKR <span className="text-blue-600 font-extrabold text-xl">{itemBillTotal.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
               </div>
             </div>
           )}
