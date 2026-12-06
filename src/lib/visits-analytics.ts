@@ -19,6 +19,7 @@ export interface VisitLog {
   path: string; // page that was opened, e.g. /product-detail/xyz
   city: string; // approximate city, or "Unknown"
   country: string; // country, or "Unknown"
+  region?: string; // approximate region/province, e.g. Punjab (may be missing on old rows)
   device: 'mobile' | 'computer';
   timestamp: string; // ISO string
 }
@@ -55,7 +56,7 @@ export interface VisitStats {
   todayPageViews: number;
   rangePageViews: number;
   topPages: Array<{ path: string; views: number }>;
-  topCities: Array<{ city: string; country: string; visits: number }>;
+  topCities: Array<{ city: string; country: string; region: string; visits: number }>;
 }
 
 // ------------------------------------------------------------------
@@ -88,6 +89,7 @@ export async function logVisit(visit: {
   path: string;
   city: string;
   country: string;
+  region?: string;
   device: 'mobile' | 'computer';
 }): Promise<void> {
   const db = getDb();
@@ -98,6 +100,7 @@ export async function logVisit(visit: {
       path: visit.path || '/',
       city: visit.city || 'Unknown',
       country: visit.country || 'Unknown',
+      region: visit.region || '',
       device: visit.device,
       timestamp: new Date().toISOString(),
     });
@@ -273,12 +276,13 @@ export function buildVisitStats(
     views: p.views,
   }));
 
-  const topCities = countBy(rangeList, (v) => `${v.city || 'Unknown'}|||${v.country || 'Unknown'}`).map(
-    (c) => {
-      const [city, country] = c.key.split('|||');
-      return { city, country, visits: c.views };
-    },
-  );
+  const topCities = countBy(
+    rangeList,
+    (v) => `${v.city || 'Unknown'}|||${v.region || ''}|||${v.country || 'Unknown'}`,
+  ).map((c) => {
+    const [city, region, country] = c.key.split('|||');
+    return { city, region: region || '', country, visits: c.views };
+  });
 
   return {
     todayVisitors: uniqueSessions(todayList),

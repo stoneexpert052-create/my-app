@@ -286,7 +286,11 @@ export default function VisitorsAnalyticsPage() {
                       </span>
                       <span className="font-semibold text-sm truncate">
                         {c.city}
-                        <span className="text-muted-foreground font-normal"> — {c.country}</span>
+                        <span className="text-muted-foreground font-normal">
+                          {' — '}
+                          {c.region ? `${c.region}, ` : ''}
+                          {c.country}
+                        </span>
                       </span>
                     </div>
                     <Badge variant="outline" className="shrink-0 font-bold">
