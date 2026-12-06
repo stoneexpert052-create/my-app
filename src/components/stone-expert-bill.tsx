@@ -4,7 +4,6 @@ import React from 'react';
 import type { Requirement } from '@/lib/types';
 import { edgeProfiles } from './order-form';
 import { PrintLayout } from './PrintLayout';
-import Image from 'next/image';
 import { OrderQrCode } from './order-qrcode';
 import costsJson from '@/lib/costs.json';
 
@@ -52,6 +51,61 @@ const PKR = (n: number) =>
 const num = (v: any) => {
   const n = parseFloat(String(v ?? ''));
   return isNaN(n) ? 0 : n;
+};
+
+/**
+ * A4 PRINT RULES — the bill must print exactly as it looks on screen.
+ * There was no print CSS at all, so on A4 the product photo was cut in
+ * half across the page break and sections split mid-way. Every block
+ * below is kept whole: if it does not fit on the current page, the
+ * whole block moves to the next one. Chrome ignores break-inside: avoid
+ * only when a block is taller than one page, so a long measurement
+ * table still flows — its rows never split and its header repeats.
+ */
+const PRINT_CSS = `
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  .stone-expert-bill {
+    color: #000;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .stone-expert-bill .bill-block,
+  .stone-expert-bill .bill-photo-item,
+  .stone-expert-bill table,
+  .stone-expert-bill tr,
+  .stone-expert-bill img {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .stone-expert-bill thead {
+    display: table-header-group;
+  }
+  .stone-expert-bill h2 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .stone-expert-bill img {
+    max-width: 100%;
+  }
+}
+`;
+
+/**
+ * Absolute URL for the product photo. next/image renders a lazy-loaded
+ * srcset image that does not survive the print render — in the
+ * downloaded bill PDF (Q-285711) the photo area came out blank. A plain
+ * <img> with the absolute URL is already loaded on screen, so it prints
+ * from the browser cache instead of disappearing.
+ */
+const absoluteImageUrl = (u: string) => {
+  if (!u) return u;
+  if (/^https?:\/\//i.test(u)) return u;
+  if (typeof window !== 'undefined' && u.startsWith('/')) return `${window.location.origin}${u}`;
+  return u;
 };
 
 /** Convert a stored length/width value to inches, by the unit it was stored in. */
@@ -597,7 +651,8 @@ export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((prop
 
   if (requirements.length === 0) {
     return (
-      <div ref={ref} className="print-page" data-print-page>
+      <div ref={ref} className="print-page stone-expert-bill" data-print-page>
+        <style>{PRINT_CSS}</style>
         <PrintLayout letterheadUrl={letterheadUrl}>
           <p className="text-center">No items found for this bill.</p>
         </PrintLayout>
@@ -608,11 +663,12 @@ export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((prop
   let rowNo = 0;
 
   return (
-    <div ref={ref} className="print-page" data-print-page>
+    <div ref={ref} className="print-page stone-expert-bill" data-print-page>
+      <style>{PRINT_CSS}</style>
       <PrintLayout letterheadUrl={letterheadUrl}>
         <div className="flex flex-col min-h-full text-gray-900">
           {/* ===== Header — as on Sir's bill ===== */}
-          <header>
+          <header className="bill-block">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h1 className="text-3xl font-extrabold tracking-wide">STONE EXPERT</h1>
@@ -660,11 +716,11 @@ export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((prop
           </header>
 
           {/* ===== Material photo, sizes below it ===== */}
-          <div className="mt-4 flex flex-wrap gap-4">
+          <div className="mt-4 flex flex-wrap gap-4 bill-block bill-photo-block">
             {reqBills.map((b) => (
-              <div key={b.req.id} className="w-40">
+              <div key={b.req.id} className="w-40 bill-photo-item">
                 {b.imageUrl ? (
-                  <Image src={b.imageUrl} alt={b.materialName} width={160} height={120} referrerPolicy="no-referrer" className="rounded-md object-cover w-40 h-28" />
+                  <img src={absoluteImageUrl(b.imageUrl)} alt={b.materialName} width={160} height={120} referrerPolicy="no-referrer" className="rounded-md object-cover w-40 h-28" />
                 ) : (
                   <div className="w-40 h-28 rounded-md bg-slate-900 border border-amber-500/30 flex items-center justify-center text-[10px] font-bold text-amber-300 text-center px-2">
                     Coming Soon
@@ -683,7 +739,7 @@ export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((prop
           </div>
 
           {/* ===== Section 1 — Itemized measurement breakdown ===== */}
-          <main className="mt-5">
+          <main className="mt-5 bill-block">
             <h2 className="text-sm font-bold uppercase tracking-wide border-b-2 border-black pb-1">
               Section 1 — Itemized Measurement Breakdown
             </h2>
@@ -734,7 +790,7 @@ export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((prop
           </main>
 
           {/* ===== Section 2 — Commercial & financial costing summary ===== */}
-          <section className="mt-5">
+          <section className="mt-5 bill-block">
             <h2 className="text-sm font-bold uppercase tracking-wide border-b-2 border-black pb-1">
               Section 2 — Commercial &amp; Financial Costing Summary
             </h2>
@@ -806,7 +862,7 @@ export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((prop
                     {PKR(delivery)}
                   </td>
                 </tr>
-                <tr className="border-t-2 border-gray-400">
+                <tr className="border-t-2 border-gray-400 bill-total-row">
                   <td className="pt-2 font-bold uppercase tracking-wider text-sm" colSpan={2}>Grand Total:</td>
                   <td className="pt-2 font-bold text-xl text-right text-blue-600">{PKR(grandTotal)}</td>
                 </tr>
@@ -816,6 +872,7 @@ export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((prop
 
           {/* ===== Payment schedule + terms + bank ===== */}
           <section className="mt-5 text-xs">
+            <div className="bill-block">
             <h2 className="text-sm font-bold uppercase tracking-wide border-b-2 border-black pb-1">Payment Schedule</h2>
             <table className="w-full mt-2">
               <tbody>
@@ -833,22 +890,27 @@ export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((prop
                 </tr>
               </tbody>
             </table>
+            </div>
 
+            <div className="bill-block">
             <h2 className="text-sm font-bold uppercase tracking-wide border-b-2 border-black pb-1 mt-4">Terms &amp; Conditions</h2>
             <ul className="list-disc pl-5 mt-2 space-y-1 text-gray-700">
               <li>Fixing scope is labour only. Bonding &amp; civil materials (Cement, Sand, Epoxy Glue, Dowel Pins / Clips) must be provided by the client.</li>
               <li>Jurisdiction &amp; territory strictly Rawalpindi &amp; Islamabad. Outside destinations carry extra transit / mobilization charges.</li>
               <li>This quotation is valid for 7 days. Prices are subject to change.</li>
             </ul>
+            </div>
 
+            <div className="bill-block">
             <h2 className="text-sm font-bold uppercase tracking-wide border-b-2 border-black pb-1 mt-4">Bank Details</h2>
             <p className="mt-2">Account Title: <strong>FIDA HUSSAIN</strong></p>
             <p>Account Number: <strong>354044</strong></p>
             <p>Bank: <strong>JS BANK</strong></p>
             <p>Contact / WhatsApp: <strong>03003634052</strong></p>
+            </div>
           </section>
 
-          <footer className="mt-6 pt-4 border-t border-gray-300">
+          <footer className="mt-6 pt-4 border-t border-gray-300 bill-block">
             <div className="flex items-end justify-between gap-6 text-xs">
               <div>
                 <p className="font-bold">Prepared By: Stone Expert</p>
