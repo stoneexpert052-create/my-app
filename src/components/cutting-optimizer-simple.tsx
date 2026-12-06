@@ -14,8 +14,10 @@
  *   CENTER — ~52%: one stationary dual-mode diagram canvas. The frame never
  *            resizes or disappears when the category or sizes change.
  *            Photo mode maps the real slab photo onto the exact inch size;
- *            AutoCAD mode shows a clean blueprint with dimension lines, kerf
- *            allowances and piece IDs.
+ *            AutoCAD mode is classic AutoCAD model space — BLACK screen
+ *            (#0a0a0a) with WHITE lines, dimensions and piece IDs, faint
+ *            dark-grey grid — and it is the DEFAULT view (Sir's rule, 2026-12-06:
+ *            the screen must look like AutoCAD: black screen, white lines).
  *   RIGHT  — ~30%: context-aware measurements + billing. ONLY the fields
  *            change with the category; the outer layout never moves.
  *
@@ -508,7 +510,7 @@ function buildDxf(rects: Array<{ x: number; y: number; w: number; l: number; lab
 export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: SimpleOptimizerProps) {
   // --- Header state: locked steps + view mode + kerf/trim ------------------
   const [step, setStep] = useState(1);
-  const [viewMode, setViewMode] = useState<ViewMode>('photo');
+  const [viewMode, setViewMode] = useState<ViewMode>('cad');
   const [kerfIn, setKerfIn] = useState(0.2);
   const [edgeTrimIn, setEdgeTrimIn] = useState(0.5);
 
@@ -1119,7 +1121,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
               onClick={() => setViewMode('cad')}
               className={`rounded-lg px-3 py-2 text-xs font-extrabold ${viewMode === 'cad' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
             >
-              📐 آٹو کیڈ بلیو پرنٹ
+              📐 آٹو کیڈ (کالی سکرین)
             </button>
           </span>
         </div>
@@ -1412,7 +1414,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                 {selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot; · کٹی سلیب: {bill.slabsUsed} · بچی سلیب: {bill.slabsLeft} · پیس: {totalPiecesCount}
               </span>
               <span className="block text-[11px] text-[#5c6058]">
-                {viewMode === 'photo' ? 'اصلی ماربل تصویر والا منظر' : 'آٹو کیڈ بلیو پرنٹ والا منظر'} · زوم: {Math.round(zoom * 100)}٪
+                {viewMode === 'photo' ? 'اصلی ماربل تصویر والا منظر' : 'آٹو کیڈ والا منظر (کالی سکرین، سفید لائنیں)'} · زوم: {Math.round(zoom * 100)}٪
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-1">
@@ -1551,23 +1553,23 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
           )}
 
           {/* LOCKED CANVAS — fixed height, never resizes with content */}
-          <div className="mt-2 h-[540px] overflow-auto rounded-[12px] border-[1.5px] border-[#c9c4b8] bg-[#f7f5f0]">
+          <div className={`mt-2 h-[540px] overflow-auto rounded-[12px] border-[1.5px] ${viewMode === 'cad' ? 'border-[#333] bg-[#0a0a0a]' : 'border-[#c9c4b8] bg-[#f7f5f0]'}`}>
             <div ref={svgWrapRef} style={{ transform: `scale(${zoom})`, transformOrigin: 'top right' }}>
               {packed.slabs.length === 0 && (
-                <div className="m-3 rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-4 text-sm text-[#5c6058]">
+                <div className={`m-3 rounded-[12px] border-[1.5px] p-4 text-sm ${viewMode === 'cad' ? 'border-[#444] bg-[#111] text-[#e5e5e5]' : 'border-[#d8d4c9] bg-white text-[#5c6058]'}`}>
                   ابھی کوئی پیس نہیں ہے — دائیں پینل سے ناپ لکھ کر پیس بنائیں، ڈایاگرام یہیں بنے گا۔
                 </div>
               )}
               {packed.slabs.map((slab, si) => (
-                <div key={si} className="m-3 rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-2">
-                  <div className="mb-1 text-sm font-bold text-[#5f7a8a]">
+                <div key={si} className={`m-3 rounded-[12px] border-[1.5px] p-2 ${viewMode === 'cad' ? 'border-[#444] bg-[#0a0a0a]' : 'border-[#d8d4c9] bg-white'}`}>
+                  <div className={`mb-1 text-sm font-bold ${viewMode === 'cad' ? 'text-white' : 'text-[#5f7a8a]'}`}>
                     سلیب {si + 1} — {selectedLot.materialName} ({selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot;)
-                    {viewMode === 'cad' ? ' · آٹو کیڈ بلیو پرنٹ' : ' · اصلی تصویر'}
+                    {viewMode === 'cad' ? ' · آٹو کیڈ (کالی سکرین، سفید لائنیں)' : ' · اصلی تصویر'}
                   </div>
                   <svg
                     viewBox={viewMode === 'cad' ? `-16 -16 ${selectedLot.widthIn + 32} ${selectedLot.lengthIn + 32}` : `0 0 ${selectedLot.widthIn} ${selectedLot.lengthIn}`}
-                    className="w-full rounded-[10px] border border-[#c9c4b8]"
-                    style={{ maxHeight: 460, background: viewMode === 'cad' ? '#ffffff' : '#f7f5f0' }}
+                    className={`w-full rounded-[10px] border ${viewMode === 'cad' ? 'border-[#333]' : 'border-[#c9c4b8]'}`}
+                    style={{ maxHeight: 460, background: viewMode === 'cad' ? '#0a0a0a' : '#f7f5f0' }}
                     role="img"
                     aria-label={`سلیب ${si + 1} کٹنگ ڈایاگرام`}
                   >
@@ -1576,25 +1578,25 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                         <image href={activeSlabPhoto} x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} preserveAspectRatio="none" />
                       </pattern>
                       <pattern id={`grid-${si}`} width={12} height={12} patternUnits="userSpaceOnUse">
-                        <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#dbeafe" strokeWidth={0.4} />
+                        <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#262626" strokeWidth={0.4} />
                       </pattern>
                     </defs>
                     {viewMode === 'cad' ? (
                       <g>
-                        <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill={`url(#grid-${si})`} stroke="#1e40af" strokeWidth={1.5} />
+                        <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill={`url(#grid-${si})`} stroke="#ffffff" strokeWidth={1.5} />
                         {/* Dimension lines */}
-                        <line x1={0} y1={-8} x2={selectedLot.widthIn} y2={-8} stroke="#1e40af" strokeWidth={0.7} />
-                        <line x1={0} y1={-11} x2={0} y2={-5} stroke="#1e40af" strokeWidth={0.7} />
-                        <line x1={selectedLot.widthIn} y1={-11} x2={selectedLot.widthIn} y2={-5} stroke="#1e40af" strokeWidth={0.7} />
-                        <text x={selectedLot.widthIn / 2} y={-10} textAnchor="middle" fill="#1e40af" fontSize={4} fontWeight="bold">
+                        <line x1={0} y1={-8} x2={selectedLot.widthIn} y2={-8} stroke="#ffffff" strokeWidth={0.7} />
+                        <line x1={0} y1={-11} x2={0} y2={-5} stroke="#ffffff" strokeWidth={0.7} />
+                        <line x1={selectedLot.widthIn} y1={-11} x2={selectedLot.widthIn} y2={-5} stroke="#ffffff" strokeWidth={0.7} />
+                        <text x={selectedLot.widthIn / 2} y={-10} textAnchor="middle" fill="#ffffff" fontSize={4} fontWeight="bold">
                           {selectedLot.widthIn}&quot;
                         </text>
-                        <line x1={-8} y1={0} x2={-8} y2={selectedLot.lengthIn} stroke="#1e40af" strokeWidth={0.7} />
-                        <text x={-10} y={selectedLot.lengthIn / 2} textAnchor="middle" fill="#1e40af" fontSize={4} fontWeight="bold"
+                        <line x1={-8} y1={0} x2={-8} y2={selectedLot.lengthIn} stroke="#ffffff" strokeWidth={0.7} />
+                        <text x={-10} y={selectedLot.lengthIn / 2} textAnchor="middle" fill="#ffffff" fontSize={4} fontWeight="bold"
                           transform={`rotate(-90 -10 ${selectedLot.lengthIn / 2})`}>
                           {selectedLot.lengthIn}&quot;
                         </text>
-                        <text x={2} y={-13} fill="#1e40af" fontSize={3.2} fontWeight="bold">KERF {kerfIn}&quot; · TRIM {edgeTrimIn}&quot;</text>
+                        <text x={2} y={-13} fill="#ffffff" fontSize={3.2} fontWeight="bold">KERF {kerfIn}&quot; · TRIM {edgeTrimIn}&quot;</text>
                       </g>
                     ) : (
                       <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill={`url(#slabTex-${si})`} />
@@ -1607,18 +1609,18 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder }: Si
                           <g key={pi}>
                             {isCircle ? (
                               <circle cx={pl.xIn + pl.wIn / 2} cy={pl.yIn + pl.lIn / 2} r={Math.min(pl.wIn, pl.lIn) / 2}
-                                fill="#eff6ff" stroke="#1e40af" strokeWidth={1} strokeDasharray={pl.pairId > 0 ? '0' : '3 2'} />
+                                fill={pl.pairId > 0 ? 'rgba(255,255,255,0.08)' : 'none'} stroke="#ffffff" strokeWidth={1} strokeDasharray={pl.pairId > 0 ? '0' : '3 2'} />
                             ) : (
                               <rect x={pl.xIn} y={pl.yIn} width={pl.wIn} height={pl.lIn}
-                                fill="#eff6ff" stroke={pl.pairId > 0 ? '#b8860b' : '#1e40af'} strokeWidth={pl.pairId > 0 ? 1.4 : 0.8}
+                                fill={pl.pairId > 0 ? 'rgba(255,255,255,0.08)' : 'none'} stroke="#ffffff" strokeWidth={pl.pairId > 0 ? 1.4 : 0.8}
                                 strokeDasharray={pl.pairId > 0 ? '0' : '3 2'} />
                             )}
                             <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2 - 1.5} textAnchor="middle" dominantBaseline="middle"
-                              fill="#1e40af" fontSize={Math.max(3, Math.min(5, pl.wIn / 6))} fontWeight="bold">
+                              fill="#ffffff" fontSize={Math.max(3, Math.min(5, pl.wIn / 6))} fontWeight="bold">
                               P{pi + 1} {pl.piece.label}
                             </text>
                             <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2 + 3.5} textAnchor="middle" dominantBaseline="middle"
-                              fill="#1e40af" fontSize={Math.max(2.6, Math.min(4, pl.wIn / 7))}>
+                              fill="#ffffff" fontSize={Math.max(2.6, Math.min(4, pl.wIn / 7))}>
                               {Math.round(pl.lIn)}×{Math.round(pl.wIn)}&quot;
                             </text>
                           </g>
