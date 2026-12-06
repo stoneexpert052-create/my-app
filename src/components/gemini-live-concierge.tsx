@@ -267,6 +267,71 @@ async function requestMicrophoneStream(
 
 const HIDDEN_PREFIXES = ['/dashboard', '/admin', '/representative', '/supplier'];
 
+// GUIDE CHARACTER WALKTHROUGH: after a voice fill lands, the approved
+// female cartoon guide walks the customer through the steps that were
+// just filled, in order — size fields, then edges/backsplash, then Save,
+// which she presses in front of the customer. She points at the same
+// [data-guide-step] regions and amber ring the calculator voice guide
+// uses (Save is found by its label, so it works in every calculator,
+// including the simple one where Save sits outside the regions). Only
+// for calculators that carry those regions. Timers are cleared if a new
+// fill arrives, so a second fill never stacks two walkthroughs.
+interface GuideWalkStep {
+  stepId: string;
+  captionUr: string;
+  press?: boolean;
+}
+
+const GUIDE_WALK_TIMERS: number[] = [];
+
+function scheduleVoiceGuideWalkthrough(
+  calcType: string,
+  filled: { size: boolean; edges: boolean }
+) {
+  if (typeof window === 'undefined') return;
+  if (
+    calcType !== 'kitchen' &&
+    calcType !== 'vanity' &&
+    calcType !== 'stairs' &&
+    calcType !== 'simple'
+  )
+    return;
+  GUIDE_WALK_TIMERS.forEach((t) => window.clearTimeout(t));
+  GUIDE_WALK_TIMERS.length = 0;
+  const steps: GuideWalkStep[] = [];
+  // Simple calculator keeps its size in step 3 (step 2 is the unit row);
+  // kitchen / vanity / stairs keep it in step 2.
+  if (filled.size) {
+    steps.push({
+      stepId: calcType === 'simple' ? '3' : '2',
+      captionUr: 'یہ آپ کی لمبائی اور چوڑائی ہے — یہاں لکھی ہے، یہ آپ کی ضرورت ہے',
+    });
+  }
+  if (filled.edges) {
+    steps.push({
+      stepId: '3',
+      captionUr: 'یہ آپ کی ایج اور بیک سپلیش ہے — یہاں لگی ہے',
+    });
+  }
+  steps.push({
+    stepId: 'save',
+    captionUr: 'یہ سیو بٹن ہے — میں نے یہ بٹن دبایا، آپ کا بل تیار ہے',
+    press: true,
+  });
+  // The calculator remounts on the voice fill (~350ms) and the dialog may
+  // still be opening, so start after a beat and space the steps so each
+  // caption can be read.
+  steps.forEach((step, i) => {
+    GUIDE_WALK_TIMERS.push(
+      window.setTimeout(() => {
+        window.dispatchEvent(
+          new CustomEvent('stone-expert:guide-step', { detail: step })
+        );
+      }, 1100 + i * 3000)
+    );
+  });
+}
+
 // Scroll a navigation target into view and highlight it briefly (same amber
 // ring the calculator voice guide uses), retrying while the page is still
 // rendering. Needed because home-page category rows use
@@ -1724,6 +1789,15 @@ export function GeminiLiveConcierge() {
           (sum, r) => sum + (r.id === req.id ? total : Number(r.total || 0)),
           0
         );
+        // Guide character walks the customer through what was just filled
+        // and presses Save in front of them, so the bill appears.
+        scheduleVoiceGuideWalkthrough(calcType, {
+          size:
+            lengthFt !== undefined ||
+            widthFt !== undefined ||
+            steps !== undefined,
+          edges: sides.length > 0 || !!backsplash,
+        });
         return {
           ok: true,
           calculator: calcType,
