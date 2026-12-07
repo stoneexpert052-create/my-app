@@ -149,6 +149,43 @@ interface SimpleOptimizerProps {
 const STOCK_STORAGE_KEY = 'stone-expert-simple-stock-v1';
 const SLAB_PHOTOS_KEY = 'stone-expert-simple-slab-photos-v1';
 
+// REAL PHOTOS ONLY (2026-12-07): the old default Ziarat photo was a
+// blank 904-byte off-white swatch (/images/snow-white-*.jpeg) and the
+// fallback /images/ziarat_white_slab.png does not exist at all — that is
+// why the side pictures looked odd. Those URLs are treated as "no photo"
+// below. A lot with no photo uses the real product photo from the app
+// catalogue (marbles prop, matched by name) when there is one; otherwise
+// it shows a plain realistic white-marble swatch (light veins on white),
+// never a wrong-marble photo.
+const BLANK_PHOTO_URLS = new Set([
+  '/images/snow-white-1761489249888.jpeg',
+  '/images/ziarat_white_slab.png',
+]);
+
+// A small realistic white-marble swatch (SVG veins on white) for slabs
+// with no real photo. Used as a data URI in <img> tags and as an SVG
+// pattern fill in the slab canvas — light, no fake photo claimed.
+const WHITE_MARBLE_SWATCH_SVG =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="#f4f2ee"/><path d="M-10 60 C 60 40, 120 90, 250 50" stroke="#cfc9bd" stroke-width="3" fill="none" opacity="0.7"/><path d="M-10 130 C 70 150, 150 110, 250 140" stroke="#ddd7ca" stroke-width="5" fill="none" opacity="0.8"/><path d="M-10 200 C 80 180, 160 220, 250 190" stroke="#c9c2b2" stroke-width="2" fill="none" opacity="0.6"/><path d="M40 -10 C 60 80, 30 160, 70 250" stroke="#d8d2c4" stroke-width="2" fill="none" opacity="0.6"/><path d="M180 -10 C 160 90, 200 150, 170 250" stroke="#cfc9bd" stroke-width="3" fill="none" opacity="0.5"/></svg>`
+  );
+
+function resolveLotPhoto(
+  lot: SimpleStockLot,
+  marbles: Marble[],
+): string | null {
+  if (lot.imageUrl && !BLANK_PHOTO_URLS.has(lot.imageUrl)) return lot.imageUrl;
+  const name = lot.materialName.toLowerCase();
+  const base = name.replace(/\s*\(.*\)\s*$/, '').trim();
+  const hit = marbles.find((m) => {
+    const mn = (m.name || '').toLowerCase();
+    return mn && (mn === base || base.includes(mn) || mn.includes(base));
+  });
+  const url = (hit as any)?.imageUrl || (hit as any)?.image || null;
+  return typeof url === 'string' && url.length > 0 ? url : null;
+}
+
 const DEFAULT_LOTS: SimpleStockLot[] = [
   {
     id: 'stock-default-zw-104',
@@ -160,7 +197,9 @@ const DEFAULT_LOTS: SimpleStockLot[] = [
     lengthIn: 110,
     quantity: 12,
     ratePerSqFt: 480,
-    imageUrl: '/images/snow-white-1761489249888.jpeg',
+    // No photo bundled: resolved at render from the real catalogue photo
+    // (marbles prop) or the white-marble swatch — never the blank swatch.
+    imageUrl: null,
   },
   {
     id: 'stock-default-bg-208',
@@ -184,7 +223,7 @@ const DEFAULT_LOTS: SimpleStockLot[] = [
     lengthIn: 62,
     quantity: 2,
     ratePerSqFt: 350,
-    imageUrl: '/images/snow-white-1761489249888.jpeg',
+    imageUrl: null,
   },
 ];
 
@@ -227,12 +266,12 @@ const FLOOR_PATTERNS: Array<{ id: FloorPattern; ur: string; en: string }> = [
 // existing pattern ids — the calculator's pattern buttons are untouched;
 // this picker drives the same state from the diagram side, and always
 // uses 12x24 tiles, because these are 12x24 laying designs.
-const FLOOR_LAYING_DESIGNS: Array<{ id: FloorPattern; ur: string }> = [
-  { id: 'random', ur: 'سیدھا اسٹیک' },
-  { id: 'brick', ur: 'برک / رننگ بانڈ' },
-  { id: 'herringbone', ur: 'ہرنگ بون' },
-  { id: 'bookmatch2', ur: 'بک میچ 2 طرفہ' },
-  { id: 'bookmatch4', ur: 'بک میچ 4 طرفہ (ڈائمنڈ)' },
+const FLOOR_LAYING_DESIGNS: Array<{ id: FloorPattern; ur: string; en: string }> = [
+  { id: 'random', ur: 'سیدھا اسٹیک', en: 'Straight Stack' },
+  { id: 'brick', ur: 'برک / رننگ بانڈ', en: 'Brick / Running Bond' },
+  { id: 'herringbone', ur: 'ہرنگ بون', en: 'Herringbone' },
+  { id: 'bookmatch2', ur: 'بک میچ 2 طرفہ', en: 'Book-Match 2-way' },
+  { id: 'bookmatch4', ur: 'بک میچ 4 طرفہ (ڈائمنڈ)', en: 'Book-Match 4-way (Diamond)' },
 ];
 
 const PIECE_COLORS = ['#c8a24a', '#7a8b6f', '#a2675a', '#5f7a8a', '#8a6d5c', '#b8860b'];
@@ -547,6 +586,14 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
   const [kerfIn, setKerfIn] = useState(0.2);
   const [edgeTrimIn, setEdgeTrimIn] = useState(0.5);
 
+  // Language + day/night for the whole optimizer (Sir, 2026-12-07): one
+  // button at the top switches every label between Urdu and English; the
+  // moon/sun button switches the background light/dark. Layout is
+  // untouched — only the words and the colours change.
+  const [optLang, setOptLang] = useState<'ur' | 'en'>('ur');
+  const [night, setNight] = useState(false);
+  const t = (ur: string, en: string) => (optLang === 'ur' ? ur : en);
+
   // --- ONE stock list (blocks / lots) --------------------------------------
   const [lots, setLots] = useState<SimpleStockLot[]>(DEFAULT_LOTS);
   const [stockLoaded, setStockLoaded] = useState(false);
@@ -732,9 +779,12 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
   const totalSlabs = lots.reduce((s, l) => s + l.quantity, 0);
   const totalSqFt = lots.reduce((s, l) => s + (l.widthIn * l.lengthIn * l.quantity) / 144, 0);
 
-  // Photo of the active slab: its own photo first, then the lot master photo.
+  // Photo of the active slab: its own photo first, then the lot's real
+  // photo (catalogue match), then the plain white-marble swatch — never
+  // the old blank swatch and never a missing file.
+  const selectedLotPhoto = resolveLotPhoto(selectedLot, marbles);
   const activeSlabPhoto =
-    slabPhotos[selectedLot.id]?.[activeSlabIdx] ?? selectedLot.imageUrl ?? '/images/ziarat_white_slab.png';
+    slabPhotos[selectedLot.id]?.[activeSlabIdx] ?? selectedLotPhoto ?? WHITE_MARBLE_SWATCH_SVG;
   const slabCount = Math.min(selectedLot.quantity, 50);
 
   // Picking a stock also records it on the active room (room -> marble).
@@ -776,9 +826,9 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
   };
 
   const applyMasterToAll = () => {
-    if (!selectedLot.imageUrl) return;
+    if (!selectedLotPhoto) return;
     const next: Record<number, string> = {};
-    for (let i = 0; i < selectedLot.quantity; i++) next[i] = selectedLot.imageUrl;
+    for (let i = 0; i < selectedLot.quantity; i++) next[i] = selectedLotPhoto;
     setSlabPhotos((prev) => ({ ...prev, [selectedLot.id]: next }));
     setStockNote('ماسٹر تصویر تمام سلیبوں پر لگا دی گئی۔');
   };
@@ -828,7 +878,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
   // --- Category builders: smart form -> pieces -------------------------------
   const buildKitchenPieces = () => {
     const next: SimplePiece[] = [
-      { id: 'kt-top', label: `کچن ٹاپ${kSink ? ' (سنک کٹ آؤٹ)' : ''}${kHob ? ' (ہوب کٹ آؤٹ)' : ''}`, lengthIn: kLen, widthIn: kDepth, qty: 1 },
+      { id: 'kt-top', label: `${t('کچن ٹاپ', 'Kitchen Top')}${kSink ? ` (${t('سنک کٹ آؤٹ', 'Sink Cutout')})` : ''}${kHob ? ` (${t('ہوب کٹ آؤٹ', 'Hob Cutout')})` : ''}`, lengthIn: kLen, widthIn: kDepth, qty: 1 },
     ];
     if (kBacksplash > 0) next.push({ id: 'kt-splash', label: 'بیک سپلیش', lengthIn: kLen, widthIn: kBacksplash, qty: 1 });
     if (kApron > 0) next.push({ id: 'kt-apron', label: 'ایپرن / ڈراپ ایج', lengthIn: kLen, widthIn: kApron, qty: 1 });
@@ -837,7 +887,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
 
   const buildVanityPieces = () => {
     const next: SimplePiece[] = [
-      { id: 'vn-top', label: `وینٹی ٹاپ${kSink ? ' (سنک کٹ آؤٹ)' : ''}`, lengthIn: kLen, widthIn: kDepth, qty: 1 },
+      { id: 'vn-top', label: `${t('وینٹی ٹاپ', 'Vanity Top')}${kSink ? ` (${t('سنک کٹ آؤٹ', 'Sink Cutout')})` : ''}`, lengthIn: kLen, widthIn: kDepth, qty: 1 },
     ];
     if (kBacksplash > 0) next.push({ id: 'vn-splash', label: 'بیک سپلیش', lengthIn: kLen, widthIn: kBacksplash, qty: 1 });
     if (kApron > 0) next.push({ id: 'vn-apron', label: 'ایپرن / ڈراپ ایج', lengthIn: kLen, widthIn: kApron, qty: 1 });
@@ -850,8 +900,8 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
       { id: 'st-riser', label: 'رائزر (ٹھوکر)', lengthIn: stTreadLen, widthIn: stRiserH, qty: stSteps },
       { id: 'st-latak', label: 'لٹک (ہمیشہ بک میچ)', lengthIn: stTreadLen, widthIn: Math.max(1, stLatak), qty: stSteps },
     ];
-    if (stSkirting) next.push({ id: 'st-skirt', label: 'اسکرٹنگ', lengthIn: stTreadLen, widthIn: 6, qty: stSteps });
-    if (stLanding) next.push({ id: 'st-land', label: 'لینڈنگ سلیب', lengthIn: stTreadLen, widthIn: 24, qty: 1 });
+    if (stSkirting) next.push({ id: 'st-skirt', label: t('اسکرٹنگ', 'Skirting'), lengthIn: stTreadLen, widthIn: 6, qty: stSteps });
+    if (stLanding) next.push({ id: 'st-land', label: t('لینڈنگ سلیب', 'Landing Slab'), lengthIn: stTreadLen, widthIn: 24, qty: 1 });
     setPieces(next);
   };
 
@@ -859,7 +909,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
     setPieces([
       {
         id: 'ws-sill',
-        label: `ونڈو سل${wBullnose ? ' (بل نوز)' : ''}${wPolish ? ' (پالش ایج)' : ''}`,
+        label: `${t('ونڈو سل', 'Window Sill')}${wBullnose ? ` (${t('بل نوز', 'Bullnose')})` : ''}${wPolish ? ` (${t('پالش ایج', 'Polished Edge')})` : ''}`,
         lengthIn: wLen,
         widthIn: wWid,
         qty: wQty,
@@ -980,6 +1030,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
   }, [piecesForJob, packed, selectedLot, billingMode, isNoMarble, rftRate]);
 
   const jobUr = JOBS.find((j) => j.id === job)?.ur ?? '';
+  const jobEn = JOBS.find((j) => j.id === job)?.en ?? '';
 
   const billText = [
     'اسٹون ایکسپرٹ — بل',
@@ -1180,26 +1231,44 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
 
   // --- Render: Round 5 stacked flow ------------------------------------------
   return (
-    <div dir="rtl" className="w-full max-w-full min-w-0 overflow-x-clip rounded-[14px] border border-[#d8d4c9] bg-[#eceae5] text-[#1c1e1c] shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
+    <div dir={optLang === 'ur' ? 'rtl' : 'ltr'} className={`w-full max-w-full min-w-0 overflow-x-clip rounded-[14px] border border-[#d8d4c9] bg-[#eceae5] text-[#1c1e1c] shadow-[0_1px_3px_rgba(28,30,28,0.10)] ${night ? 'opt-night' : ''}`}>
+      {/* NIGHT MODE (Sir, 2026-12-07): the same workspace, dark background.
+          Scoped overrides only — the layout and the diagrams are untouched,
+          and the SVG blueprints stay light so they stay readable. */}
+      {night && (
+        <style>{`
+          .opt-night { background-color: #20241f !important; border-color: #3a3f38 !important; color: #f2f0ea !important; }
+          .opt-night .bg-white { background-color: #262b26 !important; }
+          .opt-night .bg-\\[\\#f7f5f0\\] { background-color: #2e332e !important; }
+          .opt-night .bg-\\[\\#f6ead0\\] { background-color: #4a3d1e !important; }
+          .opt-night .bg-\\[\\#eceae5\\] { background-color: #20241f !important; }
+          .opt-night .bg-\\[\\#e9e6df\\] { background-color: #2e332e !important; }
+          .opt-night .text-\\[\\#1c1e1c\\] { color: #f2f0ea !important; }
+          .opt-night .text-\\[\\#5c6058\\] { color: #b9b6ab !important; }
+          .opt-night .border-\\[\\#d8d4c9\\] { border-color: #44483f !important; }
+          .opt-night .border-\\[\\#c9c4b8\\] { border-color: #44483f !important; }
+          .opt-night input, .opt-night select { color-scheme: dark; }
+        `}</style>
+      )}
       {/* Challan opened in the optimizer: show which order's pieces are on the diagram. */}
       {challanBanner && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[14px] border-b-2 border-amber-500/60 bg-amber-500/15 px-3 py-2 text-xs font-bold">
           <span>
-            چالان سے لوڈ ہوا — آرڈر #{challanBanner.orderId}
+            {t('چالان سے لوڈ ہوا — آرڈر #', 'Loaded from challan — Order #')}{challanBanner.orderId}
             {challanBanner.customerName ? ` · ${challanBanner.customerName}` : ''} ·{' '}
-            {challanBanner.source === 'delivery' ? 'ڈیلیوری چالان' : challanBanner.source === 'production' ? 'پروڈکشن چالان' : 'کوٹیشن'} ·{' '}
+            {challanBanner.source === 'delivery' ? t('ڈیلیوری چالان', 'Delivery Challan') : challanBanner.source === 'production' ? t('پروڈکشن چالان', 'Production Challan') : t('کوٹیشن', 'Quotation')} ·{' '}
             {challanBanner.materialName} ·{' '}
             {challanBanner.job === 'flooring'
               ? `کمرہ ${challanBanner.roomLenFt ?? ''} × ${challanBanner.roomWidFt ?? ''} فٹ`
               : `${challanBanner.pieces.reduce((s, p) => s + p.qty, 0)} پیس`}
-            {' '}— نیچے ڈایاگرام میں دیکھیں کہ یہ اسٹاک سے کیسے کٹے گا۔
+            {' '}{t('— نیچے ڈایاگرام میں دیکھیں کہ یہ اسٹاک سے کیسے کٹے گا۔', '— see below in the diagram how it cuts from this stock.')}
           </span>
           <button
             type="button"
             onClick={() => setChallanBanner(null)}
             className="rounded-md border border-amber-600/50 bg-white px-2 py-1 text-[11px] font-extrabold text-amber-700 hover:bg-amber-500/20"
           >
-            ہٹائیں
+            {t('ہٹائیں', 'Remove')}
           </button>
         </div>
       )}
@@ -1211,11 +1280,12 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             onClick={onBack}
             className="rounded-[12px] bg-[#1c1e1c] px-3 py-2 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]"
           >
-            ← واپس — مینوئل آرڈر
+            {t('← واپس — مینوئل آرڈر', '← Back — Manual Orders')}
           </button>
         )}
         <span className="text-lg font-extrabold text-[#1c1e1c]">
-          کٹنگ آپٹیمائزر <span className="text-xs font-bold text-[#5c6058]">Cutting Optimizer</span>
+          {t('کٹنگ آپٹیمائزر', 'Cutting Optimizer')}{' '}
+          <span className="text-xs font-bold text-[#5c6058]">{t('Cutting Optimizer', 'کٹنگ آپٹیمائزر')}</span>
         </span>
         <span className="ms-auto inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
           <button
@@ -1223,19 +1293,40 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             onClick={() => setViewMode('photo')}
             className={`rounded-lg px-3 py-2 text-xs font-extrabold ${viewMode === 'photo' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
           >
-            🖼️ اصلی ماربل تصویر
+            {t('🖼️ اصلی ماربل تصویر', '🖼️ Real Marble Photo')}
           </button>
           <button
             type="button"
             onClick={() => setViewMode('cad')}
             className={`rounded-lg px-3 py-2 text-xs font-extrabold ${viewMode === 'cad' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
           >
-            📐 آٹو کیڈ (صاف خاکہ)
+            {t('📐 آٹو کیڈ (صاف خاکہ)', '📐 AutoCAD (Clean Sketch)')}
+          </button>
+        </span>
+        {/* ONE language button + day/night button (Sir, 2026-12-07): the
+            language button flips every label in this optimizer between
+            Urdu and English; the moon/sun button flips the background. */}
+        <span className="inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
+          <button
+            type="button"
+            onClick={() => setOptLang(optLang === 'ur' ? 'en' : 'ur')}
+            className="rounded-lg bg-[#1c1e1c] px-3 py-2 text-xs font-extrabold text-[#f5c542]"
+            title={t('انگریزی میں دیکھیں', 'Switch to Urdu')}
+          >
+            {optLang === 'ur' ? '🌐 English' : '🌐 اردو'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setNight((v) => !v)}
+            className="rounded-lg px-3 py-2 text-xs font-extrabold text-[#1c1e1c]"
+            title={t('رات کا رنگ (ڈارک)', 'Day colour (light)')}
+          >
+            {night ? t('☀️ دن', '☀️ Day') : t('🌙 رات', '🌙 Night')}
           </button>
         </span>
         <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#5c6058]">
           <label className="flex min-w-0 flex-wrap items-center gap-1">
-            آرے کی کاٹ (Blade Kerf — انچ):
+            {t('آرے کی کاٹ (Blade Kerf — انچ):', 'Blade Kerf (inches):')}
             <input
               type="number"
               min={0}
@@ -1246,7 +1337,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             />
           </label>
           <label className="flex min-w-0 flex-wrap items-center gap-1">
-            کنارے کی تراش (Edge Trim — انچ):
+            {t('کنارے کی تراش (Edge Trim — انچ):', 'Edge Trim (inches):')}
             <input
               type="number"
               min={0}
@@ -1257,35 +1348,35 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             />
           </label>
           <span className="rounded-lg border border-[#d8d4c9] bg-[#f7f5f0] px-2 py-1">
-            اسٹاک: {lots.length} لاٹ · {totalSlabs} سلیب · {Math.round(totalSqFt)} فٹ
+            {t('اسٹاک:', 'Stock:')} {lots.length} {t('لاٹ', 'lots')} · {totalSlabs} {t('سلیب', 'slabs')} · {Math.round(totalSqFt)} {t('فٹ', 'sq ft')}
           </span>
           <span className="rounded-lg border border-[#d8d4c9] bg-[#f7f5f0] px-2 py-1">
-            منتخب: {selectedLot.materialName} ({selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot;)
+            {t('منتخب:', 'Selected:')} {selectedLot.materialName} ({selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot;)
           </span>
         </div>
       </div>
       {/* VIP 5 STEPS — one tap jumps to that part of the workspace */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-[#d8d4c9] bg-white px-3 py-2">
-        <span className="text-xs font-extrabold text-[#5c6058]">مراحل — Steps:</span>
+        <span className="text-xs font-extrabold text-[#5c6058]">{t('مراحل', 'Steps')}:</span>
         <button type="button" onClick={() => scrollToSection(catRef)}
           className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-3 py-2 text-xs font-extrabold text-[#1c1e1c] hover:bg-[#e9e6df]">
-          <span className="text-[#7a5a00]">1 ·</span> کیٹگری / ڈیزائن <span className="font-bold text-[#5c6058]">Category</span>
+          <span className="text-[#7a5a00]">1 ·</span> {t('کیٹگری / ڈیزائن', 'Category / Design')}
         </button>
         <button type="button" onClick={() => scrollToSection(stockRef)}
           className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-3 py-2 text-xs font-extrabold text-[#1c1e1c] hover:bg-[#e9e6df]">
-          <span className="text-[#7a5a00]">2 ·</span> بلاک اور اسٹاک <span className="font-bold text-[#5c6058]">Stock</span>
+          <span className="text-[#7a5a00]">2 ·</span> {t('بلاک اور اسٹاک', 'Blocks & Stock')}
         </button>
         <button type="button" onClick={handleOptimizeStep}
           className="rounded-[12px] border-[1.5px] border-[#1c1e1c] bg-[#1c1e1c] px-3 py-2 text-xs font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
-          <span>3 ·</span> کٹ بہتر کریں <span className="font-bold">Optimize Cut</span>
+          <span>3 ·</span> {t('کٹ بہتر کریں', 'Optimize Cut')}
         </button>
         <button type="button" onClick={() => scrollToSection(billRef)}
           className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-3 py-2 text-xs font-extrabold text-[#1c1e1c] hover:bg-[#e9e6df]">
-          <span className="text-[#7a5a00]">4 ·</span> بل بنائیں <span className="font-bold text-[#5c6058]">Bill / Quote</span>
+          <span className="text-[#7a5a00]">4 ·</span> {t('بل بنائیں', 'Make Bill')}
         </button>
         <button type="button" onClick={() => scrollToSection(shareRef)}
           className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-3 py-2 text-xs font-extrabold text-[#1c1e1c] hover:bg-[#e9e6df]">
-          <span className="text-[#7a5a00]">5 ·</span> واٹس ایپ / پرنٹ <span className="font-bold text-[#5c6058]">Share / Print</span>
+          <span className="text-[#7a5a00]">5 ·</span> {t('واٹس ایپ / پرنٹ', 'WhatsApp / Print')}
         </button>
       </div>
       {/* VIP WORKSPACE — desktop: 3 columns (stock | canvas | measurements + bill). Phone: stacked in the same order. */}
@@ -1294,32 +1385,32 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
         {/* ============ STOCK — VIP left panel ============ */}
         <section ref={stockRef} className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
           <div className="flex items-center gap-2">
-            <span className="text-base font-extrabold text-[#1c1e1c]">بلاک اور اسٹاک</span>
+            <span className="text-base font-extrabold text-[#1c1e1c]">{t('بلاک اور اسٹاک', 'Blocks & Stock')}</span>
             <button
               type="button"
               onClick={() => setShowBlockForm((v) => !v)}
               className="ms-auto rounded-[10px] border-2 border-dashed border-[#b8860b] bg-transparent px-3 py-1.5 text-xs font-extrabold text-[#7a5a00] hover:bg-[#f6ead0]"
             >
-              + نیا بلاک
+              {t('+ نیا بلاک', '+ New Block')}
             </button>
           </div>
 
           {/* Block entry */}
           {showBlockForm && (
             <div className="mt-2 space-y-2 rounded-[12px] border-[1.5px] border-[#2e7d4f]/40 bg-[#f7f5f0] p-2.5">
-              <div className="text-sm font-extrabold text-[#1c1e1c]">نیا بلاک — یہیں لکھیں، یہیں سیو کریں</div>
+              <div className="text-sm font-extrabold text-[#1c1e1c]">{t('نیا بلاک — یہیں لکھیں، یہیں سیو کریں', 'New Block — write here, save here')}</div>
               <label className="block text-[11px] font-bold text-[#5c6058]">
-                بلاک نمبر:
+                {t('بلاک نمبر:', 'Block No:')}
                 <input type="text" value={newBlockNo} onChange={(e) => setNewBlockNo(e.target.value)} placeholder="مثلاً B-301"
                   className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2 text-sm font-semibold text-[#1c1e1c]" />
               </label>
               <label className="block text-[11px] font-bold text-[#5c6058]">
-                بلاک کا نام:
+                {t('بلاک کا نام:', 'Block Name:')}
                 <input type="text" value={newBlockName} onChange={(e) => setNewBlockName(e.target.value)} placeholder="مثلاً زیارت وائٹ بلاک"
                   className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2 text-sm font-semibold text-[#1c1e1c]" />
               </label>
               <label className="block text-[11px] font-bold text-[#5c6058]">
-                ماربل کا نام:
+                {t('ماربل کا نام:', 'Marble Name:')}
                 <input type="text" list="simple-marble-names" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="مثلاً زیارت وائٹ"
                   className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2 text-sm font-semibold text-[#1c1e1c]" />
                 <datalist id="simple-marble-names">
@@ -1330,24 +1421,24 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               </label>
               <div className="flex flex-wrap gap-2">
                 <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                  چوڑائی (انچ):
+                  {t('چوڑائی (انچ):', 'Width (inches):')}
                   <input type="number" min={12} value={newWidth} onChange={(e) => setNewWidth(Number(e.target.value) || 60)}
                     className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                 </label>
                 <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                  لمبائی (انچ):
+                  {t('لمبائی (انچ):', 'Length (inches):')}
                   <input type="number" min={24} value={newLength} onChange={(e) => setNewLength(Number(e.target.value) || 110)}
                     className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                 </label>
               </div>
               <div className="flex flex-wrap gap-2">
                 <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                  سلیب تعداد:
+                  {t('سلیب تعداد:', 'Slab Count:')}
                   <input type="number" min={1} value={newQty} onChange={(e) => setNewQty(Math.max(1, Number(e.target.value) || 1))}
                     className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                 </label>
                 <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                  ریٹ (روپے/فٹ):
+                  {t('ریٹ (روپے/فٹ):', 'Rate (Rs/sq ft):')}
                   <input type="number" min={0} value={newRate} onChange={(e) => setNewRate(Math.max(0, Number(e.target.value) || 0))}
                     className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                 </label>
@@ -1355,7 +1446,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               <div className="flex items-center gap-2">
                 <button type="button" onClick={() => blockPhotoRef.current?.click()}
                   className="rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-3 py-2 text-xs font-bold text-[#5f7a8a] hover:bg-[#f7f5f0]">
-                  📷 ماسٹر بلاک تصویر
+                  {t('📷 ماسٹر بلاک تصویر', '📷 Master Block Photo')}
                 </button>
                 <input ref={blockPhotoRef} type="file" accept="image/*" className="hidden"
                   onChange={async (e) => {
@@ -1365,13 +1456,13 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                     }
                     e.target.value = '';
                   }} />
-                {newPhoto && <span className="text-[11px] font-bold text-[#2e7d4f]">✓ تصویر لگ گئی</span>}
+                {newPhoto && <span className="text-[11px] font-bold text-[#2e7d4f]">{t('✓ تصویر لگ گئی', '✓ Photo Added')}</span>}
               </div>
               <button type="button" onClick={saveNewBlock}
                 className="w-full rounded-[12px] bg-[#2e7d4f] px-4 py-2.5 text-sm font-extrabold text-white hover:bg-[#276b43]">
-                سیو کریں — بلاک اسٹاک میں شامل ہو گا
+                {t('سیو کریں — بلاک اسٹاک میں شامل ہو گا', 'Save — block joins the stock')}
               </button>
-              <div className="text-[11px] text-[#5c6058]">سیو کرتے ہی یہ بلاک نیچے والی لسٹ میں پرانے اسٹاک کے ساتھ آ جائے گا۔</div>
+              <div className="text-[11px] text-[#5c6058]">{t('سیو کرتے ہی یہ بلاک نیچے والی لسٹ میں پرانے اسٹاک کے ساتھ آ جائے گا۔', 'On saving, this block joins the old stock in the list below.')}</div>
             </div>
           )}
 
@@ -1380,13 +1471,13 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             className={`mt-2 w-full rounded-[12px] border-[1.5px] border-dashed p-2 text-right ${
               isNoMarble ? 'border-[#b8860b] bg-[#f6ead0] ring-2 ring-[#b8860b]/50' : 'border-[#c9c4b8] bg-[#f7f5f0]'
             }`}>
-            <span className="block text-xs font-extrabold">📄 بغیر ماربل — صرف ڈایاگرام / بل</span>
-            <span className="block text-[11px] text-[#5c6058]">ماربل کی قیمت صفر — صرف کٹنگ کا بل بنے گا</span>
+            <span className="block text-xs font-extrabold">{t('📄 بغیر ماربل — صرف ڈایاگرام / بل', '📄 No Marble — Diagram / Bill Only')}</span>
+            <span className="block text-[11px] text-[#5c6058]">{t('ماربل کی قیمت صفر — صرف کٹنگ کا بل بنے گا', 'Marble price zero — cutting-only bill')}</span>
           </button>
 
           {isNoMarble && (
             <div className="mt-2 flex flex-wrap items-center gap-2 rounded-[12px] border-2 border-dashed border-[#c9c4b8] bg-[#f7f5f0] p-2 text-xs font-bold text-[#5c6058]">
-              <span>سلیب سائز (صرف ڈایاگرام کے لیے):</span>
+              <span>{t('سلیب سائز (صرف ڈایاگرام کے لیے):', 'Slab Size (diagram only):')}</span>
               <label className="flex items-center gap-1">
                 چوڑائی:
                 <input type="number" min={12} value={plainSlabW} onChange={(e) => setPlainSlabW(Math.max(12, Number(e.target.value) || 60))}
@@ -1401,7 +1492,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
           )}
 
           {/* Block / lot list */}
-          <div className="mt-2 text-xs font-extrabold text-[#5c6058]">بلاک منتخب کریں:</div>
+          <div className="mt-2 text-xs font-extrabold text-[#5c6058]">{t('بلاک منتخب کریں:', 'Choose a Block:')}</div>
           <div className="mt-1 grid grid-cols-1 gap-1.5 lg:max-h-[380px] lg:overflow-y-auto lg:pr-1">
             {lots.map((lot) => {
               const active = lot.id === selectedLot.id;
@@ -1411,11 +1502,10 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                     active ? 'border-[#b8860b] bg-[#f6ead0] ring-1 ring-[#b8860b]/50' : 'border-[#d8d4c9] bg-[#f7f5f0]'
                   }`}>
                   <span className="relative h-10 w-12 shrink-0 overflow-hidden rounded-md bg-[#e9e6df]">
-                    <span className="absolute inset-0 flex items-center justify-center text-lg">🪨</span>
-                    {lot.imageUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={lot.imageUrl} alt={lot.materialName} onError={(e) => { e.currentTarget.style.display = 'none'; }} className="relative h-full w-full object-cover" />
-                    ) : null}
+                    {/* Real marble photo (catalogue match) or the plain
+                        white-marble swatch — never a blank tile or emoji. */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={resolveLotPhoto(lot, marbles) ?? WHITE_MARBLE_SWATCH_SVG} alt={lot.materialName} onError={(e) => { e.currentTarget.src = WHITE_MARBLE_SWATCH_SVG; }} className="relative h-full w-full object-cover" />
                   </span>
                   <span className="min-w-0">
                     <span className="block truncate text-xs font-extrabold">{lot.blockNo} · {lot.materialName}</span>
@@ -1431,16 +1521,16 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
           {/* Individual slab list — auto-generated from the block */}
           <div className="mt-3 flex items-center gap-2">
             <span className="text-xs font-extrabold text-[#5c6058]">سلیبیں — {selectedLot.blockNo} ({slabCount} دکھائی جا رہی ہیں)</span>
-            {!isNoMarble && selectedLot.imageUrl && (
+            {!isNoMarble && selectedLotPhoto && (
               <button type="button" onClick={applyMasterToAll}
                 className="ms-auto rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2 py-1.5 text-[11px] font-bold text-[#5f7a8a] hover:bg-[#f7f5f0]">
-                ماسٹر تصویر سب پر لگائیں
+                {t('ماسٹر تصویر سب پر لگائیں', 'Apply Master Photo to All')}
               </button>
             )}
           </div>
           <div className="mt-1 grid grid-cols-2 gap-1.5 lg:max-h-[380px] lg:grid-cols-1 lg:overflow-y-auto lg:pr-1">
             {Array.from({ length: slabCount }).map((_, i) => {
-              const photo = slabPhotos[selectedLot.id]?.[i] ?? selectedLot.imageUrl;
+              const photo = slabPhotos[selectedLot.id]?.[i] ?? selectedLotPhoto ?? WHITE_MARBLE_SWATCH_SVG;
               const active = i === activeSlabIdx;
               return (
                 <div key={i} className={`flex w-full min-w-0 items-center gap-1.5 rounded-[10px] border-[1.5px] p-1.5 ${
@@ -1448,11 +1538,8 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                 }`}>
                   <button type="button" onClick={() => setActiveSlabIdx(i)} className="flex min-w-0 flex-1 items-center gap-2 text-right">
                     <span className="relative h-10 w-12 shrink-0 overflow-hidden rounded-md bg-[#e9e6df]">
-                      <span className="absolute inset-0 flex items-center justify-center text-lg">🪨</span>
-                      {photo ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={photo} alt={`سلیب ${i + 1}`} onError={(e) => { e.currentTarget.style.display = 'none'; }} className="relative h-full w-full object-cover" />
-                      ) : null}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={photo} alt={`سلیب ${i + 1}`} onError={(e) => { e.currentTarget.src = WHITE_MARBLE_SWATCH_SVG; }} className="relative h-full w-full object-cover" />
                     </span>
                     <span className="min-w-0">
                       <span className="block text-xs font-extrabold">سلیب {i + 1}{active ? ' ✓ منتخب' : ''}</span>
@@ -1471,7 +1558,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             })}
             {slabCount === 0 && (
               <div className="rounded-[10px] border-2 border-dashed border-[#c9c4b8] bg-[#f7f5f0] p-3 text-xs font-bold text-[#5c6058]">
-                اس بلاک میں کوئی سلیب نہیں — نیا بلاک شامل کریں یا تعداد بڑھائیں۔
+                {t('اس بلاک میں کوئی سلیب نہیں — نیا بلاک شامل کریں یا تعداد بڑھائیں۔', 'No slabs in this block — add a new block or raise the count.')}
               </div>
             )}
           </div>
@@ -1494,8 +1581,8 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
           <label className="mt-3 flex items-start gap-2 rounded-[12px] border-[1.5px] border-[#2e7d4f]/40 bg-[#f7f5f0] p-2 text-xs font-bold text-[#1c1e1c]">
             <input type="checkbox" checked={useRemnantsFirst} onChange={(e) => applyRemnantsFirst(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#2e7d4f]" />
             <span>
-              پہلے بچے ہوئے پیس استعمال کریں
-              <span className="block text-[11px] font-normal text-[#5c6058]">چھوٹے آرڈر کے لیے نیا سلیب کاٹنے سے پہلے بچا ہوا پیس چنا جائے گا۔</span>
+              {t('پہلے بچے ہوئے پیس استعمال کریں', 'Use Leftover Pieces First')}
+              <span className="block text-[11px] font-normal text-[#5c6058]">{t('چھوٹے آرڈر کے لیے نیا سلیب کاٹنے سے پہلے بچا ہوا پیس چنا جائے گا۔', 'For a small order, a leftover piece is picked before cutting a new slab.')}</span>
             </span>
           </label>
 
@@ -1509,27 +1596,27 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             <span className="relative h-16 w-24 shrink-0 overflow-hidden rounded-[10px] border border-[#d8d4c9] bg-[#e9e6df]">
               <span className="absolute inset-0 flex items-center justify-center text-2xl">🪨</span>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={activeSlabPhoto} alt={`منتخب سلیب ${activeSlabIdx + 1}`} onError={(e) => { e.currentTarget.style.display = 'none'; }} className="relative h-full w-full object-cover" />
+              <img src={activeSlabPhoto} alt={`منتخب سلیب ${activeSlabIdx + 1}`} onError={(e) => { e.currentTarget.src = WHITE_MARBLE_SWATCH_SVG; }} className="relative h-full w-full object-cover" />
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-extrabold text-[#1c1e1c]">
                 {jobUr} — سلیب {activeSlabIdx + 1} · {selectedLot.materialName}
               </span>
               <span className="block text-xs text-[#5c6058]">
-                {selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot; · کٹی سلیب: {bill.slabsUsed} · بچی سلیب: {bill.slabsLeft} · پیس: {totalPiecesCount}
+                {selectedLot.widthIn}&quot;×{selectedLot.lengthIn}&quot; · {t('کٹی سلیب:', 'Cut slabs:')} {bill.slabsUsed} · {t('بچی سلیب:', 'Slabs left:')} {bill.slabsLeft} · {t('پیس:', 'Pieces:')} {totalPiecesCount}
               </span>
               <span className="block text-[11px] text-[#5c6058]">
-                {viewMode === 'photo' ? 'اصلی ماربل تصویر والا منظر' : 'آٹو کیڈ والا منظر (صاف خاکہ)'} · زوم: {Math.round(zoom * 100)}٪
+                {viewMode === 'photo' ? t('اصلی ماربل تصویر والا منظر', 'Real marble photo view') : t('آٹو کیڈ والا منظر (صاف خاکہ)', 'AutoCAD view (clean sketch)')} · زوم: {Math.round(zoom * 100)}٪
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-1">
               <button type="button" onClick={() => rotateActiveSlabPhoto(-90)} title="تصویر بائیں گھمائیں"
                 className="rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2.5 py-2 text-xs font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">
-                ↺ گھمائیں
+                {t('↺ گھمائیں', '↺ Rotate')}
               </button>
               <button type="button" onClick={() => rotateActiveSlabPhoto(90)} title="تصویر دائیں گھمائیں"
                 className="rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2.5 py-2 text-xs font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">
-                گھمائیں ↻
+                {t('گھمائیں ↻', 'Rotate ↻')}
               </button>
             </span>
           </div>
@@ -1545,7 +1632,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                 }}
                 className={`rounded-lg px-4 py-2 text-sm font-extrabold ${bmForJob ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
               >
-                🦋 بک میچ
+                {t('🦋 بک میچ', '🦋 Book-Match')}
               </button>
               <button
                 type="button"
@@ -1555,7 +1642,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                 }}
                 className={`rounded-lg px-4 py-2 text-sm font-extrabold ${!bmForJob ? 'bg-[#5f7a8a] text-white' : 'text-[#1c1e1c]'}`}
               >
-                🎲 رینڈم
+                {t('🎲 رینڈم', '🎲 Random')}
               </button>
             </span>
             {bmForJob && (
@@ -1565,20 +1652,20 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                   onClick={() => { setBmStyle('diamond'); if (job === 'flooring') setPattern('bookmatch2'); }}
                   className={`rounded-lg px-3 py-2 text-xs font-extrabold ${effectiveBmStyle === 'diamond' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
                 >
-                  ◆ ڈائمنڈ (2 طرفہ)
+                  {t('◆ ڈائمنڈ (2 طرفہ)', '◆ Diamond (2-way)')}
                 </button>
                 <button
                   type="button"
                   onClick={() => { setBmStyle('butterfly'); if (job === 'flooring') setPattern('bookmatch4'); }}
                   className={`rounded-lg px-3 py-2 text-xs font-extrabold ${effectiveBmStyle === 'butterfly' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}
                 >
-                  🦋 تتلی (4 طرفہ)
+                  {t('🦋 تتلی (4 طرفہ)', '🦋 Butterfly (4-way)')}
                 </button>
               </span>
             )}
             {job === 'stairs' && (
               <span className="rounded-lg border border-[#b8860b]/60 bg-[#f6ead0] px-2 py-1.5 text-[11px] font-bold text-[#7a5a00]">
-                لٹک ہمیشہ بک میچ — رینڈم میں بھی لٹک بک میچ ہی رہے گا
+                {t('لٹک ہمیشہ بک میچ — رینڈم میں بھی لٹک بک میچ ہی رہے گا', 'Latak is always book-match — even in Random, latak stays book-match')}
               </span>
             )}
             <span className="ms-auto inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
@@ -1602,7 +1689,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             <>
               {/* Design picker — 12x24 laying designs + border designs */}
               <div className="mt-2 flex flex-wrap items-center gap-2 rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-2">
-                <span className="text-xs font-extrabold text-[#1c1e1c]">12×24 ڈیزائن:</span>
+                <span className="text-xs font-extrabold text-[#1c1e1c]">{t('12×24 ڈیزائن:', '12×24 Designs:')}</span>
                 <span className="inline-flex flex-wrap items-center gap-1">
                   {FLOOR_LAYING_DESIGNS.map((d) => (
                     <button
@@ -1613,11 +1700,11 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                         pattern === d.id ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
                       }`}
                     >
-                      {d.ur}
+                      {optLang === 'ur' ? d.ur : d.en}
                     </button>
                   ))}
                 </span>
-                <span className="text-xs font-extrabold text-[#1c1e1c]">بارڈر ڈیزائن:</span>
+                <span className="text-xs font-extrabold text-[#1c1e1c]">{t('بارڈر ڈیزائن:', 'Border Design:')}</span>
                 <span className="inline-flex flex-wrap items-center gap-1">
                   <button
                     type="button"
@@ -1626,7 +1713,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                       floorBorder === 'none' && pattern !== 'border' && pattern !== 'medallion' ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
                     }`}
                   >
-                    بغیر بارڈر
+                    {t('بغیر بارڈر', 'No Border')}
                   </button>
                   <button
                     type="button"
@@ -1644,7 +1731,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                       floorBorder === 'medallion' || pattern === 'medallion' ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
                     }`}
                   >
-                    میڈلین + بارڈر
+                    {t('میڈلین + بارڈر', 'Medallion + Border')}
                   </button>
                 </span>
               </div>
@@ -1652,12 +1739,12 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               {/* Room layout diagram — light blueprint canvas */}
               <div className="mt-2 rounded-[12px] border-[1.5px] border-[#c9c4b8] bg-white p-2">
                 <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-extrabold text-[#1c1e1c]">
-                  <span>🏠 کمرے کا نقشہ — {activeRoom.name}</span>
+                  <span>{t('🏠 کمرے کا نقشہ —', '🏠 Room Plan —')} {activeRoom.name}</span>
                   <span className="text-[#7a5a00]">
                     {roomLenFt}×{roomWidFt} فٹ · {FLOOR_PATTERNS.find((p) => p.id === pattern)?.ur} · ٹائل {floorRoom.tw}×{floorRoom.tl} · {floorPieces[0]?.qty ?? 0} ٹائل
                   </span>
                   {floorBorder !== 'none' && (
-                    <span className="text-[#7a5a00]">· بارڈر: {floorBorder === 'medallion' ? 'میڈلین + بارڈر' : 'بارڈر پٹی'}</span>
+                    <span className="text-[#7a5a00]">· {t('بارڈر:', 'Border:')} {floorBorder === 'medallion' ? t('میڈلین + بارڈر', 'Medallion + Border') : t('بارڈر پٹی', 'Border Strip')}</span>
                   )}
                   <span className="text-[#5c6058]">ماربل: {lotName(activeRoom.lotId)}</span>
                 </div>
@@ -1713,6 +1800,34 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                           </g>
                         ))}
                       </>
+                    ) : pattern === 'random' ? (
+                      <>
+                        {/* RANDOM: every tile gets its own light tone
+                            (deterministic by row/column, so it never
+                            flickers) — the floor visibly changes the moment
+                            Random is picked, instead of looking like
+                            book-match without the gold line. */}
+                        {Array.from({ length: floorRoom.drawRows }).map((_, r) => (
+                          <g key={`rr-${r}`}>
+                            {Array.from({ length: floorRoom.drawCols }).map((_, c) => {
+                              const tone = (r * 7 + c * 13) % 3;
+                              return (
+                                <rect
+                                  key={`rt-${r}-${c}`}
+                                  x={c * floorRoom.tw}
+                                  y={r * floorRoom.tl}
+                                  width={floorRoom.tw}
+                                  height={floorRoom.tl}
+                                  fill={tone === 0 ? '#f5f2ea' : tone === 1 ? '#ece7db' : '#e3ddd0'}
+                                  stroke="#1c1e1c"
+                                  strokeWidth={0.6}
+                                  strokeOpacity={0.35}
+                                />
+                              );
+                            })}
+                          </g>
+                        ))}
+                      </>
                     ) : (
                       <>
                         {Array.from({ length: floorRoom.drawCols + 1 }).map((_, c) => (
@@ -1724,11 +1839,26 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                       </>
                     )}
                   </g>
-                  {/* Book-match mirror lines + shading */}
+                  {/* Book-match mirror lines + shading + mirrored veins:
+                      the same diagonal vein strokes on both sides of the
+                      gold mirror line, so the mirror is visible in the
+                      tiles themselves — not just the line. */}
                   {(pattern === 'bookmatch2' || pattern === 'bookmatch4') && (
                     <g>
                       <rect x={0} y={0} width={floorRoom.roomWIn / 2} height={floorRoom.roomLIn} fill="#1c1e1c" fillOpacity={0.05} />
                       <line x1={floorRoom.roomWIn / 2} y1={0} x2={floorRoom.roomWIn / 2} y2={floorRoom.roomLIn} stroke="#b8860b" strokeWidth={1.5} />
+                      {Array.from({ length: Math.min(floorRoom.drawRows, 10) }).map((_, i) => {
+                        const y = ((i + 0.5) * floorRoom.roomLIn) / Math.min(floorRoom.drawRows, 10);
+                        const x1 = floorRoom.roomWIn * 0.08;
+                        const x2 = floorRoom.roomWIn * 0.42;
+                        const dy = floorRoom.tl * 0.35;
+                        return (
+                          <g key={`bmv-${i}`} stroke="#a89e86" strokeWidth={0.8} strokeOpacity={0.6}>
+                            <line x1={x1} y1={y} x2={x2} y2={y + dy} />
+                            <line x1={floorRoom.roomWIn - x2} y1={y} x2={floorRoom.roomWIn - x1} y2={y + dy} />
+                          </g>
+                        );
+                      })}
                       {pattern === 'bookmatch4' && (
                         <>
                           <rect x={0} y={0} width={floorRoom.roomWIn} height={floorRoom.roomLIn / 2} fill="#1c1e1c" fillOpacity={0.04} />
@@ -1748,13 +1878,18 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                   )}
                   {floorRoom.capped && (
                     <text x={4} y={floorRoom.roomLIn - 4} fill="#9ca3af" fontSize={5}>
-                      بڑا کمرہ — گرڈ مختصر دکھایا گیا ہے
+                      {t('بڑا کمرہ — گرڈ مختصر دکھایا گیا ہے', 'Big room — grid shown shortened')}
                     </text>
                   )}
                 </svg>
                 <div className="mt-1 text-[11px] font-bold text-[#5c6058]">
                   ٹائل: {floorPieces[0]?.qty ?? 0} (کنارے کی کٹی ہوئی بھی شامل)
                   {floorPieces.length > 1 ? ` + ${floorPieces.slice(1).map((p) => `${p.label} ×${p.qty}`).join(' + ')}` : ''} · یہی پیس نیچے سلیب ڈایاگرام میں کٹیں گے — کٹی سلیب: {bill.slabsUsed}
+                  {pattern === 'random'
+                    ? t(' · ڈیزائن: رینڈم — ہر ٹائل کی رگ اور رنگ الگ', ' · Design: Random — every tile has its own vein and tone')
+                    : (pattern === 'bookmatch2' || pattern === 'bookmatch4')
+                      ? t(' · ڈیزائن: بک میچ — سنہری آئینہ لائن کے دونوں طرف رگ ایک جیسی', ' · Design: Book-Match — the veins mirror on both sides of the gold line')
+                      : ''}
                 </div>
               </div>
             </>
@@ -1765,7 +1900,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             <div ref={svgWrapRef} style={{ transform: `scale(${zoom})`, transformOrigin: 'top right' }}>
               {packed.slabs.length === 0 && (
                 <div className={`m-3 rounded-[12px] border-[1.5px] p-4 text-sm ${viewMode === 'cad' ? 'border-[#d8d4c9] bg-white text-[#5c6058]' : 'border-[#d8d4c9] bg-white text-[#5c6058]'}`}>
-                  ابھی کوئی پیس نہیں ہے — دائیں پینل سے ناپ لکھ کر پیس بنائیں، ڈایاگرام یہیں بنے گا۔
+                  {t('ابھی کوئی پیس نہیں ہے — دائیں پینل سے ناپ لکھ کر پیس بنائیں، ڈایاگرام یہیں بنے گا۔', 'No pieces yet — enter sizes in the side panel to make pieces; the diagram builds here.')}
                 </div>
               )}
               {packed.slabs.map((slab, si) => (
@@ -1783,7 +1918,10 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                   >
                     <defs>
                       <pattern id={`slabTex-${si}`} patternUnits="userSpaceOnUse" width={selectedLot.widthIn} height={selectedLot.lengthIn}>
-                        <image href={activeSlabPhoto} x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} preserveAspectRatio="none" />
+                        {/* slice (crop), never stretch: the old
+                            preserveAspectRatio="none" pulled a square photo
+                            into a tall slab and made the marble look odd. */}
+                        <image href={activeSlabPhoto} x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} preserveAspectRatio="xMidYMid slice" />
                       </pattern>
                       <pattern id={`grid-${si}`} width={12} height={12} patternUnits="userSpaceOnUse">
                         <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#e5e2da" strokeWidth={0.4} />
@@ -1896,7 +2034,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               ))}
               {packed.unplaced.length > 0 && (
                 <div className="m-3 rounded-[12px] border border-[#b3261e]/50 bg-[#fbe9e7] p-3 text-xs font-bold text-[#b3261e]">
-                  {packed.unplaced.length} پیس اس سلیب میں نہیں آئے — اور سلیب چاہیے۔
+                  {packed.unplaced.length} {t('پیس اس سلیب میں نہیں آئے — اور سلیب چاہیے۔', 'pieces did not fit this slab — more slabs needed.')}
                 </div>
               )}
             </div>
@@ -1905,9 +2043,9 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
           {/* Remnants strip — usable leftovers, save back to stock */}
           <div className="mt-2 rounded-[12px] border-[1.5px] border-[#2e7d4f]/40 bg-[#f7f5f0] p-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-extrabold text-[#1c1e1c]">بچے ہوئے پیس (Remnants):</span>
+              <span className="text-sm font-extrabold text-[#1c1e1c]">{t('بچے ہوئے پیس', 'Leftover Pieces')}:</span>
               {remnants.length === 0 ? (
-                <span className="text-xs text-[#5c6058]">ابھی کوئی بچا ہوا پیس نہیں — پیس کاٹنے کے بعد یہیں دکھے گا۔</span>
+                <span className="text-xs text-[#5c6058]">{t('ابھی کوئی بچا ہوا پیس نہیں — پیس کاٹنے کے بعد یہیں دکھے گا۔', 'No leftover pieces yet — they show here after cutting.')}</span>
               ) : (
                 <>
                   <span className="flex flex-wrap gap-1">
@@ -1919,7 +2057,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                   </span>
                   <button type="button" onClick={saveRemnantsToStock}
                     className="ms-auto rounded-[10px] bg-[#2e7d4f] px-3 py-2 text-xs font-extrabold text-white hover:bg-[#276b43]">
-                    اسٹاک میں محفوظ کریں
+                    {t('اسٹاک میں محفوظ کریں', 'Save to Stock')}
                   </button>
                 </>
               )}
@@ -1931,7 +2069,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
         <section className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
           {/* Job buttons — Stairs / Kitchen / Window Sill / Flooring / Vanity */}
           <div ref={catRef} className="flex flex-wrap items-center gap-1.5">
-            <span className="text-base font-extrabold text-[#1c1e1c]">کیٹگری:</span>
+            <span className="text-base font-extrabold text-[#1c1e1c]">{t('کیٹگری:', 'Category:')}</span>
             {JOBS.map((j) => (
               <button
                 key={j.id}
@@ -1943,7 +2081,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                     : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c] hover:bg-[#e9e6df]'
                 }`}
               >
-                {j.icon} {j.ur}
+                {j.icon} {optLang === 'ur' ? j.ur : j.en}
               </button>
             ))}
             <button
@@ -1951,7 +2089,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               onClick={() => applyJobPreset(job)}
               className="ms-auto rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-3 py-2 text-xs font-bold text-[#5c6058] hover:bg-[#f7f5f0]"
             >
-              پہلے والا نمونہ لگائیں
+              {t('پہلے والا نمونہ لگائیں', 'Apply Saved Pattern')}
             </button>
           </div>
         </section>
@@ -1959,44 +2097,44 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
           {/* Category smart form — ONLY these fields change per category */}
           <section className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
             <div className="mb-2 text-base font-extrabold text-[#1c1e1c]">
-              ناپ لکھیں — {jobUr} <span className="text-xs font-bold text-[#5c6058]">Measurements</span>
+              {t('ناپ لکھیں —', 'Enter Sizes —')} {optLang === 'ur' ? jobUr : jobEn} <span className="text-xs font-bold text-[#5c6058]">{t('Measurements', 'ناپ لکھیں')}</span>
             </div>
 
             {job === 'flooring' && (
               <div className="space-y-2">
                 <div className="flex flex-wrap gap-2">
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    کمرے کی لمبائی (فٹ):
+                    {t('کمرے کی لمبائی (فٹ):', 'Room Length (ft):')}
                     <input type="number" min={1} value={roomLenFt} onChange={(e) => setRoomLenFt(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    کمرے کی چوڑائی (فٹ):
+                    {t('کمرے کی چوڑائی (فٹ):', 'Room Width (ft):')}
                     <input type="number" min={1} value={roomWidFt} onChange={(e) => setRoomWidFt(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                 </div>
                 <div>
-                  <div className="text-[11px] font-bold text-[#5c6058]">ٹائل سائز:</div>
+                  <div className="text-[11px] font-bold text-[#5c6058]">{t('ٹائل سائز:', 'Tile Size:')}</div>
                   <div className="mt-0.5 flex gap-1.5">
                     {(['12x24', '24x24', 'custom'] as const).map((s) => (
                       <button key={s} type="button" onClick={() => setTileSizeId(s)}
                         className={`min-w-0 flex-1 rounded-[10px] border-[1.5px] px-2 py-2 text-xs font-extrabold ${
                           tileSizeId === s ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
                         }`}>
-                        {s === 'custom' ? 'اپنا سائز' : s}
+                        {s === 'custom' ? t('اپنا سائز', 'Custom Size') : s}
                       </button>
                     ))}
                   </div>
                   {tileSizeId === 'custom' && (
                     <div className="mt-1 flex gap-2">
                       <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                        چوڑائی (انچ):
+                        {t('چوڑائی (انچ):', 'Width (inches):')}
                         <input type="number" min={2} value={tileW} onChange={(e) => setTileW(Math.max(2, Number(e.target.value) || 12))}
                           className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                       </label>
                       <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                        لمبائی (انچ):
+                        {t('لمبائی (انچ):', 'Length (inches):')}
                         <input type="number" min={2} value={tileL} onChange={(e) => setTileL(Math.max(2, Number(e.target.value) || 24))}
                           className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                       </label>
@@ -2004,21 +2142,21 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                   )}
                 </div>
                 <div>
-                  <div className="text-[11px] font-bold text-[#5c6058]">نمونہ / پیٹرن:</div>
+                  <div className="text-[11px] font-bold text-[#5c6058]">{t('نمونہ / پیٹرن:', 'Pattern:')}</div>
                   <div className="mt-0.5 flex flex-wrap gap-1.5">
                     {FLOOR_PATTERNS.map((p) => (
                       <button key={p.id} type="button" onClick={() => setPattern(p.id)}
                         className={`rounded-[10px] border-[1.5px] px-2.5 py-2 text-xs font-extrabold ${
                           pattern === p.id ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
                         }`}>
-                        {p.ur}
+                        {optLang === 'ur' ? p.ur : p.en}
                       </button>
                     ))}
                   </div>
                 </div>
                 {/* Rooms — room-wise marble selection */}
                 <div>
-                  <div className="text-[11px] font-bold text-[#5c6058]">کمرے — ہر کمرے کا اپنا ماربل:</div>
+                  <div className="text-[11px] font-bold text-[#5c6058]">{t('کمرے — ہر کمرے کا اپنا ماربل:', 'Rooms — each room its own marble:')}</div>
                   <div className="mt-0.5 flex flex-wrap gap-1.5">
                     {rooms.map((r) => (
                       <button key={r.id} type="button" onClick={() => activateRoom(r)}
@@ -2030,18 +2168,18 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                     ))}
                     <button type="button" onClick={addRoom}
                       className="rounded-[10px] border-2 border-dashed border-[#b8860b] bg-transparent px-2.5 py-2 text-xs font-bold text-[#7a5a00] hover:bg-[#f6ead0]">
-                      + کمرہ
+                      {t('+ کمرہ', '+ Room')}
                     </button>
                   </div>
                   <label className="mt-1 flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
-                    اس کمرے کا نام:
+                    {t('اس کمرے کا نام:', 'This Room\'s Name:')}
                     <input type="text" value={activeRoom.name}
                       onChange={(e) => setRooms((prev) => prev.map((r) => (r.id === activeRoomId ? { ...r, name: e.target.value } : r)))}
                       className="h-10 min-w-0 flex-1 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-sm font-semibold text-[#1c1e1c]" />
                   </label>
                 </div>
                 <div className="rounded-[10px] bg-[#f7f5f0] p-2 text-xs font-bold text-[#5c6058]">
-                  ٹائل خود بن گئیں: {floorPieces[0]?.qty ?? 0} ٹائل
+                  {t('ٹائل خود بن گئیں:', 'Tiles auto-made:')} {floorPieces[0]?.qty ?? 0} {t('ٹائل', 'tiles')}
                   {floorPieces.length > 1 ? ` + ${floorPieces.slice(1).map((p) => `${p.label} ×${p.qty}`).join(' + ')}` : ''} — ڈایاگرام بیچ میں دیکھیں۔
                 </div>
               </div>
@@ -2051,24 +2189,24 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               <div className="space-y-2">
                 <div className="flex flex-wrap gap-2">
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    لمبائی (انچ):
+                    {t('لمبائی (انچ):', 'Length (inches):')}
                     <input type="number" min={1} value={kLen} onChange={(e) => setKLen(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    گہرائی (انچ):
+                    {t('گہرائی (انچ):', 'Depth (inches):')}
                     <input type="number" min={1} value={kDepth} onChange={(e) => setKDepth(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    بیک سپلیش (انچ):
+                    {t('بیک سپلیش (انچ):', 'Backsplash (inches):')}
                     <input type="number" min={0} value={kBacksplash} onChange={(e) => setKBacksplash(Math.max(0, Number(e.target.value) || 0))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    ایپرن / ڈراپ ایج (انچ):
+                    {t('ایپرن / ڈراپ ایج (انچ):', 'Apron / Drop Edge (inches):')}
                     <input type="number" min={0} value={kApron} onChange={(e) => setKApron(Math.max(0, Number(e.target.value) || 0))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
@@ -2076,26 +2214,26 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                 <div className="flex flex-wrap gap-2 text-xs font-bold">
                   <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
                     <input type="checkbox" checked={kSink} onChange={(e) => setKSink(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                    سنک کٹ آؤٹ
+                    {t('سنک کٹ آؤٹ', 'Sink Cutout')}
                   </label>
                   {job === 'kitchen' && (
                     <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
                       <input type="checkbox" checked={kHob} onChange={(e) => setKHob(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                      ہوب کٹ آؤٹ
+                      {t('ہوب کٹ آؤٹ', 'Hob Cutout')}
                     </label>
                   )}
                   <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
-                    رگ کا رخ:
+                    {t('رگ کا رخ:', 'Vein Direction:')}
                     <select value={kVein} onChange={(e) => setKVein(e.target.value as 'length' | 'width')}
                       className="rounded-md border border-[#d8d4c9] bg-white px-1 py-0.5 text-xs font-bold">
-                      <option value="length">لمبائی کی طرف</option>
-                      <option value="width">چوڑائی کی طرف</option>
+                      <option value="length">{t('لمبائی کی طرف', 'Along Length')}</option>
+                      <option value="width">{t('چوڑائی کی طرف', 'Along Width')}</option>
                     </select>
                   </label>
                 </div>
                 <button type="button" onClick={job === 'kitchen' ? buildKitchenPieces : buildVanityPieces}
                   className="w-full rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
-                  پیس بنائیں — ڈایاگرام بیچ میں دیکھیں
+                  {t('پیس بنائیں — ڈایاگرام بیچ میں دیکھیں', 'Make Pieces — see the diagram in the middle')}
                 </button>
               </div>
             )}
@@ -2104,29 +2242,29 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               <div className="space-y-2">
                 <div className="flex flex-wrap gap-2">
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    سیڑھیاں (تعداد):
+                    {t('سیڑھیاں (تعداد):', 'Stairs (count):')}
                     <input type="number" min={1} value={stSteps} onChange={(e) => setStSteps(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    سٹیپ لمبائی (انچ):
+                    {t('سٹیپ لمبائی (انچ):', 'Step Length (inches):')}
                     <input type="number" min={1} value={stTreadLen} onChange={(e) => setStTreadLen(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    سٹیپ گہرائی (انچ):
+                    {t('سٹیپ گہرائی (انچ):', 'Step Depth (inches):')}
                     <input type="number" min={1} value={stTreadDepth} onChange={(e) => setStTreadDepth(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    رائزر اونچائی (انچ):
+                    {t('رائزر اونچائی (انچ):', 'Riser Height (inches):')}
                     <input type="number" min={1} value={stRiserH} onChange={(e) => setStRiserH(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    لٹک (انچ):
+                    {t('لٹک (انچ):', 'Latak (inches):')}
                     <input type="number" min={1} value={stLatak} onChange={(e) => setStLatak(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
@@ -2134,19 +2272,19 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                 <div className="flex flex-wrap gap-2 text-xs font-bold">
                   <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
                     <input type="checkbox" checked={stSkirting} onChange={(e) => setStSkirting(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                    اسکرٹنگ
+                    {t('اسکرٹنگ', 'Skirting')}
                   </label>
                   <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
                     <input type="checkbox" checked={stLanding} onChange={(e) => setStLanding(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                    لینڈنگ سلیب
+                    {t('لینڈنگ سلیب', 'Landing Slab')}
                   </label>
                 </div>
                 <div className="rounded-[10px] border border-[#b8860b]/60 bg-[#f6ead0] p-2 text-[11px] font-bold text-[#7a5a00]">
-                  رائزر اسی سلیب کی رگ سے ملے گا جس سے سٹیپ کٹے گا۔ لٹک ہمیشہ بک میچ ہوتا ہے۔
+                  {t('رائزر اسی سلیب کی رگ سے ملے گا جس سے سٹیپ کٹے گا۔ لٹک ہمیشہ بک میچ ہوتا ہے۔', 'The riser matches the vein of the slab the step is cut from. Latak is always book-match.')}
                 </div>
                 <button type="button" onClick={buildStairsPieces}
                   className="w-full rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
-                  پیس بنائیں — ڈایاگرام بیچ میں دیکھیں
+                  {t('پیس بنائیں — ڈایاگرام بیچ میں دیکھیں', 'Make Pieces — see the diagram in the middle')}
                 </button>
               </div>
             )}
@@ -2155,17 +2293,17 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               <div className="space-y-2">
                 <div className="flex flex-wrap gap-2">
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    لمبائی (انچ):
+                    {t('لمبائی (انچ):', 'Length (inches):')}
                     <input type="number" min={1} value={wLen} onChange={(e) => setWLen(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    چوڑائی (انچ):
+                    {t('چوڑائی (انچ):', 'Width (inches):')}
                     <input type="number" min={1} value={wWid} onChange={(e) => setWWid(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
                   <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
-                    تعداد:
+                    {t('تعداد:', 'Qty:')}
                     <input type="number" min={1} value={wQty} onChange={(e) => setWQty(Math.max(1, Number(e.target.value) || 1))}
                       className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
                   </label>
@@ -2173,16 +2311,16 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                 <div className="flex flex-wrap gap-2 text-xs font-bold">
                   <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
                     <input type="checkbox" checked={wBullnose} onChange={(e) => setWBullnose(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                    بل نوز ایج
+                    {t('بل نوز ایج', 'Bullnose Edge')}
                   </label>
                   <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
                     <input type="checkbox" checked={wPolish} onChange={(e) => setWPolish(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                    پالش ایج
+                    {t('پالش ایج', 'Polished Edge')}
                   </label>
                 </div>
                 <button type="button" onClick={buildWindowPieces}
                   className="w-full rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
-                  پیس بنائیں — ڈایاگرام بیچ میں دیکھیں
+                  {t('پیس بنائیں — ڈایاگرام بیچ میں دیکھیں', 'Make Pieces — see the diagram in the middle')}
                 </button>
               </div>
             )}
@@ -2191,7 +2329,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
           {/* One-piece calculator + piece list (non-flooring jobs) */}
           {job !== 'flooring' && (
             <section className="rounded-[14px] border-[1.5px] border-[#2e7d4f]/40 bg-[#f7f5f0] p-3">
-              <div className="text-sm font-extrabold text-[#1c1e1c]">پیس شامل کریں — ایک وقت میں ایک پیس</div>
+              <div className="text-sm font-extrabold text-[#1c1e1c]">{t('پیس شامل کریں — ایک وقت میں ایک پیس', 'Add Pieces — one piece at a time')}</div>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
                   لمبائی:
@@ -2204,15 +2342,15 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                     className="h-10 w-14 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                 </label>
                 <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
-                  تعداد:
+                  {t('تعداد:', 'Qty:')}
                   <input type="number" min={1} value={pieceQty} onChange={(e) => setPieceQty(Math.max(1, Number(e.target.value) || 1))}
                     className="h-10 w-12 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                 </label>
-                <input type="text" value={pieceName} onChange={(e) => setPieceName(e.target.value)} placeholder="نام — مثلاً سٹیپ"
+                <input type="text" value={pieceName} onChange={(e) => setPieceName(e.target.value)} placeholder={t("نام — مثلاً سٹیپ", "Name — e.g. Step")}
                   className="h-10 w-24 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-2 text-sm font-semibold text-[#1c1e1c]" />
                 <button type="button" onClick={addPiece}
                   className="rounded-[12px] bg-[#2e7d4f] px-4 py-2.5 text-sm font-extrabold text-white hover:bg-[#276b43]">
-                  + پیس
+                  {t('+ پیس', '+ Piece')}
                 </button>
               </div>
               <div className="mt-2 flex flex-wrap gap-1">
@@ -2230,20 +2368,20 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
           {/* Drawings + DXF */}
           <section className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-extrabold text-[#1c1e1c]">ڈرائنگ:</span>
+              <span className="text-sm font-extrabold text-[#1c1e1c]">{t('ڈرائنگ:', 'Drawing:')}</span>
               <button type="button" onClick={() => attachRef.current?.click()}
                 className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white px-3 py-2 text-xs font-bold text-[#5f7a8a] hover:bg-[#f7f5f0]">
-                📎 ڈرائنگ لگائیں (AutoCAD / PDF / تصویر)
+                {t('📎 ڈرائنگ لگائیں (AutoCAD / PDF / تصویر)', '📎 Attach Drawing (AutoCAD / PDF / Photo)')}
               </button>
               <input ref={attachRef} type="file" accept=".dwg,.dxf,.pdf,image/*" multiple className="hidden"
                 onChange={(e) => { onAttachFiles(e.target.files); e.target.value = ''; }} />
               <button type="button" onClick={downloadDxf}
                 className="ms-auto rounded-[12px] border-2 border-[#b8860b] bg-white px-3 py-2 text-xs font-extrabold text-[#7a5a00] hover:bg-[#f6ead0]">
-                ⬇ DXF ڈاؤن لوڈ (AutoCAD)
+                {t('⬇ DXF ڈاؤن لوڈ (AutoCAD)', '⬇ Download DXF (AutoCAD)')}
               </button>
             </div>
             <div className="mt-1 text-[11px] text-[#5c6058]">
-              PDF کو DWG میں بدلنا AutoCAD کا کام ہے — یہاں سے ڈایاگرام کی DXF فائل لے کر AutoCAD میں کھول سکتے ہیں۔
+              {t('PDF کو DWG میں بدلنا AutoCAD کا کام ہے — یہاں سے ڈایاگرام کی DXF فائل لے کر AutoCAD میں کھول سکتے ہیں۔', 'Turning a PDF into DWG is AutoCAD\'s job — take the diagram\'s DXF from here and open it in AutoCAD.')}
             </div>
             {attachments.map((a) => (
               <span key={a.id} className="mt-1 inline-flex items-center gap-1 rounded-full border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-3 py-1.5 text-xs font-bold text-[#1c1e1c]">
@@ -2260,8 +2398,8 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               return (
                 <div className="mt-2 overflow-hidden rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white">
                   <div className="flex items-center justify-between px-2 py-1 text-[11px] font-bold text-[#5c6058]">
-                    <span>منسلک ڈرائنگ — {att.name}</span>
-                    <button type="button" onClick={() => setPreviewAttId(null)} className="text-[#5c6058] hover:text-[#1c1e1c]">بند کریں ×</button>
+                    <span>{t('منسلک ڈرائنگ —', 'Attached Drawing —')} {att.name}</span>
+                    <button type="button" onClick={() => setPreviewAttId(null)} className="text-[#5c6058] hover:text-[#1c1e1c]">{t('بند کریں ×', 'Close ×')}</button>
                   </div>
                   {att.kind === 'image' ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -2269,7 +2407,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                   ) : att.kind === 'pdf' ? (
                     <iframe src={att.url} title={att.name} className="h-64 w-full bg-white" />
                   ) : (
-                    <div className="p-3 text-xs text-[#5c6058]">یہ فائل ({att.name}) براؤزر میں نہیں کھلتی — AutoCAD میں کھولیں، یا DXF ڈاؤن لوڈ کریں۔</div>
+                    <div className="p-3 text-xs text-[#5c6058]">{t('یہ فائل', 'This file')} ({att.name}) {t('براؤزر میں نہیں کھلتی — AutoCAD میں کھولیں، یا DXF ڈاؤن لوڈ کریں۔', 'does not open in the browser — open it in AutoCAD, or download the DXF.')}</div>
                   )}
                 </div>
               );
@@ -2279,60 +2417,60 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
           {/* BILL — the ONE shared calculation */}
           <section ref={billRef} className="rounded-[14px] border-2 border-[#2e7d4f]/60 bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
             <div className="mb-2 flex flex-wrap items-center gap-2">
-              <span className="text-lg font-extrabold text-[#1c1e1c]">بل / کوٹیشن</span>
+              <span className="text-lg font-extrabold text-[#1c1e1c]">{t('بل / کوٹیشن', 'Bill / Quotation')}</span>
               <span className="inline-flex items-center rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white p-1">
                 <button type="button" onClick={() => setBillingMode('marble')}
                   className={`rounded-lg px-3 py-1.5 text-xs font-extrabold ${billingMode === 'marble' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}>
-                  ماربل کے ساتھ
+                  {t('ماربل کے ساتھ', 'With Marble')}
                 </button>
                 <button type="button" onClick={() => setBillingMode('cutting')}
                   className={`rounded-lg px-3 py-1.5 text-xs font-extrabold ${billingMode === 'cutting' ? 'bg-[#1c1e1c] text-[#f5c542]' : 'text-[#1c1e1c]'}`}>
-                  صرف کٹنگ
+                  {t('صرف کٹنگ', 'Cutting Only')}
                 </button>
               </span>
             </div>
             <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
-              گاہک کا نام:
-              <input type="text" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="مثلاً حاجی محمد طارق"
+              {t('گاہک کا نام:', 'Customer Name:')}
+              <input type="text" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder={t("مثلاً حاجی محمد طارق", "e.g. Haji Muhammad Tariq")}
                 className="h-11 min-w-0 flex-1 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-base font-semibold text-[#1c1e1c]" />
             </label>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
-                کٹنگ ریٹ (روپے/فٹ):
+                {t('کٹنگ ریٹ (روپے/فٹ):', 'Cutting Rate (Rs/ft):')}
                 <input type="number" min={0} value={rftRate} onChange={(e) => setRftRate(Math.max(0, Number(e.target.value) || 0))}
                   className="h-11 w-16 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-1 text-center text-base font-semibold text-[#1c1e1c]" />
               </label>
               <span className="text-[11px] font-bold text-[#5c6058]">
-                سلیب: {bill.slabsUsed} · کٹنگ: {Math.round(bill.cutRft)} فٹ · رقبہ: {Math.round(bill.usedAreaSqFt)} فٹ
+                {t('سلیب:', 'Slabs:')} {bill.slabsUsed} · {t('کٹنگ:', 'Cutting:')} {Math.round(bill.cutRft)} {t('فٹ', 'ft')} · {t('رقبہ:', 'Area:')} {Math.round(bill.usedAreaSqFt)} {t('فٹ', 'sq ft')}
               </span>
             </div>
             <div className="mt-2 space-y-1 text-xs">
               <div className="flex min-w-0 justify-between gap-2 border-b border-[#d8d4c9] pb-2">
                 <span className="min-w-0 flex-1 text-[#5c6058]">
-                  مٹیریل — {billingMode === 'cutting' || isNoMarble ? 'ماربل نہیں (صرف کٹنگ)' : `${bill.slabsUsed} سلیب × ${Math.round(bill.slabAreaSqFt)} فٹ × ${selectedLot.ratePerSqFt} روپے`}
+                  {t('مٹیریل —', 'Material —')} {billingMode === 'cutting' || isNoMarble ? t('ماربل نہیں (صرف کٹنگ)', 'No marble (cutting only)') : `${bill.slabsUsed} ${t('سلیب', 'slabs')} × ${Math.round(bill.slabAreaSqFt)} ${t('فٹ', 'sq ft')} × ${selectedLot.ratePerSqFt} ${t('روپے', 'Rs')}`}
                 </span>
                 <span className="shrink-0 font-bold">{bill.materialCost.toLocaleString()} روپے</span>
               </div>
               <div className="flex min-w-0 justify-between gap-2 border-b border-[#d8d4c9] pb-2">
-                <span className="min-w-0 flex-1 text-[#5c6058]">کٹنگ — {Math.round(bill.cutRft)} فٹ × {rftRate} روپے</span>
+                <span className="min-w-0 flex-1 text-[#5c6058]">{t('کٹنگ —', 'Cutting —')} {Math.round(bill.cutRft)} {t('فٹ', 'ft')} × {rftRate} {t('روپے', 'Rs')}</span>
                 <span className="shrink-0 font-bold">{bill.cuttingCost.toLocaleString()} روپے</span>
               </div>
               <div className="flex min-w-0 justify-between gap-2 text-lg font-extrabold text-[#7a5a00]">
-                <span>کل</span>
+                <span>{t('کل', 'Total')}</span>
                 <span className="shrink-0">{bill.grandTotal.toLocaleString()} روپے</span>
               </div>
               <div className="text-[11px] text-[#5c6058]">
-                یہی کل آرڈر میں بھی جائے گا — بل اور آرڈر کا حساب ایک ہی ہے۔
+                {t('یہی کل آرڈر میں بھی جائے گا — بل اور آرڈر کا حساب ایک ہی ہے۔', 'This same total goes into the order — the bill and the order share one calculation.')}
               </div>
             </div>
             <div ref={shareRef} className="mt-2 flex flex-wrap gap-2">
               <button type="button" onClick={sendToOrder}
                 className="rounded-[12px] bg-[#2e7d4f] px-4 py-2.5 text-sm font-extrabold text-white hover:bg-[#276b43]">
-                بل آرڈر میں بھیجیں
+                {t('بل آرڈر میں بھیجیں', 'Send Bill to Order')}
               </button>
               <a href={`https://wa.me/?text=${encodeURIComponent(billText)}`} target="_blank" rel="noreferrer"
                 className="rounded-[12px] bg-[#2e7d4f] px-4 py-2.5 text-sm font-extrabold text-white hover:bg-[#276b43]">
-                واٹس ایپ پر بھیجیں
+                {t('واٹس ایپ پر بھیجیں', 'Send on WhatsApp')}
               </a>
               <button type="button"
                 onClick={async () => {
@@ -2345,15 +2483,15 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                   }
                 }}
                 className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white px-4 py-2.5 text-sm font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">
-                {copied ? '✓ کاپی ہو گیا' : 'بل کاپی کریں'}
+                {copied ? t('✓ کاپی ہو گیا', '✓ Copied') : t('بل کاپی کریں', 'Copy Bill')}
               </button>
               <button type="button" onClick={downloadDiagramPng}
                 className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white px-4 py-2.5 text-sm font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">
-                🖼️ ڈایاگرام تصویر ڈاؤن لوڈ
+                {t('🖼️ ڈایاگرام تصویر ڈاؤن لوڈ', '🖼️ Download Diagram Image')}
               </button>
               <button type="button" onClick={() => window.print()}
                 className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-white px-4 py-2.5 text-sm font-bold text-[#1c1e1c] hover:bg-[#f7f5f0]">
-                🖨️ پرنٹ کریں
+                {t('🖨️ پرنٹ کریں', '🖨️ Print')}
               </button>
             </div>
           </section>
@@ -2367,7 +2505,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               onClick={onBack}
               className="rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]"
             >
-              ← واپس — مینوئل آرڈر (Back to Manual Orders)
+              {t('← واپس — مینوئل آرڈر', '← Back to Manual Orders')}
             </button>
           )}
         </div>

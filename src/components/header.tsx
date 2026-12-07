@@ -446,19 +446,24 @@ export function Header() {
       return;
     }
 
-    try {
+    // Voice search: 'ur-PK' recognition is not installed on many phones,
+    // so it fails with language-not-supported and the customer only hears
+    // "voice not captured" (2026-12-07). Retry once in English — marble
+    // names are usually caught either way — instead of giving up.
+    let langTriedUrdu = false;
+    const startRecognition = (lang: string) => {
       const recognition = new SpeechRecognition();
       recognitionRef.current = recognition;
       recognition.continuous = false;
       recognition.interimResults = true;
-      recognition.lang = language === 'ur' ? 'ur-PK' : 'en-US';
+      recognition.lang = lang;
 
       recognition.onstart = () => {
         setIsListening(true);
         toast({
           title: language === 'ur' ? "آواز سنی جا رہی ہے..." : "Listening...",
-          description: language === 'ur' 
-            ? "برائے مہربانی ماربل یا پروڈکٹ کا نام بولیں۔" 
+          description: language === 'ur'
+            ? "برائے مہربانی ماربل یا پروڈکٹ کا نام بولیں۔"
             : "Speak a product name (e.g., 'Karara Marble' or 'Chemical')",
         });
       };
@@ -479,6 +484,14 @@ export function Header() {
       recognition.onerror = (event: any) => {
         console.warn("Speech recognition error:", event.error);
         setIsListening(false);
+        if (event.error === 'language-not-supported' && langTriedUrdu) {
+          // Second try, in English — the phone may simply not have Urdu.
+          langTriedUrdu = false;
+          try {
+            startRecognition('en-US');
+          } catch {}
+          return;
+        }
         if (event.error !== 'no-speech' && event.error !== 'aborted') {
           toast({
             variant: "destructive",
@@ -496,6 +509,11 @@ export function Header() {
       };
 
       recognition.start();
+    };
+
+    try {
+      langTriedUrdu = language === 'ur';
+      startRecognition(language === 'ur' ? 'ur-PK' : 'en-US');
     } catch (e) {
       console.error("Error starting speech recognition:", e);
       setIsListening(false);

@@ -577,9 +577,23 @@ export function CalculatorVoiceGuide({
     setVoiceLang(language === 'ur' ? 'ur' : 'en');
   }, [language]);
 
+  // Warm the speech voices up on mount: on phones getVoices() is empty
+  // until 'voiceschanged' fires, and speaking with ur-PK when no Urdu
+  // voice exists is silently dropped on some browsers (2026-12-07 —
+  // the Voice Guide button did nothing). Keep a ready flag so speakText
+  // can fall back to an installed voice instead of silence.
+  const [voicesReady, setVoicesReady] = useState(false);
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       setSpeechSupported(false);
+    } else if (window.speechSynthesis.getVoices().length > 0) {
+      setVoicesReady(true);
+    } else {
+      const warm = () => setVoicesReady(true);
+      window.speechSynthesis.addEventListener('voiceschanged', warm);
+      // One nudge: some browsers only fill the list after a first call.
+      window.speechSynthesis.getVoices();
+      return () => window.speechSynthesis.removeEventListener('voiceschanged', warm);
     }
     return () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -603,12 +617,19 @@ export function CalculatorVoiceGuide({
       const voices = window.speechSynthesis.getVoices();
 
       if (langCode === 'ur') {
-        utterance.lang = 'ur-PK';
         const preferredVoice =
           voices.find((v) => v.lang.toLowerCase().startsWith('ur')) ||
           voices.find((v) => v.lang.toLowerCase().startsWith('hi')) ||
           voices.find((v) => v.lang.toLowerCase().includes('pk'));
-        if (preferredVoice) utterance.voice = preferredVoice;
+        if (preferredVoice) {
+          utterance.lang = 'ur-PK';
+          utterance.voice = preferredVoice;
+        } else {
+          // No Urdu/Hindi voice installed: asking for ur-PK is dropped
+          // silently on some phones. Speak with the default voice instead
+          // of nothing — the words are still heard.
+          utterance.lang = 'en-US';
+        }
         utterance.rate = 0.95;
       } else {
         utterance.lang = 'en-US';
@@ -627,7 +648,9 @@ export function CalculatorVoiceGuide({
     } catch {
       setIsSpeaking(false);
     }
-  }, []);
+    // voicesReady re-creates this once the phone's voice list has loaded,
+    // so the first tap after warm-up picks a real voice.
+  }, [voicesReady]);
 
   useEffect(() => {
     if (lastTypeRef.current !== calculatorType) {
