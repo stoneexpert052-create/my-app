@@ -15,10 +15,10 @@ import {
   getSupplierRateRequests,
   submitSupplierRateRequest,
   verifySupplierPassword,
-  getMarbles,
   getFixingMaterials,
   getSupplierRatePhotos,
   addSupplierRatePhoto,
+  getMarbles,
   processImageFile,
   Supplier, 
   SupplierRate,
@@ -29,14 +29,12 @@ import {
   getHomepageConfig
 } from '@/lib/admin-actions';
 import {
-  SupplierRateSheetMatrix,
   CatalogImageRef,
   THICKNESS_OPTIONS,
   extractThicknessFromRate,
   parseStoneNameAndSize
 } from '@/components/supplier-rate-sheet-matrix';
-import { CuttingOptimizerPro } from '@/components/cutting-optimizer-pro';
-import type { Marble } from '@/lib/types';
+import { SupplierCuttingOptimizer } from '@/components/supplier-cutting-optimizer';
 import { 
   Check, 
   Loader2, 
@@ -120,15 +118,8 @@ function SupplierPortalContent() {
   const [supplier, setSupplier] = useState<Supplier | null>(null);
   const [proposals, setProposals] = useState<SupplierProposal[]>([]);
   const [rateRequests, setRateRequests] = useState<SupplierRateRequest[]>([]);
-  const [activeTab, setActiveTab] = useState<'rates' | 'new-product' | 'proposals' | 'cutting-optimizer'>('rates');
-  const [portalRateView, setPortalRateView] = useState<'matrix' | 'list'>('matrix');
+  const [activeTab, setActiveTab] = useState<'products' | 'proposals' | 'cutting-optimizer'>('products');
   
-  // Action Feedback States
-  const [updatingRateId, setUpdatingRateId] = useState<string | null>(null);
-  const [successRateId, setSuccessRateId] = useState<string | null>(null);
-  const [submittingProposal, setSubmittingProposal] = useState(false);
-  const [proposalSuccess, setProposalSuccess] = useState(false);
-
   // First-time Factory Profile Onboarding (Step 1) States
   const [showFactoryOnboarding, setShowFactoryOnboarding] = useState(false);
   const [savingFactoryProfile, setSavingFactoryProfile] = useState(false);
@@ -141,33 +132,29 @@ function SupplierPortalContent() {
     factoryImageUrl: ''
   });
 
-  // Fast / Short Material + Rate + Photo Batch Uploader (Step 2) States
+  // Catalog + stock photos (product list photos and name suggestions)
   const [catalogProductNames, setCatalogProductNames] = useState<string[]>([]);
   const [catalogProducts, setCatalogProducts] = useState<CatalogImageRef[]>([]);
-  const [allMarbles, setAllMarbles] = useState<Marble[]>([]);
   const [listRatePhotos, setListRatePhotos] = useState<SupplierRatePhoto[]>([]);
   const [uploadingListRateId, setUploadingListRateId] = useState<string | null>(null);
-  const [quickItem, setQuickItem] = useState({
+
+  // NEW (Sir's spec 2026-12-07): product list view + full-screen product editor.
+  const [productViewMode, setProductViewMode] = useState<'table' | 'cards'>('table');
+  const [editingProduct, setEditingProduct] = useState<{ mode: 'edit' | 'new'; rate: SupplierRate | null } | null>(null);
+  const [editorForm, setEditorForm] = useState({
     productName: '',
-    size: '24"',
+    materialType: 'Marble',
+    origin: 'Local' as 'Local' | 'Imported',
     thickness: '6-Sutar',
+    size: '24"',
     rate: '',
-    images: [] as string[]
+    unit: 'Square feet',
+    description: '',
+    imageUrl: null as string | null,
+    imageFileName: '',
   });
-  const [quickDraftList, setQuickDraftList] = useState<Array<{
-    id: string;
-    productName: string;
-    size: string;
-    thickness: string;
-    rate: number;
-    images: string[];
-  }>>([]);
-  const [uploadingQuickPhoto, setUploadingQuickPhoto] = useState(false);
-  const [submittingQuickBatch, setSubmittingQuickBatch] = useState(false);
-  const [quickSubmitSuccessMsg, setQuickSubmitSuccessMsg] = useState<string | null>(null);
-  
-  // Editing Rates Temporary Local State
-  const [editedRates, setEditedRates] = useState<{ [rateId: string]: number }>({});
+  const [savingEditor, setSavingEditor] = useState(false);
+  const [uploadingEditorPhoto, setUploadingEditorPhoto] = useState(false);
 
   // Password Lock States
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -183,20 +170,6 @@ function SupplierPortalContent() {
 
   // Category Filter State
   const [categoryFilter, setCategoryFilter] = useState('All');
-
-  // New Product Proposal Form State
-  const [newProductForm, setNewProductForm] = useState({
-    productName: '',
-    materialType: 'Marble' as any,
-    origin: 'Local' as any,
-    thickness: '6-Sutar',
-    size: 'Slab',
-    rate: '',
-    description: '',
-    image: null as string | null,
-    imageFileName: '',
-    unit: 'Square feet'
-  });
 
   // Dynamic categories synced with global settings
   const [dynamicCategories, setDynamicCategories] = useState<{ id: string; labelEn: string; labelUr: string }[]>(() => APP_PRODUCT_CATEGORIES);
@@ -239,12 +212,6 @@ function SupplierPortalContent() {
     const catParam = searchParams?.get('category');
     if (catParam) {
       setCategoryFilter(catParam);
-      // Auto-set the proposal material type and unit
-      setNewProductForm(prev => ({
-        ...prev,
-        materialType: catParam,
-        unit: getDefaultUnitForCategory(catParam)
-      }));
     }
   }, [searchParams]);
 
@@ -257,8 +224,6 @@ function SupplierPortalContent() {
         getMarbles().catch(() => []),
         getFixingMaterials().catch(() => [])
       ]);
-
-      setAllMarbles(marblesList || []);
 
       const combinedCatalog: CatalogImageRef[] = [
         ...(marblesList || []).map((m) => ({
@@ -326,15 +291,6 @@ function SupplierPortalContent() {
         if (needsOnboarding) {
           setShowFactoryOnboarding(true);
         }
-        // Initialize local rate edit states
-        const ratesMap: { [key: string]: number } = {};
-        if (supData.rates) {
-          supData.rates.forEach(r => {
-            ratesMap[r.id] = r.rate;
-          });
-        }
-        setEditedRates(ratesMap);
-
         const safeAllowed = Array.isArray(supData.allowedCategories) ? supData.allowedCategories : [];
         const safeMaterials = Array.isArray(supData.materialsSupplied) ? supData.materialsSupplied : [];
         const rawAllowed = safeAllowed.length > 0
@@ -348,11 +304,6 @@ function SupplierPortalContent() {
           : fallbackCat;
 
         setCategoryFilter(rawAllowed.includes('All') ? 'All' : effectiveCat);
-        setNewProductForm(prev => ({
-          ...prev,
-          materialType: effectiveCat as any,
-          unit: getDefaultUnitForCategory(effectiveCat)
-        }));
         
         // Auto-unlock if pin was provided in query string or session matches
         const unlockedParam = searchParams?.get('unlocked');
@@ -534,7 +485,7 @@ function SupplierPortalContent() {
       if (res.success) {
         setSupplier(updatedSupplier);
         setShowFactoryOnboarding(false);
-        setActiveTab('rates');
+        setActiveTab('products');
         toast({
           title: "فیکٹری پروفائل محفوظ ہو گئی! ✅",
           description: "اب آپ اپنے مٹیریل، ریٹ اور تصاویر شامل کر کے سبمٹ کر سکتے ہیں۔"
@@ -551,146 +502,180 @@ function SupplierPortalContent() {
     }
   };
 
-  // Step 2 Fast/Short Add: Add current row to draft queue
-  const handleAddQuickDraftItem = () => {
-    const cleanName = quickItem.productName.trim();
-    const numRate = Number(quickItem.rate);
-    if (!cleanName) {
-      toast({
-        variant: "destructive",
-        title: "مٹیریل کا نام درج کریں",
-        description: "براہ کرم پتھر یا مٹیریل کا نام لکھیں۔"
+  // NEW (Sir's spec 2026-12-07): open the full-screen product editor.
+  // null = brand-new product; a rate = edit that existing product.
+  const openEditor = (rate: SupplierRate | null) => {
+    if (!rate) {
+      const cat = categoryFilter !== 'All' ? categoryFilter : (allowedCategoriesList[0] || 'Marble');
+      setEditorForm({
+        productName: '',
+        materialType: cat,
+        origin: 'Local',
+        thickness: '6-Sutar',
+        size: '24"',
+        rate: '',
+        unit: getDefaultUnitForCategory(cat),
+        description: '',
+        imageUrl: null,
+        imageFileName: '',
       });
+      setEditingProduct({ mode: 'new', rate: null });
       return;
     }
-    if (!numRate || Number.isNaN(numRate) || numRate <= 0) {
-      toast({
-        variant: "destructive",
-        title: "درست ریٹ درج کریں",
-        description: "براہ کرم ریٹ (PKR) درج کریں۔"
-      });
-      return;
-    }
-    setQuickDraftList(prev => [
-      ...prev,
-      {
-        id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        productName: cleanName,
-        size: quickItem.size || '24"',
-        thickness: quickItem.thickness || '6-Sutar',
-        rate: numRate,
-        images: [...quickItem.images]
-      }
-    ]);
-    setQuickItem(prev => ({
-      productName: '',
-      size: prev.size || '24"',
-      thickness: prev.thickness || '6-Sutar',
-      rate: '',
-      images: []
-    }));
+    const parsed = parseStoneNameAndSize(rate);
+    setEditorForm({
+      productName: parsed.baseName,
+      materialType: rate.materialType || 'Marble',
+      origin: 'Local',
+      thickness: parsed.thickness,
+      size: parsed.sizeSlot,
+      rate: String(rate.rate ?? ''),
+      unit: rate.unit || 'Square feet',
+      description: '',
+      imageUrl: resolveSimpleCardPhoto(rate).url,
+      imageFileName: '',
+    });
+    setEditingProduct({ mode: 'edit', rate });
   };
 
-  // Step 2 Fast/Short Add: Submit one or multiple materials + photos to Admin
-  const handleSubmitQuickItems = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!supplier) return;
-
-    const itemsToSubmit = [...quickDraftList];
-    const inlineName = quickItem.productName.trim();
-    const inlineRate = Number(quickItem.rate);
-    if (inlineName && !Number.isNaN(inlineRate) && inlineRate > 0) {
-      itemsToSubmit.push({
-        id: `inline-${Date.now()}`,
-        productName: inlineName,
-        size: quickItem.size || '24"',
-        thickness: quickItem.thickness || '6-Sutar',
-        rate: inlineRate,
-        images: [...quickItem.images]
-      });
-    }
-
-    if (itemsToSubmit.length === 0) {
-      toast({
-        variant: "destructive",
-        title: "کوئی مٹیریل درج نہیں ہے",
-        description: "کم از کم ایک مٹیریل کا نام اور ریٹ درج کر کے سبمٹ کریں۔"
-      });
-      return;
-    }
-
-    setSubmittingQuickBatch(true);
-    setQuickSubmitSuccessMsg(null);
-    const defaultCategory = allowedCategoriesList[0] || 'Marble';
-    let successCount = 0;
-
+  // Editor photo upload — compressed, then (for an existing product) also
+  // saved straight into the supplier_rate_photos gallery.
+  const handleEditorPhotoUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploadingEditorPhoto(true);
     try {
-      for (const item of itemsToSubmit) {
-        const primaryImg = item.images[0] || '';
-        const res = await submitSupplierProposal({
+      const compressed = await processImageFile(files[0]);
+      setEditorForm(prev => ({ ...prev, imageUrl: compressed, imageFileName: files[0].name }));
+      if (editingProduct?.mode === 'edit' && editingProduct.rate && supplier) {
+        const parsed = parseStoneNameAndSize(editingProduct.rate);
+        await addSupplierRatePhoto({
           supplierId: supplier.id,
           supplierName: supplier.name,
-          productName: item.productName,
-          materialType: defaultCategory,
-          origin: 'Local',
-          thickness: item.thickness || (item.size.includes('12') ? '4-Sutar' : '6-Sutar'),
-          size: item.size || '24"',
-          rate: item.rate,
-          description: `${item.productName} — ${defaultCategory}, Local · ${item.size || '24"'} ${item.thickness || '6-Sutar'} · supplied by ${supplier.name}`,
-          imageUrl: primaryImg || `https://placehold.co/400x300?text=${encodeURIComponent(item.productName)}`,
-          unit: getDefaultUnitForCategory(defaultCategory)
-        });
-        if (res.success) {
-          successCount++;
-          // Also persist uploaded real stock photos directly into supplier_rate_photos gallery
-          if (item.images.length > 0) {
-            const slotKey = item.size.includes('12x12') || item.size.includes('12"×12"')
-              ? '12x12'
-              : item.size.includes('12x24') || item.size.includes('12"×24"')
-              ? '12x24'
-              : item.size.includes('Gangsaw')
-              ? 'Gangsaw'
-              : item.size || 'Standard';
-            for (const imgUrl of item.images) {
-              await addSupplierRatePhoto({
-                supplierId: supplier.id,
-                supplierName: supplier.name,
-                baseName: item.productName,
-                sizeSlot: slotKey,
-                thickness: item.thickness || '6-Sutar',
-                imageUrl: imgUrl,
-                uploadedBy: 'supplier'
-              }).catch(() => null);
-            }
-          }
-        }
-      }
-
-      if (successCount > 0) {
-        setQuickDraftList([]);
-        setQuickItem({ productName: '', size: '24"', thickness: '6-Sutar', rate: '', images: [] });
-        const msg = `${successCount} مٹیریل کی ریکویسٹ اور تصاویر ایڈمن کو کامیابی سے بھیج دی گئی ہیں! منظور ہوتے ہی یہ ایپ میں شامل ہو جائیں گی۔`;
-        setQuickSubmitSuccessMsg(msg);
-        toast({
-          title: "ریکویسٹ ایڈمن کو بھیج دی گئی! ✅",
-          description: msg
-        });
-        const [refreshedProps, refreshedPhotos] = await Promise.all([
-          getSupplierProposals(),
-          getSupplierRatePhotos(supplier.id).catch(() => listRatePhotos)
-        ]);
-        setProposals(refreshedProps.filter(p => p.supplierId === supplier.id));
-        setListRatePhotos(refreshedPhotos);
-        setTimeout(() => setQuickSubmitSuccessMsg(null), 6000);
+          baseName: parsed.baseName,
+          sizeSlot: parsed.sizeSlot,
+          thickness: parsed.thickness,
+          materialId: editingProduct.rate.materialId,
+          imageUrl: compressed,
+          uploadedBy: 'supplier',
+        }).catch(() => null);
+        const refreshed = await getSupplierRatePhotos(supplier.id).catch(() => listRatePhotos);
+        setListRatePhotos(refreshed);
       }
     } catch (err: any) {
       toast({
-        variant: "destructive",
-        title: "سبمٹ کرنے میں خرابی",
-        description: err.message || "براہ کرم دوبارہ کوشش کریں۔"
+        variant: 'destructive',
+        title: 'تصویر اپلوڈ نہیں ہو سکی',
+        description: err.message || 'براہ کرم دوبارہ کوشش کریں۔',
       });
     } finally {
-      setSubmittingQuickBatch(false);
+      setUploadingEditorPhoto(false);
+    }
+  };
+
+  // Save the editor — approval flow UNCHANGED:
+  // new product -> proposal to admin; existing rate change -> rate request
+  // to admin; photo / unit change -> saved directly on the rate record.
+  const handleSaveEditor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supplier || !editingProduct) return;
+    const name = editorForm.productName.trim();
+    const rateNum = Number(editorForm.rate);
+    if (!name) {
+      toast({
+        variant: 'destructive',
+        title: 'پروڈکٹ کا نام ضروری ہے',
+        description: 'براہ کرم پتھر / پروڈکٹ کا نام درج کریں۔',
+      });
+      return;
+    }
+    if (!rateNum || rateNum <= 0) {
+      toast({
+        variant: 'destructive',
+        title: 'صحیح ریٹ درج کریں',
+        description: 'ریٹ صفر سے زیادہ ہونا چاہیے۔',
+      });
+      return;
+    }
+    if (
+      editingProduct.mode === 'new' &&
+      isRestrictedAccess &&
+      !allowedCategoriesList.some(cat => cat.toLowerCase() === editorForm.materialType.toLowerCase())
+    ) {
+      toast({
+        variant: 'destructive',
+        title: 'Category Access Restricted / رسائی محدود ہے',
+        description: `آپ صرف مجاز کیٹگریز (${allowedCategoriesList.join(', ')}) میں آئٹم اپلوڈ کر سکتے ہیں۔`,
+      });
+      return;
+    }
+    setSavingEditor(true);
+    try {
+      if (editingProduct.mode === 'new') {
+        const isStone = !['Abrasive', 'Chemical', 'Adhesive', 'Tool'].includes(editorForm.materialType);
+        const res = await submitSupplierProposal({
+          supplierId: supplier.id,
+          supplierName: supplier.name,
+          productName: name,
+          materialType: editorForm.materialType,
+          origin: editorForm.origin,
+          thickness: isStone ? editorForm.thickness : '',
+          size: isStone ? editorForm.size : '',
+          rate: rateNum,
+          description: editorForm.description.trim(),
+          imageUrl: editorForm.imageUrl || `https://placehold.co/400x300?text=${encodeURIComponent(name)}`,
+          unit: editorForm.unit,
+        });
+        if (!res.success) throw new Error(res.error || 'Failed to submit proposal.');
+        toast({
+          title: 'ریکویسٹ ایڈمن کو بھیج دی گئی! ✅',
+          description: `"${name}" ایڈمن کی منظوری کے لیے سبمٹ ہو گیا ہے۔`,
+        });
+        setEditingProduct(null);
+        await loadData();
+        setActiveTab('proposals');
+        return;
+      }
+
+      const rate = editingProduct.rate!;
+      const photoChanged = Boolean(editorForm.imageUrl) && editorForm.imageUrl !== rate.imageUrl && !editorForm.imageUrl!.includes('placehold.co');
+      const unitChanged = (editorForm.unit || 'Square feet') !== (rate.unit || 'Square feet');
+      if (photoChanged || unitChanged) {
+        const updatedRates = (supplier.rates || []).map(r =>
+          r.id === rate.id
+            ? { ...r, imageUrl: photoChanged ? editorForm.imageUrl! : r.imageUrl, unit: editorForm.unit }
+            : r,
+        );
+        const saved = await saveSupplier({ ...supplier, rates: updatedRates });
+        if (!saved.success) throw new Error(saved.error || 'Could not save photo.');
+      }
+      if (rateNum !== rate.rate) {
+        const req = await submitSupplierRateRequest({
+          supplierId: supplier.id,
+          supplierName: supplier.name,
+          materialId: rate.materialId,
+          materialName: rate.materialName,
+          materialType: rate.materialType || 'marble',
+          currentRate: rate.rate,
+          proposedRate: rateNum,
+        });
+        if (!req.success) throw new Error(req.error || 'Could not submit rate request.');
+      }
+      toast({
+        title: 'محفوظ ہو گیا! ✅',
+        description: rateNum !== rate.rate
+          ? 'نیا ریٹ ایڈمن کی منظوری کے لیے بھیج دیا گیا ہے۔'
+          : 'پروڈکٹ کی تفصیل محفوظ ہو گئی ہے۔',
+      });
+      setEditingProduct(null);
+      await loadData();
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'محفوظ نہیں ہو سکا',
+        description: err.message || 'براہ کرم دوبارہ کوشش کریں۔',
+      });
+    } finally {
+      setSavingEditor(false);
     }
   };
 
@@ -785,80 +770,6 @@ function SupplierPortalContent() {
     return false;
   });
 
-  // Compress and read image as base64 client-side
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const img = new (window as any).Image();
-      img.onload = () => {
-        // Compress using Canvas
-        const canvas = document.createElement('canvas');
-        let width = img.width;
-        let height = img.height;
-        
-        // Scale down to max 600px width/height to keep size tiny
-        const maxDim = 600;
-        if (width > maxDim || height > maxDim) {
-          if (width > height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
-        }
-        
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, width, height);
-        
-        // Base64 string at 0.5 quality
-        const compressedBase64 = canvas.toDataURL('image/jpeg', 0.5);
-        setNewProductForm(prev => ({
-          ...prev,
-          image: compressedBase64,
-          imageFileName: file.name
-        }));
-      };
-      img.src = event.target?.result as string;
-    };
-    reader.readAsDataURL(file);
-  };
-
-  // Submit rate adjustment request to admin for approval
-  const handleUpdateRate = async (rateObj: SupplierRate) => {
-    if (!supplier) return;
-    const newRate = editedRates[rateObj.id];
-    if (newRate === undefined || isNaN(newRate) || newRate <= 0) return;
-
-    setUpdatingRateId(rateObj.id);
-    try {
-      const result = await submitSupplierRateRequest({
-        supplierId: supplier.id,
-        supplierName: supplier.name,
-        materialId: rateObj.materialId,
-        materialName: rateObj.materialName,
-        materialType: rateObj.materialType || 'marble',
-        currentRate: rateObj.rate,
-        proposedRate: Number(newRate)
-      });
-
-      if (result.success) {
-        setSuccessRateId(rateObj.id);
-        await loadData(); // Refresh supplier portal data (to show pending request)
-        setTimeout(() => setSuccessRateId(null), 3500);
-      }
-    } catch (err) {
-      console.error("Failed to submit rate adjustment request:", err);
-    } finally {
-      setUpdatingRateId(null);
-    }
-  };
-
   // Toggle Pause/Active on a rate
   const handleTogglePauseRate = async (rateObj: SupplierRate) => {
     if (!supplier) return;
@@ -930,102 +841,6 @@ function SupplierPortalContent() {
         description: err.message || "Could not delete product from directory.",
         variant: "destructive"
       });
-    }
-  };
-
-  // Submit product proposal/upload
-  const handleProposalSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!supplier) return;
-    
-    const { productName, materialType, origin, thickness, size, rate, description, image, unit } = newProductForm;
-    if (!productName.trim()) {
-      toast({
-        title: "Product Name Required",
-        description: "Please enter the stone or product name.",
-        variant: "destructive"
-      });
-      return;
-    }
-    if (!rate || Number(rate) <= 0) {
-      toast({
-        title: "Rate Required",
-        description: "Please enter a valid wholesale rate in PKR.",
-        variant: "destructive"
-      });
-      return;
-    }
-
-    if (isRestrictedAccess && !allowedCategoriesList.some(cat => cat.toLowerCase() === materialType.toLowerCase())) {
-      toast({
-        title: "Category Access Restricted / رسائی محدود ہے",
-        description: `آپ صرف مجاز کیٹگریز (${allowedCategoriesList.join(', ')}) میں آئٹم اپلوڈ کر سکتے ہیں۔`,
-        variant: "destructive"
-      });
-      return;
-    }
-
-    setSubmittingProposal(true);
-    const isStone = !['Abrasive', 'Chemical', 'Adhesive', 'Tool'].includes(materialType);
-    try {
-      const res = await submitSupplierProposal({
-        supplierId: supplier.id,
-        supplierName: supplier.name,
-        productName: productName.trim(),
-        materialType,
-        origin,
-        thickness: isStone ? thickness : '',
-        size: isStone ? size : '',
-        rate: Number(rate),
-        description: description.trim(),
-        imageUrl: image || `https://placehold.co/150?text=${encodeURIComponent(productName.trim())}`,
-        unit
-      });
-
-      if (res.success) {
-        setProposalSuccess(true);
-        toast({
-          title: "Offer Submitted Successfully! ✅",
-          description: `"${productName}" has been submitted to Stone Expert for review.`
-        });
-
-        // Reset form
-        setNewProductForm({
-          productName: '',
-          materialType: newProductForm.materialType,
-          origin: 'Local',
-          thickness: '6-Sutar',
-          size: 'Slab',
-          rate: '',
-          description: '',
-          image: null,
-          imageFileName: '',
-          unit: newProductForm.unit || 'Square feet'
-        });
-        
-        // Refresh proposal log list
-        await loadData();
-        
-        setTimeout(() => {
-          setProposalSuccess(false);
-          setActiveTab('proposals');
-        }, 2500);
-      } else {
-        toast({
-          title: "Submission Error",
-          description: res.error || "Failed to submit proposal. Please try again.",
-          variant: "destructive"
-        });
-      }
-    } catch (err: any) {
-      console.error("Error submitting proposal:", err);
-      toast({
-        title: "Submission Failed",
-        description: err.message || "Failed to connect to the server.",
-        variant: "destructive"
-      });
-    } finally {
-      setSubmittingProposal(false);
     }
   };
 
@@ -1314,6 +1129,346 @@ function SupplierPortalContent() {
     );
   }
 
+  // Full-screen product editor (Sir's spec 2026-12-07): the Edit button
+  // opens a whole NEW screen to enter the product's full details.
+  const renderEditorScreen = () => {
+    if (!editingProduct) return null;
+    const isNew = editingProduct.mode === 'new';
+    const rate = editingProduct.rate;
+    const parsed = rate ? parseStoneNameAndSize(rate) : null;
+    return (
+      <main className="max-w-3xl mx-auto px-4 py-8">
+        <button
+          type="button"
+          onClick={() => setEditingProduct(null)}
+          className="text-xs font-bold text-slate-300 hover:text-white flex items-center gap-1.5 mb-4 cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>واپس پروڈکٹ لسٹ پر جائیں</span>
+        </button>
+
+        <form
+          onSubmit={handleSaveEditor}
+          className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-5"
+        >
+          <div>
+            <h2 className="text-lg font-black text-white flex items-center gap-2">
+              <Package className="h-5 w-5 text-amber-400" />
+              <span>{isNew ? 'نیا پروڈکٹ ایڈ کریں' : 'پروڈکٹ ایڈٹ کریں'}</span>
+            </h2>
+            <p className="text-xs text-slate-400 mt-1">
+              {isNew
+                ? 'پوری تفصیل ڈالیں — ایڈمن کی منظوری کے بعد یہ ایپ میں شامل ہو جائے گا۔'
+                : 'ریٹ یا تصویر بدلیں — ریٹ کی تبدیلی ایڈمن کی منظوری کے لیے جائے گی، تصویر فوراً محفوظ ہو جائے گی۔'}
+            </p>
+          </div>
+
+          {isRestrictedAccess && (
+            <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center gap-3 text-xs">
+              <Lock className="h-4 w-4 text-amber-400 shrink-0" />
+              <span className="text-slate-300">
+                آپ صرف ان کیٹگریز میں مٹیریل ایڈ کر سکتے ہیں:{' '}
+                <strong className="text-white">{allowedCategoriesList.join(', ')}</strong>
+              </span>
+            </div>
+          )}
+
+          {/* Photo */}
+          <div className="space-y-2">
+            <label className="text-xs font-bold text-slate-200 block">پروڈکٹ کی تصویر (Product Photo)</label>
+            <div className="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-xl border border-dashed border-slate-700 bg-slate-950/60">
+              {editorForm.imageUrl ? (
+                <div className="relative h-24 w-32 rounded-xl overflow-hidden border border-amber-500/40 shrink-0">
+                  <img src={editorForm.imageUrl} alt="Product" className="h-full w-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => setEditorForm(prev => ({ ...prev, imageUrl: null, imageFileName: '' }))}
+                    className="absolute top-1 right-1 bg-black/75 text-white rounded-full p-1 hover:bg-rose-600 transition-colors"
+                    title="Remove photo"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <div className="h-24 w-32 rounded-xl bg-slate-900 border border-slate-800 flex flex-col items-center justify-center text-slate-500 shrink-0">
+                  <Camera className="h-6 w-6 mb-1 text-amber-400/80" />
+                  <span className="text-[10px]">No Photo</span>
+                </div>
+              )}
+              <div className="flex-1 text-center sm:text-left space-y-2">
+                <p className="text-xs text-slate-300 font-semibold">اپنے ماربل / مٹیریل کی واضح تصویر اپلوڈ کریں</p>
+                <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer transition-colors">
+                  {uploadingEditorPhoto ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>اپلوڈ ہو رہی ہے...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>{editorForm.imageUrl ? 'تصویر تبدیل کریں' : 'تصویر منتخب کریں'}</span>
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleEditorPhotoUpload(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* Name */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-200 block">پتھر / پروڈکٹ کا نام *</label>
+            {isNew ? (
+              <>
+                <datalist id="editor-stone-suggestions">
+                  {catalogProductNames.map(name => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+                <Input
+                  list="editor-stone-suggestions"
+                  required
+                  value={editorForm.productName}
+                  onChange={(e) => setEditorForm(prev => ({ ...prev, productName: e.target.value }))}
+                  placeholder="مثلاً: Ziarat White"
+                  className="h-10 bg-slate-950 border-slate-700 text-white text-sm"
+                />
+              </>
+            ) : (
+              <p className="h-10 px-3 flex items-center rounded-md bg-slate-950 border border-slate-800 text-sm font-bold text-white">
+                {editorForm.productName}
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Category */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-200 block">کیٹگری (Category) *</label>
+              {isNew ? (
+                <select
+                  value={editorForm.materialType}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEditorForm(prev => ({ ...prev, materialType: val, unit: getDefaultUnitForCategory(val) }));
+                  }}
+                  className="w-full bg-slate-950 border border-slate-700 text-xs h-10 rounded-md px-3 text-white font-bold"
+                >
+                  {allowedCategoryOptions.map(cat => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.labelEn} ({cat.labelUr})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <p className="h-10 px-3 flex items-center rounded-md bg-slate-950 border border-slate-800 text-sm font-bold text-white">
+                  {editorForm.materialType}
+                </p>
+              )}
+            </div>
+
+            {/* Unit */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-200 block">قیمت کی اکائی (Unit)</label>
+              <select
+                value={editorForm.unit}
+                onChange={(e) => setEditorForm(prev => ({ ...prev, unit: e.target.value }))}
+                className="w-full bg-slate-950 border border-slate-700 text-xs h-10 rounded-md px-3 text-white font-bold"
+              >
+                <option value="Square feet">Square feet (sq. ft.)</option>
+                <option value="Square meters">Square meters (sq. m.)</option>
+                <option value="Liters">Liters (chemicals)</option>
+                <option value="Kilograms">Kilograms (kg)</option>
+                <option value="Units">Units (standard item counts)</option>
+                <option value="Pieces">Pieces (pcs)</option>
+              </select>
+            </div>
+
+            {/* Size */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-200 block">سائز (Size)</label>
+              {isNew ? (
+                <select
+                  value={editorForm.size}
+                  onChange={(e) => {
+                    const nextSize = e.target.value;
+                    const isTile = nextSize.includes('12"×12"') || nextSize.includes('12"×24"');
+                    setEditorForm(prev => ({
+                      ...prev,
+                      size: nextSize,
+                      thickness: isTile ? '4-Sutar' : prev.thickness,
+                    }));
+                  }}
+                  className="w-full bg-slate-950 border border-slate-700 text-xs h-10 rounded-md px-3 text-white font-bold"
+                >
+                  <option value='12"×12" Tile'>12&quot;×12&quot; Tile (4-Sutar)</option>
+                  <option value='12"×24" Tile'>12&quot;×24&quot; Tile (4-Sutar)</option>
+                  <option value='24"'>24&quot; Tiles / Slabs</option>
+                  <option value='36"'>36&quot; Slabs</option>
+                  <option value='48"'>48&quot; Slabs</option>
+                  <option value='52"'>52&quot; Slabs</option>
+                  <option value="Gangsaws">Gangsaw Size (Large Slabs)</option>
+                  <option value="Counters">Counters / Strip Formats</option>
+                  <option value="Slab">Custom Blocks / Slabs</option>
+                </select>
+              ) : (
+                <p className="h-10 px-3 flex items-center rounded-md bg-slate-950 border border-slate-800 text-sm font-bold text-white">
+                  {parsed?.sizeSlot || editorForm.size}
+                </p>
+              )}
+            </div>
+
+            {/* Thickness */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-200 block">تھکنس (Thickness)</label>
+              {isNew ? (
+                <select
+                  value={editorForm.thickness}
+                  onChange={(e) => setEditorForm(prev => ({ ...prev, thickness: e.target.value }))}
+                  className="w-full bg-slate-950 border border-slate-700 text-xs h-10 rounded-md px-3 text-white font-bold"
+                >
+                  {THICKNESS_OPTIONS.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              ) : (
+                <p className="h-10 px-3 flex items-center rounded-md bg-slate-950 border border-slate-800 text-sm font-bold text-white">
+                  {editorForm.thickness}
+                </p>
+              )}
+            </div>
+
+            {/* Rate */}
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-bold text-slate-200 block">اپنا ریٹ — فیکٹری ریٹ (روپے) *</label>
+              <div className="relative flex items-center">
+                <span className="absolute left-3 text-slate-400 font-bold">PKR</span>
+                <Input
+                  required
+                  type="number"
+                  placeholder="اپنا ریٹ درج کریں"
+                  value={editorForm.rate}
+                  onChange={(e) => setEditorForm(prev => ({ ...prev, rate: e.target.value }))}
+                  className="bg-slate-950 border-slate-700 text-sm h-10 text-white pl-12 font-bold"
+                />
+              </div>
+              {!isNew && rate && Number(editorForm.rate) !== rate.rate && (
+                <p className="text-[11px] text-amber-300">
+                  پرانا ریٹ: Rs {rate.rate.toLocaleString()} — نیا ریٹ ایڈمن کی منظوری کے لیے جائے گا۔
+                </p>
+              )}
+            </div>
+
+            {/* Origin + description (new only) */}
+            {isNew && (
+              <>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-200 block">Origin</label>
+                  <select
+                    value={editorForm.origin}
+                    onChange={(e) => setEditorForm(prev => ({ ...prev, origin: e.target.value as 'Local' | 'Imported' }))}
+                    className="w-full bg-slate-950 border border-slate-700 text-xs h-10 rounded-md px-3 text-white font-bold"
+                  >
+                    <option value="Local">Local (Pakistan)</option>
+                    <option value="Imported">Imported</option>
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-200 block">تفصیل / نوٹ</label>
+                  <Textarea
+                    placeholder="اس پتھر کی خصوصیات لکھیں..."
+                    value={editorForm.description}
+                    onChange={(e) => setEditorForm(prev => ({ ...prev, description: e.target.value }))}
+                    className="bg-slate-950 border-slate-700 text-sm min-h-[70px] text-white"
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Existing product: pause / delete */}
+          {!isNew && rate && (
+            <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800">
+              <span className={`text-[11px] font-black px-2 py-1 rounded ${
+                rate.status === 'paused'
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                  : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+              }`}>
+                {rate.status === 'paused' ? 'Paused' : 'Active'}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  await handleTogglePauseRate(rate);
+                  setEditingProduct(prev =>
+                    prev && prev.rate
+                      ? { ...prev, rate: { ...prev.rate, status: rate.status === 'paused' ? 'active' : 'paused' } }
+                      : prev,
+                  );
+                }}
+                className="h-8 text-[11px] font-bold border-slate-700 text-amber-400 hover:bg-amber-950/20 gap-1 cursor-pointer"
+              >
+                {rate.status === 'paused' ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                <span>{rate.status === 'paused' ? 'Resume کریں' : 'Pause کریں'}</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                onClick={() => {
+                  handleDeleteRate(rate);
+                  setEditingProduct(null);
+                }}
+                className="h-8 text-[11px] font-bold gap-1 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>پروڈکٹ ہٹائیں</span>
+              </Button>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-800">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setEditingProduct(null)}
+              className="text-xs text-slate-400 hover:text-white w-full sm:w-auto"
+            >
+              منسوخ کریں
+            </Button>
+            <Button
+              type="submit"
+              disabled={savingEditor || uploadingEditorPhoto}
+              className="w-full sm:w-auto h-11 px-6 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm rounded-xl gap-2 cursor-pointer"
+            >
+              {savingEditor ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>محفوظ ہو رہا ہے...</span>
+                </>
+              ) : (
+                <>
+                  <Send className="h-4 w-4" />
+                  <span>{isNew ? 'ایڈمن کو سبمٹ کریں' : 'محفوظ کریں'}</span>
+                </>
+              )}
+            </Button>
+          </div>
+        </form>
+      </main>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       
@@ -1351,7 +1506,7 @@ function SupplierPortalContent() {
                 size="sm"
                 onClick={() => {
                   setShowFactoryOnboarding(false);
-                  setActiveTab(activeTab === 'cutting-optimizer' ? 'rates' : 'cutting-optimizer');
+                  setActiveTab(activeTab === 'cutting-optimizer' ? 'products' : 'cutting-optimizer');
                 }}
                 className={`text-xs font-black gap-1.5 cursor-pointer ${
                   activeTab === 'cutting-optimizer'
@@ -1362,7 +1517,7 @@ function SupplierPortalContent() {
                 <Scissors className="h-3.5 w-3.5" />
                 <span>
                   {activeTab === 'cutting-optimizer'
-                    ? 'واپس ریٹ لسٹ پر جائیں'
+                    ? 'واپس پروڈکٹس پر جائیں'
                     : 'کٹنگ آپٹیمائزر (Cutting Optimizer)'}
                 </span>
               </Button>
@@ -1413,8 +1568,8 @@ function SupplierPortalContent() {
                 2
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-extrabold text-slate-200 truncate">مٹیریل، ریٹ اور تصویر</p>
-                <p className="text-[10px] text-slate-400 truncate">Add Materials & Submit</p>
+                <p className="text-xs font-extrabold text-slate-200 truncate">میرے پروڈکٹس</p>
+                <p className="text-[10px] text-slate-400 truncate">My Products</p>
               </div>
             </div>
           </div>
@@ -1574,7 +1729,7 @@ function SupplierPortalContent() {
                   </>
                 ) : (
                   <>
-                    <span>محفوظ کریں اور مٹیریل ایڈ کریں (Next: Add Materials)</span>
+                    <span>محفوظ کریں اور پروڈکٹس پر جائیں (Next: My Products)</span>
                     <ArrowRight className="h-4 w-4" />
                   </>
                 )}
@@ -1593,14 +1748,14 @@ function SupplierPortalContent() {
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-sm sm:text-base font-black text-white">
-                    سلیب کٹنگ اور بک میچ آپٹیمائزر (Cutting Optimizer Pro)
+                    سادہ کٹنگ آپٹیمائزر (Simple Cutting Optimizer)
                   </h2>
                   <Badge className="bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
                     Exclusive Partner Tool
                   </Badge>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  {supplier.name} کے لیے مخصوص 2D سلیب کٹنگ، بک میچ اور فلور فکسنگ پلانر
+                  {supplier.name} کے لیے سادہ سلیب کٹنگ — اپنی سلیب، اپنے پیس، بل اور پی ڈی ایف
                 </p>
               </div>
             </div>
@@ -1608,35 +1763,23 @@ function SupplierPortalContent() {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setActiveTab('rates')}
+              onClick={() => setActiveTab('products')}
               className="border-slate-700 text-slate-200 hover:bg-slate-800 gap-1.5 text-xs font-bold shrink-0 cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>واپس پورٹل ریٹ لسٹ پر جائیں</span>
+              <span>واپس پروڈکٹس پر جائیں</span>
             </Button>
           </div>
 
           <div className="rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 shadow-2xl">
-            <CuttingOptimizerPro
-              marbles={allMarbles}
-              wizardMode={true}
-              // Sir's spec (2026-12-05): ONE optimizer, three places. This
-              // supplier sees/loads only HIS OWN stock (matched by the
-              // material names on his profile) and makes his bills with it,
-              // so the admin can see what stock he has.
-              stockScope={{
-                mode: 'supplier',
-                ownerId: supplier.id,
-                ownerName: supplier.name,
-                materialNames: Array.isArray(supplier.materialsSupplied)
-                  ? supplier.materialsSupplied
-                  : [],
-              }}
-              onBackToHome={() => setActiveTab('rates')}
-              onCancel={() => setActiveTab('rates')}
+            <SupplierCuttingOptimizer
+              supplier={supplier}
+              onBack={() => setActiveTab('products')}
             />
           </div>
         </main>
+      ) : editingProduct ? (
+        renderEditorScreen()
       ) : (
       /* 2. BODY CONTAINER */
       <main className="max-w-7xl mx-auto px-4 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
@@ -1767,33 +1910,23 @@ function SupplierPortalContent() {
         {/* RIGHT COLUMN: INTERACTIVE TABS */}
         <div className="lg:col-span-8 space-y-6">
           
-          {/* TAB BAR */}
+          {/* TAB BAR — Sir's spec: products list first, then history, then optimizer */}
           <div className="flex flex-wrap border-b border-slate-850">
             <button
-              onClick={() => setActiveTab('rates')}
+              onClick={() => setActiveTab('products')}
               className={`flex-1 min-w-[140px] py-3 px-2 text-center text-xs font-bold border-b-2 tracking-wider uppercase transition-all cursor-pointer ${
-                activeTab === 'rates' 
-                  ? 'border-indigo-500 text-white bg-indigo-500/5' 
+                activeTab === 'products'
+                  ? 'border-indigo-500 text-white bg-indigo-500/5'
                   : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/40'
               }`}
             >
-              📋 Your Active Directory ({supplier.rates?.length || 0})
-            </button>
-            <button
-              onClick={() => setActiveTab('new-product')}
-              className={`flex-1 min-w-[130px] py-3 px-2 text-center text-xs font-bold border-b-2 tracking-wider uppercase transition-all cursor-pointer ${
-                activeTab === 'new-product' 
-                  ? 'border-indigo-500 text-white bg-indigo-500/5' 
-                  : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/40'
-              }`}
-            >
-              ✨ Propose New Stone
+              📦 میرے پروڈکٹس ({supplier.rates?.length || 0})
             </button>
             <button
               onClick={() => setActiveTab('proposals')}
               className={`flex-1 min-w-[130px] py-3 px-2 text-center text-xs font-bold border-b-2 tracking-wider uppercase transition-all cursor-pointer ${
-                activeTab === 'proposals' 
-                  ? 'border-indigo-500 text-white bg-indigo-500/5' 
+                activeTab === 'proposals'
+                  ? 'border-indigo-500 text-white bg-indigo-500/5'
                   : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/40'
               }`}
             >
@@ -1813,362 +1946,63 @@ function SupplierPortalContent() {
           <AnimatePresence mode="wait">
             
             {/* TAB 1: ACTIVE DIRECTORY RATES + FAST ADD MATERIAL/RATE/PHOTO */}
-            {activeTab === 'rates' && (
+            {/* TAB 1: MY PRODUCTS — like the admin Product page (Sir's spec 2026-12-07) */}
+            {activeTab === 'products' && (
               <motion.div
-                key="rates-tab"
+                key="products-tab"
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
                 className="space-y-4"
               >
-                {/* FAST / SHORT MATERIAL + RATE + PHOTO UPLOADER CARD */}
-                <form
-                  onSubmit={handleSubmitQuickItems}
-                  className="bg-slate-900 border-2 border-emerald-500/35 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                {/* Header: title + count + add button + view toggle + category filter */}
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 shadow-xl">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <h3 className="font-extrabold text-white text-sm flex items-center gap-2">
-                        <Sparkles className="h-4 w-4 text-emerald-400 shrink-0" />
-                        <span>فوری مٹیریل، ریٹ اور تصویر شامل کریں (Quick Add Rate & Photo)</span>
+                        <Package className="h-4 w-4 text-amber-400 shrink-0" />
+                        <span>میرے پروڈکٹس (My Products) — {supplier.rates?.length || 0}</span>
                       </h3>
                       <p className="text-[11px] text-slate-400 mt-0.5">
-                        شارٹ طریقہ: مٹیریل کا نام، سائز، اپنا ریٹ اور تصویر لگائیں اور فوراً سبمٹ کر دیں۔ (تفصیلی فارم کے لیے اوپر &quot;Propose New Stone&quot; ٹیب بھی موجود ہے)
+                        پہلے اپنے پروڈکٹس دیکھیں — ایڈٹ بٹن سے پوری نئی اسکرین کھلے گی، وہاں پوری تفصیل ڈالیں۔
                       </p>
                     </div>
-                  </div>
-
-                  {quickSubmitSuccessMsg && (
-                    <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-bold flex items-center gap-2">
-                      <CheckCircle className="h-4 w-4 text-emerald-400 shrink-0" />
-                      <span>{quickSubmitSuccessMsg}</span>
-                    </div>
-                  )}
-
-                  <datalist id="stone-catalog-suggestions">
-                    {catalogProductNames.map(name => (
-                      <option key={name} value={name} />
-                    ))}
-                  </datalist>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-                    <div className="sm:col-span-3 space-y-1">
-                      <label className="text-[11px] font-bold text-slate-300 block">
-                        پتھر / مٹیریل کا نام *
-                      </label>
-                      <Input
-                        list="stone-catalog-suggestions"
-                        value={quickItem.productName}
-                        onChange={(e) => setQuickItem(prev => ({ ...prev, productName: e.target.value }))}
-                        placeholder="مثلاً: Ziarat White, Black Gold..."
-                        className="h-9 bg-slate-950 border-slate-700 text-white text-xs"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-2 space-y-1">
-                      <label className="text-[11px] font-bold text-slate-300 block">
-                        سائز (Size)
-                      </label>
-                      <select
-                        value={quickItem.size}
-                        onChange={(e) => {
-                          const nextSize = e.target.value;
-                          const isTile4Sutar = nextSize.includes('12x12') || nextSize.includes('12x24');
-                          setQuickItem(prev => ({
-                            ...prev,
-                            size: nextSize,
-                            thickness: isTile4Sutar ? '4-Sutar' : (prev.thickness === '4-Sutar' ? '6-Sutar' : prev.thickness)
-                          }));
-                        }}
-                        className="w-full h-9 rounded-md bg-slate-950 border border-slate-700 text-xs text-white px-2 font-bold"
-                      >
-                        <option value='12x12 Tile'>12&quot;×12&quot; Tile (4-Sutar)</option>
-                        <option value='12x24 Tile'>12&quot;×24&quot; Tile (4-Sutar)</option>
-                        <option value='24"'>24&quot;</option>
-                        <option value='36"'>36&quot;</option>
-                        <option value='48"'>48&quot;</option>
-                        <option value='52"'>52&quot;</option>
-                        <option value='Gangsaw / Slab'>Gangsaw / Slab</option>
-                        <option value='Standard'>Standard</option>
-                      </select>
-                    </div>
-
-                    <div className="sm:col-span-2 space-y-1">
-                      <label className="text-[11px] font-bold text-slate-300 block">
-                        تھکنس (Thickness)
-                      </label>
-                      <select
-                        value={quickItem.thickness}
-                        onChange={(e) => setQuickItem(prev => ({ ...prev, thickness: e.target.value }))}
-                        className="w-full h-9 rounded-md bg-slate-950 border border-slate-700 text-xs text-amber-300 px-2 font-bold"
-                      >
-                        {THICKNESS_OPTIONS.map((t) => (
-                          <option key={t} value={t}>{t}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="sm:col-span-2 space-y-1">
-                      <label className="text-[11px] font-bold text-slate-300 block">
-                        ریٹ (Rate PKR) *
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-2.5 top-2.5 text-[10px] font-mono font-bold text-emerald-400">Rs</span>
-                        <Input
-                          type="number"
-                          value={quickItem.rate}
-                          onChange={(e) => setQuickItem(prev => ({ ...prev, rate: e.target.value }))}
-                          placeholder="0"
-                          className="h-9 pl-8 text-right font-mono font-bold bg-slate-950 border-slate-700 text-white text-xs"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="sm:col-span-3 space-y-1">
-                      <label className="text-[11px] font-bold text-slate-300 block">
-                        اسٹاک تصاویر (Camera / Photos)
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <label className="flex-1 h-9 px-2.5 rounded-md bg-slate-950 border border-slate-700 hover:border-amber-400 text-xs font-bold text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
-                          {uploadingQuickPhoto ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
-                          ) : (
-                            <Camera className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                          )}
-                          <span className="truncate">
-                            {quickItem.images.length > 0 ? `+ مزید (${quickItem.images.length})` : 'تصاویر لگائیں'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            multiple
-                            className="hidden"
-                            onChange={async (e) => {
-                              const files = e.target.files;
-                              if (!files || files.length === 0) return;
-                              setUploadingQuickPhoto(true);
-                              try {
-                                const compressedList: string[] = [];
-                                for (const file of Array.from(files)) {
-                                  const compressed = await processImageFile(file);
-                                  compressedList.push(compressed);
-                                }
-                                setQuickItem(prev => ({
-                                  ...prev,
-                                  images: [...prev.images, ...compressedList]
-                                }));
-                              } finally {
-                                setUploadingQuickPhoto(false);
-                                e.target.value = '';
-                              }
-                            }}
-                          />
-                        </label>
-                        {quickItem.images.length > 0 && (
-                          <div className="flex items-center -space-x-2 shrink-0">
-                            {quickItem.images.slice(0, 2).map((img, idx) => (
-                              <img
-                                key={idx}
-                                src={img}
-                                alt={`Preview ${idx + 1}`}
-                                className="h-9 w-9 rounded-md object-cover border border-amber-400/70 shadow"
-                              />
-                            ))}
-                            {quickItem.images.length > 2 && (
-                              <span className="h-9 w-9 rounded-md bg-slate-800 border border-amber-400/50 text-[10px] font-extrabold text-amber-300 flex items-center justify-center">
-                                +{quickItem.images.length - 2}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {quickDraftList.length > 0 && (
-                    <div className="space-y-2 pt-2 border-t border-slate-800/80">
-                      <span className="text-[11px] font-bold text-amber-300 block">
-                        سبمٹ ہونے کے لیے تیار فہرست ({quickDraftList.length} آئٹمز):
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {quickDraftList.map((draft) => (
-                          <div key={draft.id} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800 text-xs">
-                            <div className="flex items-center gap-2 min-w-0">
-                              {draft.images[0] ? (
-                                <div className="relative shrink-0">
-                                  <img src={draft.images[0]} alt={draft.productName} className="h-10 w-10 rounded object-cover border border-slate-700" />
-                                  {draft.images.length > 1 && (
-                                    <span className="absolute -bottom-1 -right-1 text-[9px] font-black bg-amber-500 text-slate-950 px-1 rounded">
-                                      +{draft.images.length - 1}
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <div className="h-10 w-10 rounded bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
-                                  <ImageIcon className="h-4 w-4 text-slate-600" />
-                                </div>
-                              )}
-                              <div className="min-w-0">
-                                <span className="font-bold text-white block truncate">{draft.productName}</span>
-                                <span className="text-[10px] text-slate-400 font-mono">
-                                  {draft.size} • <span className="text-amber-300">{draft.thickness}</span> • <strong className="text-emerald-400">Rs {draft.rate.toLocaleString()}</strong>
-                                </span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setQuickDraftList(prev => prev.filter(x => x.id !== draft.id))}
-                              className="p-1 text-slate-400 hover:text-rose-400 shrink-0"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
                     <Button
                       type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={handleAddQuickDraftItem}
-                      disabled={submittingQuickBatch || uploadingQuickPhoto}
-                      className="h-9 text-xs font-bold border-slate-700 text-slate-200 hover:bg-slate-800 gap-1.5 cursor-pointer"
+                      onClick={() => openEditor(null)}
+                      className="h-10 px-5 text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white gap-1.5 rounded-xl cursor-pointer shrink-0"
                     >
-                      <Plus className="h-3.5 w-3.5 text-amber-400" />
-                      <span>+ مزید مٹیریل شامل کریں (Add Another)</span>
-                    </Button>
-
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={submittingQuickBatch || uploadingQuickPhoto || (quickDraftList.length === 0 && (!quickItem.productName.trim() || !Number(quickItem.rate)))}
-                      className="h-9 px-5 text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white gap-1.5 rounded-lg cursor-pointer"
-                    >
-                      {submittingQuickBatch ? (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          <span>بھیجا جا رہا ہے...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Send className="h-3.5 w-3.5" />
-                          <span>
-                            ایڈمن کو سبمٹ کریں (Submit{quickDraftList.length > 0 ? ` ${quickDraftList.length + (quickItem.productName.trim() && Number(quickItem.rate) > 0 ? 1 : 0)}` : ''})
-                          </span>
-                        </>
-                      )}
+                      <Plus className="h-4 w-4" />
+                      <span>＋ نیا پروڈکٹ ایڈ کریں</span>
                     </Button>
                   </div>
-                </form>
-
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-900/80 border border-slate-800 px-4 py-2.5 rounded-xl">
-                  <span className="text-xs font-bold text-slate-300">
-                    ریٹ لسٹ ڈسپلے اسٹائل (Display Mode):
-                  </span>
-                  <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setPortalRateView('matrix')}
-                      className={`px-3 py-1 rounded-md text-xs font-extrabold transition-all cursor-pointer ${
-                        portalRateView === 'matrix'
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      🖼️ تصویری کارڈز و ملٹی سائز ریٹ شیٹ (12×12 • 12×24 • 24&quot;–52&quot; • تھکنس)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPortalRateView('list')}
-                      className={`px-3 py-1 rounded-md text-xs font-extrabold transition-all cursor-pointer ${
-                        portalRateView === 'list'
-                          ? 'bg-indigo-600 text-white'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      📋 سادہ کارڈ لسٹ
-                    </button>
-                  </div>
-                </div>
-
-                {portalRateView === 'matrix' ? (
-                  <SupplierRateSheetMatrix
-                    supplier={supplier}
-                    mode="supplier"
-                    catalogProducts={catalogProducts}
-                    pendingRequests={rateRequests}
-                    onSubmitNewStoneProposal={async (item) => {
-                      for (const entry of item.entries) {
-                        const isImported = item.categoryGroup.toLowerCase().includes('imported');
-                        await submitSupplierProposal({
-                          supplierId: supplier.id,
-                          supplierName: supplier.name,
-                          productName: item.productName,
-                          materialType: item.categoryGroup || 'Local Marble',
-                          origin: isImported ? 'Imported' : 'Local',
-                          thickness: entry.thickness || item.thickness || '6-Sutar',
-                          size: entry.size,
-                          rate: entry.rate,
-                          description: `Multi-size sheet submission by ${supplier.name} (${entry.thickness || item.thickness || '6-Sutar'})`,
-                          imageUrl: item.imageUrl || `https://placehold.co/400x300?text=${encodeURIComponent(item.productName)}`,
-                          unit: 'Square feet'
-                        });
-                      }
-                      const [refreshedProps, refreshedPhotos] = await Promise.all([
-                        getSupplierProposals(),
-                        getSupplierRatePhotos(supplier.id).catch(() => listRatePhotos)
-                      ]);
-                      setProposals(refreshedProps.filter(p => p.supplierId === supplier.id));
-                      setListRatePhotos(refreshedPhotos);
-                      toast({
-                        title: "نئی مٹیریل ریکویسٹ بھیج دی گئی! ✅",
-                        description: `"${item.productName}" ایڈمن کی منظوری کے لیے سبمٹ ہو گیا ہے۔`
-                      });
-                    }}
-                    onSaveRatesBatch={async (updatedRates, changedItems) => {
-                      const needsDirectSave = changedItems.some(
-                        item => item.isNewSlot || item.isNameChange || item.isThicknessChange
-                      );
-                      if (needsDirectSave) {
-                        await saveSupplier({
-                          ...supplier,
-                          rates: updatedRates
-                        });
-                      }
-                      for (const item of changedItems) {
-                        if (!item.isNewSlot && item.oldRate !== item.newRate) {
-                          await submitSupplierRateRequest({
-                            supplierId: supplier.id,
-                            supplierName: supplier.name,
-                            materialId: item.rate.materialId,
-                            materialName: item.rate.materialName,
-                            materialType: item.rate.materialType,
-                            currentRate: item.oldRate,
-                            proposedRate: item.newRate
-                          });
-                        }
-                      }
-                      const refreshedReqs = await getSupplierRateRequests();
-                      setRateRequests(refreshedReqs.filter(r => r.supplierId === supplier.id));
-                      setSupplier(prev => (prev ? { ...prev, rates: updatedRates } : null));
-                      toast({
-                        title: "تبدیلیاں کامیابی سے محفوظ ہو گئیں! ✅",
-                        description: `${changedItems.length} نام / تھکنس / سائز ریٹس اپ ڈیٹ کر دیے گئے۔`
-                      });
-                    }}
-                  />
-                ) : (
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-                  <div className="p-4 border-b border-slate-800 bg-slate-900/40 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                    <div>
-                      <h3 className="font-semibold text-white text-sm">آپ کی اسٹاک کارڈ لسٹ (Visual Price & Photo Catalog)</h3>
-                      <p className="text-xs text-slate-400">ہر پروڈکٹ کارڈ پر کیمرہ بٹن سے اپنی فیکٹری کی اصلی تصاویر اپلوڈ کریں اور ریٹ اپڈیٹ کریں۔</p>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-800">
+                      <span className="text-[10px] text-slate-400 font-bold px-2 uppercase tracking-wider">دکھائیں:</span>
+                      <button
+                        type="button"
+                        onClick={() => setProductViewMode('table')}
+                        className={`px-3 py-1 rounded-md text-xs font-extrabold transition-all cursor-pointer ${
+                          productViewMode === 'table'
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        ٹیبل
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProductViewMode('cards')}
+                        className={`px-3 py-1 rounded-md text-xs font-extrabold transition-all cursor-pointer ${
+                          productViewMode === 'cards'
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        کارڈ
+                      </button>
                     </div>
-                    
-                    <div className="flex items-center gap-2 shrink-0 bg-slate-950 p-1 rounded-lg border border-slate-800 self-stretch sm:self-auto justify-between sm:justify-start">
+                    <div className="flex items-center gap-2 bg-slate-950 p-1 rounded-lg border border-slate-800">
                       <span className="text-[10px] text-slate-400 font-bold px-2 uppercase tracking-wider">Category:</span>
                       <select
                         value={categoryFilter}
@@ -2182,412 +2016,215 @@ function SupplierPortalContent() {
                       </select>
                     </div>
                   </div>
-
-                  <div className="p-4 max-h-[680px] overflow-y-auto">
-                    {(filteredRates.length === 0) ? (
-                      <div className="p-8 text-center text-slate-500 italic text-xs">
-                        No products found under the &quot;{categoryFilter}&quot; category. Use Quick Add above or switch to the Visual Multi-Size Sheet to add stones!
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                        {filteredRates.map((rateObj) => {
-                          const pendingReq = rateRequests.find(req => req.materialId === rateObj.materialId && req.status === 'pending');
-                          const currentVal = editedRates[rateObj.id] !== undefined ? editedRates[rateObj.id] : (pendingReq ? pendingReq.proposedRate : rateObj.rate);
-                          const isModified = currentVal !== rateObj.rate && (!pendingReq || currentVal !== pendingReq.proposedRate);
-                          const isPaused = rateObj.status === 'paused';
-                          const parsed = parseStoneNameAndSize(rateObj);
-                          const thicknessVal = extractThicknessFromRate(rateObj, parsed.sizeSlot);
-                          const photoInfo = resolveSimpleCardPhoto(rateObj);
-                          const isUploadingPhoto = uploadingListRateId === rateObj.id;
-
-                          return (
-                            <div
-                              key={rateObj.id}
-                              className={`rounded-xl border overflow-hidden flex flex-col bg-slate-950/90 transition-all ${
-                                isPaused
-                                  ? 'border-rose-500/40 opacity-80'
-                                  : 'border-slate-800 hover:border-amber-500/40 shadow-md'
-                              }`}
-                            >
-                              {/* Full-bleed Stock Photo Header (matching Admin Manage Stock Cards) */}
-                              <div className="relative h-32 w-full bg-slate-900 overflow-hidden group">
-                                {photoInfo.url ? (
-                                  <img
-                                    src={photoInfo.url}
-                                    alt={rateObj.materialName}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-500">
-                                    <Camera className="h-6 w-6 text-amber-400/70" />
-                                    <span className="text-[10px] font-bold">تصویر اپلوڈ کریں</span>
-                                  </div>
-                                )}
-                                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent" />
-
-                                {/* Overlaid Price Badge on Image (like Admin Manage Stock) */}
-                                <div className="absolute top-2 left-2 flex items-center gap-1">
-                                  <span className="px-2 py-0.5 rounded-md bg-slate-950/85 border border-emerald-500/40 text-[11px] font-mono font-extrabold text-emerald-400 backdrop-blur-sm">
-                                    Rs {Number(currentVal || 0).toLocaleString()}
-                                  </span>
-                                  <span className="px-1.5 py-0.5 rounded-md bg-slate-950/85 border border-amber-500/40 text-[10px] font-bold text-amber-300 backdrop-blur-sm">
-                                    {thicknessVal}
-                                  </span>
-                                </div>
-
-                                {/* Direct Camera Upload Button */}
-                                <label
-                                  title="اسٹاک کی تصویر اپلوڈ کریں (Upload Stock Photos)"
-                                  className="absolute top-2 right-2 h-8 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-black flex items-center gap-1 cursor-pointer shadow-lg transition-colors"
-                                >
-                                  {isUploadingPhoto ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                  ) : (
-                                    <Camera className="h-3.5 w-3.5" />
-                                  )}
-                                  <span>{photoInfo.uploadedCount > 0 ? `${photoInfo.uploadedCount}` : 'تصویر'}</span>
-                                  <input
-                                    type="file"
-                                    accept="image/*"
-                                    multiple
-                                    className="hidden"
-                                    disabled={isUploadingPhoto}
-                                    onChange={(e) => {
-                                      handleSimpleCardPhotoUpload(rateObj, e.target.files);
-                                      e.target.value = '';
-                                    }}
-                                  />
-                                </label>
-
-                                {/* Bottom overlay status + title */}
-                                <div className="absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-2">
-                                  <span className={`text-xs font-extrabold leading-tight line-clamp-1 ${isPaused ? 'text-slate-400 line-through' : 'text-white'}`}>
-                                    {rateObj.materialName}
-                                  </span>
-                                  <span className={`shrink-0 text-[9px] font-black px-1.5 py-0.5 rounded ${
-                                    isPaused
-                                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                                      : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                                  }`}>
-                                    {isPaused ? 'Paused' : 'Active'}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* Card Body: Metadata + Rate Input + Actions */}
-                              <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-[10px] text-slate-300 bg-slate-800 border border-slate-700 px-1.5 py-0.5 rounded font-bold">
-                                    {rateObj.materialType}
-                                  </span>
-                                  {rateObj.unit && (
-                                    <span className="text-[10px] text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-1.5 py-0.5 rounded font-bold">
-                                      /{rateObj.unit}
-                                    </span>
-                                  )}
-                                  {pendingReq && (
-                                    <Badge variant="outline" className="text-[9px] bg-amber-500/10 text-amber-400 border-amber-500/20 font-bold uppercase py-0 px-1.5 h-4.5 rounded">
-                                      Pending: Rs {pendingReq.proposedRate.toLocaleString()}
-                                    </Badge>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center gap-1.5">
-                                  <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded-lg border border-slate-700 flex-1">
-                                    <span className="text-[10px] text-emerald-500 font-extrabold shrink-0">PKR</span>
-                                    <Input
-                                      type="number"
-                                      disabled={isPaused}
-                                      value={currentVal}
-                                      onChange={(e) => setEditedRates(prev => ({
-                                        ...prev,
-                                        [rateObj.id]: Number(e.target.value)
-                                      }))}
-                                      className="h-6 w-full p-0 bg-transparent border-0 focus-visible:ring-0 text-right text-xs font-mono font-bold text-white disabled:opacity-50"
-                                    />
-                                  </div>
-
-                                  {successRateId === rateObj.id ? (
-                                    <span className="text-[10px] text-emerald-400 font-bold flex items-center gap-1 px-2">
-                                      <Check className="h-3.5 w-3.5 text-emerald-400" /> Sent
-                                    </span>
-                                  ) : (
-                                    <Button
-                                      disabled={isPaused || !isModified || updatingRateId === rateObj.id}
-                                      onClick={() => handleUpdateRate(rateObj)}
-                                      size="sm"
-                                      className={`text-[10px] h-8 px-2.5 font-extrabold shrink-0 ${
-                                        isModified && !isPaused
-                                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white' 
-                                          : 'bg-slate-800 text-slate-500 hover:bg-slate-800 cursor-not-allowed'
-                                      }`}
-                                    >
-                                      {updatingRateId === rateObj.id ? (
-                                        <Loader2 className="h-3 w-3 animate-spin" />
-                                      ) : (
-                                        pendingReq ? 'Update' : 'Save'
-                                      )}
-                                    </Button>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => handleTogglePauseRate(rateObj)}
-                                    className={`h-7 flex-1 text-[10px] font-bold gap-1 px-2 border-slate-700 ${
-                                      isPaused 
-                                        ? 'text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/20 border-emerald-500/20' 
-                                        : 'text-amber-400 hover:text-amber-300 hover:bg-amber-950/20 border-amber-500/20'
-                                    }`}
-                                  >
-                                    {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-                                    <span>{isPaused ? 'Resume' : 'Pause'}</span>
-                                  </Button>
-
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="destructive"
-                                    onClick={() => handleDeleteRate(rateObj)}
-                                    className="h-7 w-7 p-0 bg-rose-950/20 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-500/20 shrink-0 flex items-center justify-center"
-                                    title="Delete product rate link completely"
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </Button>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
                 </div>
-                )}
-              </motion.div>
-            )}
 
-            {/* TAB 2: PROPOSE NEW STONE FORM */}
-            {activeTab === 'new-product' && (
-              <motion.div
-                key="new-product-tab"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-              >
-                <form onSubmit={handleProposalSubmit} className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
-                  <div>
-                    <h3 className="font-bold text-white text-sm flex items-center gap-1.5">
-                      <Sparkles className="h-4 w-4 text-indigo-400" /> Offer / Propose a New Stone or Product
-                    </h3>
-                    <p className="text-xs text-slate-400 mt-0.5">Let us know of any new stock, marble, chemical, or materials arrivals. Once approved, we will list them on our showroom catalog linked to your supply rate.</p>
-                  </div>
-
-                  {isRestrictedAccess && (
-                    <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center gap-3 text-xs">
-                      <Lock className="h-4 w-4 text-amber-400 shrink-0" />
-                      <div>
-                        <span className="font-bold text-amber-400 block">Restricted Upload Scope / محدود اپلوڈ رسائی</span>
-                        <span className="text-[11px] text-slate-300">
-                          آپ صرف مندرجہ ذیل کیٹگریز کے لیے مٹیریل اپلوڈ کر سکتے ہیں: {' '}
-                          <strong className="text-white">{allowedCategoriesList.join(', ')}</strong>
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {proposalSuccess && (
-                    <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-start gap-3">
-                      <CheckCircle className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5 animate-bounce" />
-                      <div>
-                        <span className="text-xs font-bold text-emerald-400 block">Proposal Registered Successfully!</span>
-                        <span className="text-[11px] text-slate-300">The showroom administration has been notified. This product will show in your submission log tab as 'Pending' until reviewed.</span>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                    
-                    <div className="space-y-1.5">
-                      <label className="text-slate-300 block font-medium">Material Type / Category (کیٹگری) *</label>
-                      <select
-                        value={newProductForm.materialType}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setNewProductForm(prev => ({ 
-                            ...prev, 
-                            materialType: val as any,
-                            unit: getDefaultUnitForCategory(val)
-                          }));
-                        }}
-                        className="w-full bg-slate-950 border border-slate-800 text-xs h-9 rounded-md px-3 text-white focus:border-indigo-500 font-bold"
-                      >
-                        {allowedCategoryOptions.map(cat => (
-                          <option key={cat.id} value={cat.id}>
-                            {cat.labelEn} ({cat.labelUr})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-slate-300 block font-medium">Pricing Unit *</label>
-                      <select
-                        value={newProductForm.unit}
-                        onChange={(e) => setNewProductForm(prev => ({ ...prev, unit: e.target.value }))}
-                        className="w-full bg-slate-950 border border-slate-800 text-xs h-9 rounded-md px-3 text-white focus:border-indigo-500 font-bold"
-                      >
-                        <option value="Square feet">Square feet (sq. ft.)</option>
-                        <option value="Square meters">Square meters (sq. m.)</option>
-                        <option value="Liters">Liters (chemicals)</option>
-                        <option value="Kilograms">Kilograms (kg)</option>
-                        <option value="Units">Units (standard item counts)</option>
-                        <option value="Pieces">Pieces (pcs)</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-slate-300 block font-medium">Stone Name / Product Name *</label>
-                      <Input
-                        required
-                        placeholder="e.g. Ziarat Carrara Supreme, New Emerald Green"
-                        value={newProductForm.productName}
-                        onChange={(e) => setNewProductForm(prev => ({ ...prev, productName: e.target.value }))}
-                        className="bg-slate-950 border-slate-800 text-xs h-9 text-white focus:border-indigo-500"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-slate-300 block font-medium">Wholesale Rate (Your Price to Us) *</label>
-                      <div className="relative flex items-center">
-                        <span className="absolute left-3 text-slate-400 font-bold">PKR</span>
-                        <Input
-                          required
-                          type="number"
-                          placeholder={`Rate per ${newProductForm.unit}`}
-                          value={newProductForm.rate}
-                          onChange={(e) => setNewProductForm(prev => ({ ...prev, rate: e.target.value }))}
-                          className="bg-slate-950 border-slate-800 text-xs h-9 text-white pl-12 pr-14 focus:border-indigo-500 font-bold"
-                        />
-                        <span className="absolute right-3 text-[10px] font-bold text-slate-500">/ {newProductForm.unit === 'Square feet' ? 'sq.ft.' : newProductForm.unit === 'Square meters' ? 'sq.m.' : newProductForm.unit.toLowerCase()}</span>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-slate-300 block font-medium">Origin</label>
-                      <select
-                        value={newProductForm.origin}
-                        onChange={(e) => setNewProductForm(prev => ({ ...prev, origin: e.target.value as any }))}
-                        className="w-full bg-slate-950 border border-slate-800 text-xs h-9 rounded-md px-3 text-white focus:border-indigo-500"
-                      >
-                        <option value="Local">Local (Pakistan)</option>
-                        <option value="Imported">Imported</option>
-                      </select>
-                    </div>
-
-                    {!['Abrasive', 'Chemical', 'Adhesive', 'Tool'].includes(newProductForm.materialType) && (
-                      <>
-                        <div className="space-y-1.5">
-                          <label className="text-slate-300 block font-medium">Size Format Supplied (سائز)</label>
-                          <select
-                            value={newProductForm.size}
-                            onChange={(e) => {
-                              const nextSize = e.target.value;
-                              const isTile = nextSize.includes('12"×12"') || nextSize.includes('12"×24"');
-                              setNewProductForm(prev => ({
-                                ...prev,
-                                size: nextSize,
-                                thickness: isTile ? '4-Sutar' : prev.thickness
-                              }));
-                            }}
-                            className="w-full bg-slate-950 border border-slate-800 text-xs h-9 rounded-md px-3 text-white focus:border-indigo-500"
-                          >
-                            <option value='12"×12" Tile'>12&quot;×12&quot; Tile (4-Sutar)</option>
-                            <option value='12"×24" Tile'>12&quot;×24&quot; Tile (4-Sutar)</option>
-                            <option value='24"'>24&quot; Tiles / Slabs</option>
-                            <option value='36"'>36&quot; Slabs</option>
-                            <option value='48"'>48&quot; Slabs</option>
-                            <option value='52"'>52&quot; Slabs</option>
-                            <option value="Gangsaws">Gangsaw Size (Large Slabs)</option>
-                            <option value="Counters">Counters / Strip Formats</option>
-                            <option value="Slab">Custom Blocks / Slabs</option>
-                          </select>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <label className="text-slate-300 block font-medium">Thickness (تھکنس / Sutar / mm)</label>
-                          <select
-                            value={newProductForm.thickness}
-                            onChange={(e) => setNewProductForm(prev => ({ ...prev, thickness: e.target.value }))}
-                            className="w-full bg-slate-950 border border-slate-800 text-xs h-9 rounded-md px-3 text-white focus:border-indigo-500"
-                          >
-                            {THICKNESS_OPTIONS.map((t) => (
-                              <option key={t} value={t}>{t}</option>
-                            ))}
-                          </select>
-                        </div>
-                      </>
-                    )}
-
-                    <div className="space-y-1.5 sm:col-span-2">
-                      <label className="text-slate-300 block font-medium">Stone Description / Notes</label>
-                      <Textarea
-                        placeholder="Write dynamic features of this stone. e.g., 'Pure white base, high glass gloss polish, robust, excellent for stairs & countertops...'"
-                        value={newProductForm.description}
-                        onChange={(e) => setNewProductForm(prev => ({ ...prev, description: e.target.value }))}
-                        className="bg-slate-950 border-slate-800 text-xs min-h-[70px] text-white focus:border-indigo-500"
-                      />
-                    </div>
-
-                    <div className="space-y-2 sm:col-span-2">
-                      <label className="text-slate-300 block font-medium">Upload Product Photo (Optional)</label>
-                      <div className="border border-dashed border-slate-800 hover:border-slate-700 transition-colors bg-slate-950/50 rounded-xl p-4 flex flex-col items-center justify-center text-center cursor-pointer relative group">
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleImageChange}
-                          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                        />
-                        <Upload className="h-6 w-6 text-slate-400 group-hover:text-indigo-400 transition-colors mb-2" />
-                        <span className="text-xs text-slate-300 font-semibold">
-                          {newProductForm.imageFileName || 'Select or Drag & Drop Product Image'}
-                        </span>
-                        <span className="text-[10px] text-slate-500 mt-1">Accepts JPEG/PNG. Compressed automatically.</span>
-                      </div>
-                      {newProductForm.image && (
-                        <div className="flex items-center gap-3 bg-slate-950 p-2.5 border border-slate-850 rounded-xl mt-2 w-max max-w-full">
-                          <img src={newProductForm.image} alt="Preview" className="h-10 w-10 object-cover rounded-lg border border-slate-800" />
-                          <span className="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
-                            <Check className="h-3 w-3" /> Image Loaded & Compressed!
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                  </div>
-
-                  <div className="pt-2 flex justify-end">
+                {filteredRates.length === 0 ? (
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-3">
+                    <Package className="h-8 w-8 text-slate-600 mx-auto" />
+                    <p className="text-xs text-slate-400 italic">ابھی کوئی پروڈکٹ نہیں ہے — نیا پروڈکٹ ایڈ کریں۔</p>
                     <Button
-                      type="submit"
-                      disabled={submittingProposal}
-                      className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold h-9 px-6 gap-2"
+                      type="button"
+                      onClick={() => openEditor(null)}
+                      className="h-10 px-5 text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white gap-1.5 cursor-pointer"
                     >
-                      {submittingProposal ? (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          Registering Proposal...
-                        </>
-                      ) : (
-                        <>
-                          <Plus className="h-4 w-4" /> Submit Product Offer
-                        </>
-                      )}
+                      <Plus className="h-4 w-4" />
+                      <span>＋ نیا پروڈکٹ ایڈ کریں</span>
                     </Button>
                   </div>
-                </form>
+                ) : (
+                  <>
+                    {/* TABLE view (desktop) — like the admin Product page */}
+                    {productViewMode === 'table' && (
+                      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl hidden md:block">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="border-b border-slate-800 bg-slate-900/60 text-slate-400">
+                              <th className="text-right px-3 py-2.5 font-bold">تصویر</th>
+                              <th className="text-right px-3 py-2.5 font-bold">پروڈکٹ</th>
+                              <th className="text-right px-3 py-2.5 font-bold">قسم</th>
+                              <th className="text-center px-3 py-2.5 font-bold">سائز / تھکنس</th>
+                              <th className="text-right px-3 py-2.5 font-bold">ریٹ</th>
+                              <th className="text-center px-3 py-2.5 font-bold">حالت</th>
+                              <th className="px-3 py-2.5" />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredRates.map((rateObj) => {
+                              const pendingReq = rateRequests.find(req => req.materialId === rateObj.materialId && req.status === 'pending');
+                              const parsed = parseStoneNameAndSize(rateObj);
+                              const thicknessVal = extractThicknessFromRate(rateObj, parsed.sizeSlot);
+                              const photoInfo = resolveSimpleCardPhoto(rateObj);
+                              const isPaused = rateObj.status === 'paused';
+                              return (
+                                <tr key={rateObj.id} className="border-b border-slate-800/60 hover:bg-slate-900/60">
+                                  <td className="px-3 py-2">
+                                    {photoInfo.url ? (
+                                      <img
+                                        src={photoInfo.url}
+                                        alt={rateObj.materialName}
+                                        className="h-11 w-14 rounded-lg object-cover border border-slate-800"
+                                      />
+                                    ) : (
+                                      <div className="h-11 w-14 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-center text-slate-500">
+                                        <Camera className="h-4 w-4 text-amber-400/70" />
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    <span className={`font-bold text-white block ${isPaused ? 'line-through text-slate-400' : ''}`}>
+                                      {rateObj.materialName}
+                                    </span>
+                                    {pendingReq && (
+                                      <span className="text-[10px] font-bold text-amber-400">
+                                        Pending: Rs {pendingReq.proposedRate.toLocaleString()}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2 text-slate-300">{rateObj.materialType}</td>
+                                  <td className="px-3 py-2 text-center text-slate-300">
+                                    {parsed.sizeSlot} • {thicknessVal}
+                                  </td>
+                                  <td className="px-3 py-2 font-mono font-extrabold text-emerald-400">
+                                    Rs {Number(rateObj.rate || 0).toLocaleString()}
+                                  </td>
+                                  <td className="px-3 py-2 text-center">
+                                    <span className={`text-[10px] font-black px-2 py-0.5 rounded ${
+                                      isPaused
+                                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                    }`}>
+                                      {isPaused ? 'Paused' : 'Active'}
+                                    </span>
+                                  </td>
+                                  <td className="px-3 py-2 text-left">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      onClick={() => openEditor(rateObj)}
+                                      className="h-8 px-3 text-[11px] font-black bg-indigo-600 hover:bg-indigo-500 text-white gap-1 cursor-pointer"
+                                    >
+                                      <Edit className="h-3.5 w-3.5" />
+                                      <span>ایڈٹ کریں</span>
+                                    </Button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* CARD view — phones always, desktop when cards view is chosen */}
+                    <div className={productViewMode === 'cards'
+                      ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5'
+                      : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 md:hidden'}
+                    >
+                      {filteredRates.map((rateObj) => {
+                        const pendingReq = rateRequests.find(req => req.materialId === rateObj.materialId && req.status === 'pending');
+                        const parsed = parseStoneNameAndSize(rateObj);
+                        const thicknessVal = extractThicknessFromRate(rateObj, parsed.sizeSlot);
+                        const photoInfo = resolveSimpleCardPhoto(rateObj);
+                        const isUploadingPhoto = uploadingListRateId === rateObj.id;
+                        const isPaused = rateObj.status === 'paused';
+                        return (
+                          <div
+                            key={rateObj.id}
+                            className={`rounded-xl border overflow-hidden flex flex-col bg-slate-950/90 transition-all ${
+                              isPaused
+                                ? 'border-rose-500/40 opacity-80'
+                                : 'border-slate-800 hover:border-amber-500/40 shadow-md'
+                            }`}
+                          >
+                            <div className="relative h-32 w-full bg-slate-900 overflow-hidden group">
+                              {photoInfo.url ? (
+                                <img
+                                  src={photoInfo.url}
+                                  alt={rateObj.materialName}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-500">
+                                  <Camera className="h-6 w-6 text-amber-400/70" />
+                                  <span className="text-[10px] font-bold">تصویر اپلوڈ کریں</span>
+                                </div>
+                              )}
+                              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent" />
+                              <div className="absolute top-2 left-2 flex items-center gap-1">
+                                <span className="px-2 py-0.5 rounded-md bg-slate-950/85 border border-emerald-500/40 text-[11px] font-mono font-extrabold text-emerald-400 backdrop-blur-sm">
+                                  Rs {Number(rateObj.rate || 0).toLocaleString()}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded-md bg-slate-950/85 border border-amber-500/40 text-[10px] font-bold text-amber-300 backdrop-blur-sm">
+                                  {thicknessVal}
+                                </span>
+                              </div>
+                              <label
+                                title="اسٹاک کی تصویر اپلوڈ کریں (Upload Stock Photos)"
+                                className="absolute top-2 right-2 h-8 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-black flex items-center gap-1 cursor-pointer shadow-lg transition-colors"
+                              >
+                                {isUploadingPhoto ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Camera className="h-3.5 w-3.5" />
+                                )}
+                                <span>{photoInfo.uploadedCount > 0 ? `${photoInfo.uploadedCount}` : 'تصویر'}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  multiple
+                                  className="hidden"
+                                  disabled={isUploadingPhoto}
+                                  onChange={(e) => {
+                                    handleSimpleCardPhotoUpload(rateObj, e.target.files);
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                              <div className="absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-2">
+                                <span className={`text-xs font-extrabold leading-tight line-clamp-1 ${isPaused ? 'text-slate-400 line-through' : 'text-white'}`}>
+                                  {rateObj.materialName}
+                                </span>
+                                <span className={`shrink-0 text-[9px] font-black px-1.5 py-0.5 rounded ${
+                                  isPaused
+                                    ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                                    : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                }`}>
+                                  {isPaused ? 'Paused' : 'Active'}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[10px] text-slate-300 bg-slate-800 border border-slate-700 px-1.5 py-0.5 rounded font-bold">
+                                  {rateObj.materialType}
+                                </span>
+                                {rateObj.unit && (
+                                  <span className="text-[10px] text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-1.5 py-0.5 rounded font-bold">
+                                    /{rateObj.unit}
+                                  </span>
+                                )}
+                                {pendingReq && (
+                                  <Badge variant="outline" className="text-[9px] bg-amber-500/10 text-amber-400 border-amber-500/20 font-bold uppercase py-0 px-1.5 h-4.5 rounded">
+                                    Pending: Rs {pendingReq.proposedRate.toLocaleString()}
+                                  </Badge>
+                                )}
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => openEditor(rateObj)}
+                                className="w-full h-9 text-xs font-black bg-indigo-600 hover:bg-indigo-500 text-white gap-1.5 cursor-pointer"
+                              >
+                                <Edit className="h-4 w-4" />
+                                <span>ایڈٹ کریں — پوری تفصیل</span>
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
               </motion.div>
             )}
 

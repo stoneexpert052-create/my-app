@@ -383,7 +383,7 @@ export function GeminiLiveConcierge() {
   const pathname = usePathname() || '/';
   const router = useRouter();
   const { language, setLanguage } = useLanguage();
-  const { requirements, customerInfo, setCustomerInfo, updateRequirement, selectedMarble, costs, requestOpenCalculator } =
+  const { requirements, customerInfo, setCustomerInfo, updateRequirement, selectedMarble, costs, requestOpenCalculator, calculatorOpenRequest } =
     useCalculation();
 
   const isInternalPortal = HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
@@ -476,6 +476,13 @@ export function GeminiLiveConcierge() {
   const selectedMarbleRef = useRef(selectedMarble);
   const updateRequirementRef = useRef(updateRequirement);
   const requestOpenCalculatorRef = useRef(requestOpenCalculator);
+  const calculatorOpenRequestRef = useRef(calculatorOpenRequest);
+  // Last navigation the VOICE itself made (path + time) — the live-screen
+  // push skips those, because the model already knows where it navigated.
+  const voiceNavRef = useRef<{ path: string; at: number } | null>(null);
+  // Last live-screen note pushed into the session, so the same screen is
+  // never announced twice.
+  const lastScreenPushRef = useRef('');
   const setCustomerInfoRef = useRef(setCustomerInfo);
   const costsRef = useRef(costs);
   // Last calculator fill_calculator opened by itself (calculator + marble),
@@ -486,9 +493,43 @@ export function GeminiLiveConcierge() {
     transcriptsRef.current = transcripts;
   }, [transcripts]);
 
+  // LIVE SCREEN PUSH: when the customer moves to another screen by
+  // tapping (not by the assistant), the model would otherwise keep
+  // answering about the old screen. Push a silent context note into the
+  // live session so its next answer matches the screen the customer is
+  // looking at RIGHT NOW. turnComplete:false means no reply is
+  // generated — it is context only, never read aloud. Navigations the
+  // voice itself just made are skipped: the model already knows them.
   useEffect(() => {
     pathnameRef.current = pathname;
-  }, [pathname]);
+    const session = liveSessionRef.current;
+    if (!session || !isConnectedRef.current) return;
+    const nav = voiceNavRef.current;
+    if (nav && nav.path === pathname && Date.now() - nav.at < 5000) return;
+    const product = activeProductFromPath();
+    const openCalc = calculatorOpenRequestRef.current;
+    const parts = [`path: ${pathname}`];
+    if (product) parts.push(`product: ${product.name}`);
+    if (openCalc) parts.push(`calculator last opened: ${openCalc.type} (marble ${openCalc.marbleId})`);
+    const label = parts.join(' · ');
+    if (label === lastScreenPushRef.current) return;
+    lastScreenPushRef.current = label;
+    void session
+      .sendClientContent({
+        turns: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `SYSTEM — live screen changed. Do NOT read this aloud and do NOT reply to it. The customer is now looking at: ${label}. From now on, talk ONLY about this screen. Before describing anything on it, call inspect_current_context for the fresh values.`,
+              },
+            ],
+          },
+        ],
+        turnComplete: false,
+      })
+      .catch(() => {});
+  }, [pathname, activeProductFromPath]);
 
   useEffect(() => {
     languageRef.current = language;
@@ -511,7 +552,8 @@ export function GeminiLiveConcierge() {
     updateRequirementRef.current = updateRequirement;
     setCustomerInfoRef.current = setCustomerInfo;
     requestOpenCalculatorRef.current = requestOpenCalculator;
-  }, [updateRequirement, setCustomerInfo, requestOpenCalculator]);
+    calculatorOpenRequestRef.current = calculatorOpenRequest;
+  }, [updateRequirement, setCustomerInfo, requestOpenCalculator, calculatorOpenRequest]);
 
   useEffect(() => {
     costsRef.current = costs;
@@ -1205,6 +1247,9 @@ export function GeminiLiveConcierge() {
           openLightbox: Boolean(args.openLightbox),
           shouldMinimizeDrawer: resolved.shouldMinimizeDrawer !== false,
         });
+        // The model already knows this navigation (it called it) — the
+        // live-screen push skips it.
+        voiceNavRef.current = { path: new URL(resolved.url, window.location.origin).pathname, at: Date.now() };
         // DIRECT-INTO-CALCULATOR: the URL alone does not open the
         // calculator — the order page only auto-opens it once per
         // marble per session, and a same-URL router.push is a no-op, so
@@ -1234,9 +1279,11 @@ export function GeminiLiveConcierge() {
       }
 
       if (call.name === 'show_bill') {
-        // Open the detailed Stone Expert bill in front of the customer —
-        // same shared design on every calculator (photo, sizes, pieces,
-        // edge profiling, labour, delivery ceil(area/200) × 6,000).
+        // Open the customer's itemised price breakdown in front of them
+        // (the breakdown below the calculator — material, edge, extras,
+        // labour, delivery). The detailed A4 Stone Expert bill is NEVER
+        // opened for a customer — it lives only in the representative
+        // portal and the shop admin.
         const reqs = requirementsRef.current;
         if (!reqs || reqs.length === 0) {
           return {
@@ -1259,17 +1306,18 @@ export function GeminiLiveConcierge() {
         handleServerUiAction({
           action: 'navigate',
           url: `/order/${firstMarbleId}?showBill=1`,
-          labelUr: 'تفصیلی بل',
-          labelEn: 'Detailed Bill',
+          labelUr: 'حساب کی تفصیل',
+          labelEn: 'Calculation Breakdown',
           guideTopic: 'catalog',
           shouldMinimizeDrawer: true,
         });
+        voiceNavRef.current = { path: `/order/${firstMarbleId}`, at: Date.now() };
         return {
           ok: true,
           billOpened: true,
           url: `/order/${firstMarbleId}?showBill=1`,
           message:
-            'The detailed Stone Expert bill is opening in front of the customer now. Read the grand total aloud from the bill and ask if they want to buy.',
+            'The itemised price breakdown is opening in front of the customer now. Read the grand total aloud from it and ask if they want to buy. Never offer the detailed A4 bill — it is only in the representative portal and the shop admin.',
         };
       }
 
@@ -1333,9 +1381,33 @@ export function GeminiLiveConcierge() {
           type: r.type,
           total: Number(r.total) || 0,
         }));
+        // LIVE SCREEN — the page and calculator the customer is looking
+        // at RIGHT NOW. Answer ONLY from this snapshot, never from
+        // memory: the customer may have moved since the last turn.
+        const kitchenReq = [...requirementsRef.current]
+          .reverse()
+          .find((r) => r.type === 'kitchen') as any;
+        const kDetails = (kitchenReq?.details || {}) as Record<string, any>;
+        const openCalc = calculatorOpenRequestRef.current;
         return {
           currentPath: pathnameRef.current,
           currentLanguage: languageRef.current,
+          liveScreen: {
+            path: pathnameRef.current,
+            product: activeProductFromPath(),
+            openCalculator: openCalc
+              ? { type: openCalc.type, marbleId: openCalc.marbleId }
+              : null,
+            kitchen: kitchenReq
+              ? {
+                  layout: kDetails.layout || 'straight',
+                  topPiece: kDetails.topPiece || null,
+                  leftPiece: kDetails.leftPiece || null,
+                  rightPiece: kDetails.rightPiece || null,
+                  totalPKR: Number(kitchenReq.total || 0),
+                }
+              : null,
+          },
           quotationCount: qItems.length,
           quotationTotalPKR: qItems.reduce((sum, item) => sum + item.total, 0),
           quotationItems: qItems,
@@ -1450,6 +1522,7 @@ export function GeminiLiveConcierge() {
               openLightbox: false,
               shouldMinimizeDrawer: true,
             });
+            voiceNavRef.current = { path: new URL(resolved.url, window.location.origin).pathname, at: Date.now() };
           }
           const targetMarble = findMarbleById(targetMarbleId);
           return {
@@ -1459,7 +1532,7 @@ export function GeminiLiveConcierge() {
             marbleId: targetMarbleId,
             material: targetMarble?.name,
             url: resolved.url,
-            message: `The ${calcType} calculator is opening now on ${targetMarble?.name || targetMarbleId} (${resolved.url}). The values you sent are NOT filled yet — call fill_calculator again with the SAME values (same length, width, sides, backsplash, marbleId) once the calculator is open. If it still says CALCULATOR_OPENING, wait a moment and call it again. Never give up and never just quote a price in words.`,
+            message: `The ${calcType} calculator is opening now on ${targetMarble?.name || targetMarbleId} (${resolved.url}). The values you sent are NOT filled yet — call fill_calculator again with the SAME values (same length, width, layout, side lengths, sides, backsplash, marbleId) once the calculator is open. If it still says CALCULATOR_OPENING, wait a moment and call it again. Never give up and never just quote a price in words.`,
           };
         };
         // The requirement the fill writes into: the newest requirement of
@@ -1541,6 +1614,15 @@ export function GeminiLiveConcierge() {
         const widthFt = typeof args.widthFt === 'number' ? args.widthFt : undefined;
         const areaSqFt = typeof args.areaSqFt === 'number' ? args.areaSqFt : undefined;
         const steps = typeof args.steps === 'number' ? args.steps : undefined;
+        // KITCHEN LAYOUT: the shape the customer chose (straight / L-left /
+        // L-right / U-shape). Only the kitchen calculator uses it.
+        const validLayouts = ['straight', 'l-shape-left', 'l-shape-right', 'u-shape'];
+        const layout =
+          typeof args.layout === 'string' && validLayouts.includes(args.layout.trim())
+            ? args.layout.trim()
+            : undefined;
+        const leftLengthFt = typeof args.leftLengthFt === 'number' ? args.leftLengthFt : undefined;
+        const rightLengthFt = typeof args.rightLengthFt === 'number' ? args.rightLengthFt : undefined;
         const prevDetails = ((req as any).details || {}) as Record<string, any>;
         const voiceFillAt = Date.now();
         // Which fields this fill just changed — the order page flashes
@@ -1555,6 +1637,8 @@ export function GeminiLiveConcierge() {
         if (steps !== undefined) voiceFilledFields.push('steps');
         if (sides.length > 0) voiceFilledFields.push('sides');
         if (backsplash) voiceFilledFields.push('backsplash');
+        if (layout !== undefined) voiceFilledFields.push('layout');
+        if (leftLengthFt !== undefined || rightLengthFt !== undefined) voiceFilledFields.push('pieces');
 
         // PER-PIECE VANITY GUARD: a ready-made fixed-price vanity must never be
         // multiplied by an area, and it cannot be re-sized in the calculator.
@@ -1696,8 +1780,14 @@ export function GeminiLiveConcierge() {
           finalSqFt = Math.round((treadSqFt * (1 + wastagePct)) * 100) / 100;
           details.totalSqFt = Math.round(treadSqFt * 100) / 100;
         }
-        // KITCHEN: write the top piece so the calculator's diagram draws the exact
-        // size the customer gave, and put the named sides on as edges.
+        // KITCHEN: write the size into the pieces of the CHOSEN layout so
+        // the calculator's diagram draws the exact kitchen the customer
+        // asked for. The layout (straight / L-left / L-right / U-shape)
+        // is stored on the requirement so the designer opens on that
+        // shape; the main run goes into the top piece, the left run into
+        // the left piece, the right run into the right piece — NEVER into
+        // the single straight slab once another shape is chosen. The
+        // depth (width) is the same on every piece of one kitchen.
         if (calcType === 'kitchen') {
           const unit = prevDetails.selectedUnit || 'inches';
           const toUnit = (ft: number) => {
@@ -1707,12 +1797,39 @@ export function GeminiLiveConcierge() {
             if (unit === 'mm') return Number((inches * 25.4).toFixed(1)).toString();
             return String(Math.round(inches));
           };
+          const toIn = (v: any) => {
+            const n = parseFloat(String(v ?? 0)) || 0;
+            if (unit === 'feet') return n * 12;
+            if (unit === 'cm') return n / 2.54;
+            if (unit === 'mm') return n / 25.4;
+            return n;
+          };
+          const activeLayout = layout || prevDetails.layout || 'straight';
+          details.layout = activeLayout;
+          const hasLeftWing = activeLayout === 'l-shape-left' || activeLayout === 'u-shape';
+          const hasRightWing = activeLayout === 'l-shape-right' || activeLayout === 'u-shape';
           const prevTop = prevDetails.topPiece || { length: '120', width: '24', cutouts: [] };
           details.topPiece = {
             ...prevTop,
             ...(lengthFt !== undefined ? { length: toUnit(lengthFt) } : {}),
             ...(widthFt !== undefined ? { width: toUnit(widthFt) } : {}),
           };
+          if (hasLeftWing) {
+            const prevLeft = prevDetails.leftPiece || { length: '96', width: '24', cutouts: [] };
+            details.leftPiece = {
+              ...prevLeft,
+              ...(leftLengthFt !== undefined ? { length: toUnit(leftLengthFt) } : {}),
+              ...(widthFt !== undefined ? { width: toUnit(widthFt) } : {}),
+            };
+          }
+          if (hasRightWing) {
+            const prevRight = prevDetails.rightPiece || { length: '96', width: '24', cutouts: [] };
+            details.rightPiece = {
+              ...prevRight,
+              ...(rightLengthFt !== undefined ? { length: toUnit(rightLengthFt) } : {}),
+              ...(widthFt !== undefined ? { width: toUnit(widthFt) } : {}),
+            };
+          }
           details.selectedUnit = unit;
           if (sides.length > 0) {
             details.selectedEdges = {
@@ -1721,6 +1838,28 @@ export function GeminiLiveConcierge() {
               ...(sides.includes('left') ? { top_left: true } : {}),
               ...(sides.includes('right') ? { top_right: true } : {}),
             };
+          }
+          // AREA: recompute the net area from the pieces of the CHOSEN
+          // layout (top + wings minus the corner counted twice) — the
+          // same maths the kitchen designer uses — so the spoken total
+          // matches the diagram. Skipped when the customer gave a total
+          // area directly.
+          if (areaSqFt === undefined) {
+            const tL = toIn(details.topPiece.length);
+            const tW = toIn(details.topPiece.width);
+            let areaIn = tL * tW;
+            if (hasLeftWing) {
+              const lL = toIn(details.leftPiece.length);
+              const lW = toIn(details.leftPiece.width);
+              areaIn += lL * lW - tW * lW;
+            }
+            if (hasRightWing) {
+              const rL = toIn(details.rightPiece.length);
+              const rW = toIn(details.rightPiece.width);
+              areaIn += rL * rW - tW * rW;
+            }
+            netSqFt = Math.round((areaIn / 144) * 100) / 100;
+            finalSqFt = Math.round(netSqFt * (1 + wastagePct) * 100) / 100;
           }
         }
         // SIMPLE / FLOOR / WINDOW-SILL: write the told size in the
@@ -1810,7 +1949,17 @@ export function GeminiLiveConcierge() {
         return {
           ok: true,
           calculator: calcType,
-          filled: { lengthFt, widthFt, areaSqFt, steps, netSqFt, finalSqFt },
+          filled: {
+            lengthFt,
+            widthFt,
+            areaSqFt,
+            steps,
+            netSqFt,
+            finalSqFt,
+            layout: calcType === 'kitchen' ? (details as any).layout : undefined,
+            leftLengthFt,
+            rightLengthFt,
+          },
           ratePKR: rate,
           variantLabel: variantLabelText,
           pricingUnit: 'per_sqft',
@@ -1822,7 +1971,9 @@ export function GeminiLiveConcierge() {
           note:
             calcType === 'stairs'
               ? 'Size drawn on the stair diagram (treads only — riser/latak/edge extras are added by the stair calculator itself).'
-              : 'Filled into the calculator — it is open in front of the customer, the size is written in its fields and drawn on its diagram, and the running total is on screen.',
+              : calcType === 'kitchen'
+                ? `Kitchen shape is ${(details as any).layout || 'straight'} — the sizes are in that shape's own pieces on the diagram, and the running total is on screen.`
+                : 'Filled into the calculator — it is open in front of the customer, the size is written in its fields and drawn on its diagram, and the running total is on screen.',
         };
       }
 

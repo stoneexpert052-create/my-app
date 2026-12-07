@@ -57,11 +57,11 @@ import { cn } from '@/lib/utils';
 import RequirementCard, { findMatchingVariant, calculateCostForMarble } from '@/components/requirement-card';
 import { filterMarblesForRequirement } from '@/lib/calculator-categories';
 import { hasPricedVariant, getPricedVariant } from '@/lib/slab-width';
-import { StoneExpertBill, calculateBillTotals } from '@/components/stone-expert-bill';
+import { StoneExpertBill, calculateBillTotals, buildReqBill, quotePreview, QuoteBreakdown } from '@/components/stone-expert-bill';
 import {
-  CalculatorVoiceGuide,
-  type GuidedCalculatorType,
-} from '@/components/calculator-voice-guide';
+  CompactCalculator,
+  type CompactCalcTab,
+} from '@/components/compact-calculator';
 import { useUser } from '@/firebase';
 
 const OrderCalcFallback = () => (
@@ -166,30 +166,6 @@ function InlineCompareRow({ req, marblesList, onSwap }: {
   );
 }
 
-const VanityDesigner = dynamic(
-  () => import('@/components/vanity-designer').then((m) => m.VanityDesigner),
-  { ssr: false, loading: OrderCalcFallback }
-);
-const KitchenDesigner = dynamic(
-  () => import('@/components/kitchen-designer').then((m) => m.KitchenDesigner),
-  { ssr: false, loading: OrderCalcFallback }
-);
-const StairDesigner = dynamic(
-  () => import('@/components/stair-designer').then((m) => m.StairDesigner),
-  { ssr: false, loading: OrderCalcFallback }
-);
-const OrderForm = dynamic(
-  () => import('@/components/order-form').then((m) => m.OrderForm),
-  { ssr: false, loading: OrderCalcFallback }
-);
-const FloorPlanner = dynamic(
-  () => import('@/components/floor-planner').then((m) => m.FloorPlanner),
-  { ssr: false, loading: OrderCalcFallback }
-);
-const SimpleCalculator = dynamic(
-  () => import('@/components/simple-calculator').then((m) => m.SimpleCalculator),
-  { ssr: false, loading: OrderCalcFallback }
-);
 const LaborQuoteCalculator = dynamic(
   () => import('@/components/labor-quote-calculator').then((m) => m.LaborQuoteCalculator),
   { ssr: false, loading: OrderCalcFallback }
@@ -729,7 +705,7 @@ export default function OrderPage() {
   // WHICH button/field the measurement went into and can do it
   // themselves next time. The changed fields come from
   // details.voiceFilledFields (set by fill_calculator); the matching
-  // inputs carry data-voice-field="length|width|steps|sides|backsplash".
+  // inputs carry data-voice-field="length|width|steps|sides|backsplash|layout|pieces".
   useEffect(() => {
     if (!editingRequirementId) return;
     const req = requirements.find((r) => r.id === editingRequirementId);
@@ -760,9 +736,10 @@ export default function OrderPage() {
   }, [requirements, editingRequirementId]);
 
   // BILL (voice assistant show_bill): when the URL carries ?showBill=1,
-  // open the detailed Stone Expert bill in front and close any open
-  // calculator, so the bill is what the customer sees. Runs once per page
-  // load so closing the bill does not re-open it.
+  // open the bill view in front and close any open calculator, so the
+  // breakdown is what the customer sees (the detailed Stone Expert bill
+  // opens only for admin — see the bill dialog). Runs once per page load
+  // so closing it does not re-open it.
   useEffect(() => {
     if (searchParams.get('showBill') === '1' && requirements.length > 0 && !billAutoOpenedRef.current) {
       billAutoOpenedRef.current = true;
@@ -2385,7 +2362,9 @@ export default function OrderPage() {
                           {requirements.length > 0 && (
                             <Button variant="outline" onClick={() => setIsBillDialogOpen(true)} className="w-full" size="lg">
                                 <FileText className="mr-2 h-4 w-4" />
-                                {language === 'ur' ? 'تفصیلی بل دیکھیں' : 'View Detailed Bill'}
+                                {language === 'ur'
+                                  ? (isAdmin ? 'تفصیلی بل دیکھیں' : 'حساب کی تفصیل دیکھیں')
+                                  : (isAdmin ? 'View Detailed Bill' : 'View Breakdown')}
                             </Button>
                           )}
 
@@ -2454,20 +2433,34 @@ export default function OrderPage() {
         </div>
       </main>
 
-        {/* Detailed Stone Expert bill — the same shared design on every calculator.
-            A4-wide dialog (210mm bill + padding) so the whole bill fits
-            across — on a phone it shrinks to the screen instead of being
-            cut off sideways. Print / Download give the FULL bill: the
-            print CSS expands the dialog in print, and the PDF captures
-            the bill element at its full scroll size. */}
+        {/* Bill dialog — ADMIN ONLY sees the detailed Stone Expert bill.
+            Ordinary customers see ONLY the itemised breakdown below
+            (QuoteBreakdown, the same breakdown shown under every
+            calculator): the detailed A4 bill lives only in the
+            representative portal and the shop admin, never on a
+            customer's screen. A4-wide dialog (210mm bill + padding) so
+            the whole bill fits across — on a phone it shrinks to the
+            screen instead of being cut off sideways. Print / Download
+            give the FULL bill: the print CSS expands the dialog in
+            print, and the PDF captures the bill element at its full
+            scroll size. */}
         <Dialog open={isBillDialogOpen} onOpenChange={setIsBillDialogOpen}>
             <DialogContent className="w-[96vw] sm:max-w-[860px] max-h-[90vh] flex flex-col p-0 print:max-w-none print:w-auto print:max-h-none print:border-0 print:shadow-none">
                 <DialogHeader className="p-6 pb-2 print-hidden">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
-                            <DialogTitle className="text-2xl">{language === 'ur' ? 'تفصیلی بل' : 'Detailed Bill'}</DialogTitle>
-                            <DialogDescription>{language === 'ur' ? 'سٹون ایکسپرٹ کا تفصیلی بل — تمام تفصیل، لیبر اور ڈیلیوری کے ساتھ' : 'Stone Expert detailed bill — with full detail, labour and delivery'}</DialogDescription>
+                            <DialogTitle className="text-2xl">
+                              {isAdmin
+                                ? (language === 'ur' ? 'تفصیلی بل' : 'Detailed Bill')
+                                : (language === 'ur' ? 'حساب کی تفصیل' : 'Calculation Breakdown')}
+                            </DialogTitle>
+                            <DialogDescription>
+                              {isAdmin
+                                ? (language === 'ur' ? 'سٹون ایکسپرٹ کا تفصیلی بل — تمام تفصیل، لیبر اور ڈیلیوری کے ساتھ' : 'Stone Expert detailed bill — with full detail, labour and delivery')
+                                : (language === 'ur' ? 'آئٹم وار تفصیل — ہر روپیہ، لیبر اور ڈیلیوری کے ساتھ' : 'Itemised breakdown — every rupee, with labour and delivery')}
+                            </DialogDescription>
                         </div>
+                        {isAdmin && (
                         <div className="flex items-center gap-2 shrink-0">
                             <Button variant="outline" size="sm" onClick={handlePrintBill}>
                                 <Printer className="mr-2 h-4 w-4" />
@@ -2478,9 +2471,11 @@ export default function OrderPage() {
                                 {language === 'ur' ? 'ڈاؤن لوڈ کریں' : 'Download PDF'}
                             </Button>
                         </div>
+                        )}
                     </div>
                 </DialogHeader>
                 <ScrollArea className="flex-1 px-6 pb-6">
+                    {isAdmin ? (
                     <StoneExpertBill
                         ref={billRef}
                         name={customerInfo.name || ''}
@@ -2496,6 +2491,38 @@ export default function OrderPage() {
                         loadLocation={customerInfo.loadLocation}
                         loadSize={customerInfo.loadSize}
                     />
+                    ) : (
+                    <div className="space-y-4 py-2">
+                        {requirements.map((req) => {
+                            const rb = buildReqBill(req);
+                            const preview = quotePreview(req.type, {
+                                netSqFt: rb.netSqFt,
+                                grossSqFt: rb.grossSqFt,
+                                materialCost: rb.materialCost,
+                                edgeCost: rb.edgeCost,
+                                extras: rb.extras,
+                                isFixedPrice: rb.isFixedPrice,
+                                materialLabel: `${rb.materialName} — ${rb.variantLabel}`,
+                                materialDetail: `Rs. ${rb.rate.toLocaleString()}/sq.ft`,
+                            });
+                            return (
+                                <div key={req.id} className="space-y-1.5">
+                                    <p className="text-sm font-bold text-foreground">{req.name || rb.materialName}</p>
+                                    <QuoteBreakdown preview={preview} isUr={language === 'ur'} />
+                                </div>
+                            );
+                        })}
+                        <div className="flex items-baseline justify-between gap-3 border-t-2 border-slate-900 dark:border-slate-100 pt-2 text-sm sm:text-base">
+                            <span className="font-extrabold">{language === 'ur' ? 'مکمل ٹوٹل (پورے کوٹیشن کا)' : 'Grand total (whole quotation)'}</span>
+                            <span className="font-extrabold whitespace-nowrap tabular-nums">PKR {grandTotal.toLocaleString()}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                            {language === 'ur'
+                              ? 'آخری ڈیلیوری پورے کوٹیشن پر بنتی ہے — ایک سے زیادہ آئٹم ہوں تو ٹرپ آپس میں مل سکتے ہیں۔'
+                              : 'Final delivery is worked out on the whole quotation — trips may be shared across items.'}
+                        </p>
+                    </div>
+                    )}
                 </ScrollArea>
             </DialogContent>
         </Dialog>
@@ -2766,56 +2793,52 @@ export default function OrderPage() {
                           "overflow-y-auto flex-grow space-y-4",
                           editingRequirement.type === 'cutting-optimizer' ? "p-0 bg-slate-950" : "px-4 sm:px-6 py-4"
                         )}>
-                            {editingRequirement.type !== 'cutting-optimizer' && (
-                              <CalculatorVoiceGuide
-                                calculatorType={editingRequirement.type as GuidedCalculatorType}
+                            {editingRequirement.type === 'cutting-optimizer' ? (
+                              <CuttingOptimizerPro
+                                marbles={marblesList}
+                                initialMarble={editingRequirement.marble!}
+                                initialVariant={editingRequirement.variant!}
+                                isCustomerMode={true}
+                                resumeSavedSession={true}
+                                onFullscreenChange={setIsCalculatorFullScreen}
+                                onBackToHome={() => {
+                                  setIsCalculatorFullScreen(false);
+                                  setEditingRequirementId(null);
+                                  router.push('/');
+                                }}
+                                onSaveToCustomerQuote={(data) => {
+                                  setIsCalculatorFullScreen(false);
+                                  handleSaveRequirement(editingRequirement!.id, data);
+                                }}
+                                onCancel={() => {
+                                  setIsCalculatorFullScreen(false);
+                                  setEditingRequirementId(null);
+                                }}
                               />
-                            )}
-                            {(() => {
-                            const commonProps = {
-                                onSave: (data: any) => handleSaveRequirement(editingRequirement!.id, data),
-                                initialState: editingRequirement.details,
-                                marble: editingRequirement.marble!,
-                                variant: editingRequirement.variant!,
-                                onCancel: () => {
+                            ) : editingRequirement.type === 'labor_quote' ? (
+                              <LaborQuoteCalculator
+                                onSave={(data: any) => handleSaveRequirement(editingRequirement!.id, data)}
+                                initialState={editingRequirement.details}
+                                marble={editingRequirement.marble!}
+                                variant={editingRequirement.variant!}
+                                onCancel={() => {
                                   setEditingRequirementId(null);
                                   setIsCalculatorFullScreen(false);
-                                }
-                            };
-                            switch(editingRequirement.type) {
-                                case 'simple': return <SimpleCalculator {...commonProps} />;
-                                case 'floor': return <FloorPlanner {...commonProps} />;
-                                case 'stairs': return <StairDesigner {...commonProps} />;
-                                case 'window-sill': return <OrderForm {...commonProps} applicationType="window-sill" />;
-                                case 'kitchen': return <KitchenDesigner {...commonProps} />;
-                                case 'vanity': return <VanityDesigner {...commonProps} />;
-                                case 'cutting-optimizer': return (
-                                  <CuttingOptimizerPro
-                                    marbles={marblesList}
-                                    initialMarble={editingRequirement.marble!}
-                                    initialVariant={editingRequirement.variant!}
-                                    isCustomerMode={true}
-                                    resumeSavedSession={true}
-                                    onFullscreenChange={setIsCalculatorFullScreen}
-                                    onBackToHome={() => {
-                                      setIsCalculatorFullScreen(false);
-                                      setEditingRequirementId(null);
-                                      router.push('/');
-                                    }}
-                                    onSaveToCustomerQuote={(data) => {
-                                      setIsCalculatorFullScreen(false);
-                                      handleSaveRequirement(editingRequirement!.id, data);
-                                    }}
-                                    onCancel={() => {
-                                      setIsCalculatorFullScreen(false);
-                                      setEditingRequirementId(null);
-                                    }}
-                                  />
-                                );
-                                case 'labor_quote': return <LaborQuoteCalculator {...commonProps} />;
-                                default: return null;
-                            }
-                        })()}
+                                }}
+                              />
+                            ) : (
+                              <CompactCalculator
+                                marble={editingRequirement.marble!}
+                                variant={editingRequirement.variant!}
+                                lockedType={editingRequirement.type as CompactCalcTab}
+                                initialState={editingRequirement.details}
+                                onSave={(data) => handleSaveRequirement(editingRequirement!.id, data)}
+                                onCancel={() => {
+                                  setEditingRequirementId(null);
+                                  setIsCalculatorFullScreen(false);
+                                }}
+                              />
+                            )}
                         </div>
                     </>
                 ) : (

@@ -61,7 +61,7 @@ import {
 } from './order-form';
 import { useLanguage } from '@/context/language-context';
 import { useCalculation } from '@/context/calculation-context';
-import { cn } from '@/lib/utils';
+import { cn, toNumber } from '@/lib/utils';
 import { getSlabWidthInches } from '@/lib/slab-width';
 import { SlabWidthWarning, isSlabWidthExceeded } from '@/components/slab-width-warning';
 import { QuoteBreakdown, quotePreview } from './stone-expert-bill';
@@ -735,7 +735,7 @@ export function StairDesigner({
     const finalSqFt = totalSqFt + wastage;
 
     // Whole-PKR rounding: the total is the sum of the rounded lines.
-    const marbleTotal = Math.round(finalSqFt * (variant.price ?? 0));
+    const marbleTotal = Math.round(finalSqFt * toNumber(variant.price));
 
     const profileRft = totalProfiledIn / 12;
     const profileObj = edgeProfiles[globalProfileType];

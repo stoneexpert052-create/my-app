@@ -270,6 +270,16 @@ export interface SiteVisitJob {
   preferredVisitDate?: string;
   status: SiteVisitJobStatus;
   siteMeasurements: SiteMeasurementSection[];
+  /**
+   * Calculator bill items — requirements built with the SAME compact
+   * calculator customers use. The rep's A4 bill is rendered from these
+   * (plus the legacy sections converted by sectionsToRequirements).
+   * The rep cannot change rate or wastage: rates come from the live
+   * catalog variant, wastage from the admin rule (vanity 20%, others 15%).
+   */
+  requirements?: Requirement[];
+  /** Delivery charge on the bill (Suzuki, 1 trip per 200 sqft × PKR 6,000). */
+  deliveryCost?: number;
   grandTotalSqFt: number;
   grandTotalPKR: number;
   photoCount?: number;

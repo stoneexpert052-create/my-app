@@ -59,6 +59,13 @@ interface CalculationContextType {
   // "No calculations made yet" before the user presses Save.
   liveCalculation: { name: string; total: number } | null;
   setLiveCalculation: (c: { name: string; total: number } | null) => void;
+
+  // Customer's own requirements (فرمائشیں) — what the customer asked for,
+  // written in the compact calculator. Kept here (and in localStorage) so
+  // it survives moving between calculators, and attached to every saved
+  // requirement as details.customerNotes.
+  customerNotes: string;
+  setCustomerNotes: (notes: string) => void;
   
   customerInfo: CustomerInfo;
   setCustomerInfo: (newInfo: Partial<CustomerInfo>) => void;
@@ -92,6 +99,27 @@ export const CalculationProvider = ({ children }: { children: ReactNode }) => {
   const [customerInfo, setCustomerInfoState] = useState<CustomerInfo>(defaultCustomerInfo);
   const [selectedMarble, setSelectedMarbleState] = useState<Marble | null>(null);
   const [costsState, setCostsState] = useState<typeof costs>(costs);
+
+  // Customer's requirements (فرمائشیں), typed in the compact calculator.
+  // Loaded once from localStorage so a refresh or a move between
+  // calculators never loses what the customer asked for.
+  const [customerNotes, setCustomerNotesState] = useState<string>('');
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('customerNotes');
+      if (saved) setCustomerNotesState(saved);
+    } catch (error) {
+      console.error('Failed to load customer notes', error);
+    }
+  }, []);
+  const setCustomerNotes = useCallback((notes: string) => {
+    setCustomerNotesState(notes);
+    try {
+      localStorage.setItem('customerNotes', notes);
+    } catch (error) {
+      console.error('Failed to save customer notes', error);
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -292,6 +320,8 @@ export const CalculationProvider = ({ children }: { children: ReactNode }) => {
     clearCalculatorOpenRequest,
     liveCalculation,
     setLiveCalculation,
+    customerNotes,
+    setCustomerNotes,
     customerInfo,
     setCustomerInfo,
     selectedMarble,

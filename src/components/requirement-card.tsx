@@ -15,7 +15,8 @@ import { useCalculation } from '@/context/calculation-context';
 import { useLanguage } from '@/context/language-context';
 import { marbles } from '@/lib/data';
 import { filterMarblesForRequirement } from '@/lib/calculator-categories';
-import { hasPricedVariant } from '@/lib/slab-width';
+import { hasPricedVariant, isTileVariant } from '@/lib/slab-width';
+import { useToast } from '@/hooks/use-toast';
 
 interface RequirementCardProps {
   req: Requirement;
@@ -191,6 +192,7 @@ export const calculateCostForMarble = (
 const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList }: RequirementCardProps) => {
   const { updateRequirement } = useCalculation();
   const { language } = useLanguage();
+  const { toast } = useToast();
   const [isComparing, setIsComparing] = useState(false);
   
   const details = req.details || {};
@@ -215,6 +217,37 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
     return filterMarblesForRequirement(list, req, null, 'recommended');
   }, [req, marblesList]);
 
+  // 12x24 4-sutar tiles can never be used for kitchen tops, stairs,
+  // vanities or window sills. They are already filtered out of the swap
+  // list above — here they are shown greyed out instead of hidden, so
+  // the customer sees why they cannot pick one for this job.
+  const restrictedTiles = useMemo(() => {
+    if (isFixingMaterial || req.type === 'labor_quote' || !req.marble) return [];
+    if (!['kitchen', 'stairs', 'vanity', 'window-sill'].includes(req.type)) return [];
+    const list = (marblesList || marbles);
+    return list
+      .filter(m => !m.isHidden && m.materialType === '12x24 Tiles' && hasPricedVariant(m))
+      .filter(m => isTileVariant(findMatchingVariant(req.variant, m), m.materialType));
+  }, [req, marblesList, isFixingMaterial]);
+
+  const showRestrictedTileMessage = () => {
+    const label =
+      req.type === 'kitchen' ? (language === 'ur' ? 'کچن ٹاپ' : 'kitchen top')
+      : req.type === 'stairs' ? (language === 'ur' ? 'سیڑھیوں' : 'stairs')
+      : req.type === 'vanity' ? (language === 'ur' ? 'وینٹی' : 'vanity')
+      : (language === 'ur' ? 'کھڑکی کی سِل' : 'window sill');
+    toast({
+      title:
+        language === 'ur'
+          ? `یہ چھوٹی ٹائل ${label} کے لیے موجود نہیں ہے`
+          : `This small tile is not available for ${label}`,
+      description:
+        language === 'ur'
+          ? 'یہ ٹائل صرف بارہ چوبیس کی ہے، اس سے یہ چیز نہیں بن سکتی۔'
+          : 'This tile is only 12×24, so it cannot be used for this.',
+    });
+  };
+
   // Calculate comparison costs for each compatible marble
   // (zero-price / Coming Soon materials are never offered as a swap target)
   const comparisons = useMemo(() => {
@@ -236,6 +269,12 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
     const targetVariant = findMatchingVariant(req.variant, targetMarble);
     // Zero-price guard: a material with no rate is Coming Soon — never swap to it.
     if (!targetVariant || (targetVariant.price ?? 0) <= 0) return;
+    // A 12x24 4-sutar tile can never be swapped into a kitchen / stairs /
+    // vanity / window-sill requirement.
+    if (['kitchen', 'stairs', 'vanity', 'window-sill'].includes(req.type) && isTileVariant(targetVariant, targetMarble.materialType)) {
+      showRestrictedTileMessage();
+      return;
+    }
     
     updateRequirement(req.id, {
       marble: targetMarble,
@@ -313,6 +352,12 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
                     </span>
                   )}
                 </div>
+                {details.customerNotes && (
+                  <span className="text-xs block mt-1 text-foreground/80">
+                    <span className="font-semibold">{language === 'ur' ? 'فرمائشیں: ' : 'Notes: '}</span>
+                    {details.customerNotes}
+                  </span>
+                )}
               </CardDescription>
             )}
           </div>
@@ -637,6 +682,60 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
                       );
                     })}
                   </div>
+
+                  {/* 12x24 4-sutar tiles, greyed out: they exist, but this
+                      job cannot be made from them. Tapping one shows the
+                      short message instead of swapping. */}
+                  {restrictedTiles.length > 0 && (
+                    <div className="pt-1">
+                      <p className="text-[11px] font-bold text-muted-foreground px-1 pb-2">
+                        {language === 'ur'
+                          ? 'چھوٹی ٹائل — اس کام کے لیے نہیں:'
+                          : 'Small tiles — not for this job:'}
+                      </p>
+                      <div className="flex gap-3 overflow-x-auto pb-2 pt-1 scrollbar-thin scrollbar-thumb-blue-200 scrollbar-track-transparent">
+                        {restrictedTiles.map((m) => {
+                          const variant = findMatchingVariant(req.variant, m);
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              aria-disabled
+                              onClick={() => showRestrictedTileMessage()}
+                              className="flex-shrink-0 flex items-start gap-3 p-2.5 rounded-lg border border-border bg-muted/40 text-left w-[240px] focus:outline-none opacity-60 grayscale cursor-not-allowed"
+                            >
+                              <div className="relative h-12 w-12 rounded-md overflow-hidden shrink-0 border border-muted/50 bg-muted">
+                                {m.imageUrl ? (
+                                  <Image
+                                    src={m.imageUrl}
+                                    alt={m.name}
+                                    fill
+                                    className="object-cover"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full bg-muted flex items-center justify-center text-[10px] text-muted-foreground">
+                                    No Image
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex-1 min-w-0 space-y-0.5">
+                                <p className="text-xs font-bold text-foreground truncate" title={m.name}>
+                                  {m.name}
+                                </p>
+                                <p className="text-[10px] text-muted-foreground">
+                                  {language === 'ur' ? 'ریٹ:' : 'Rate:'} <span className="text-foreground font-semibold">PKR <span className="text-blue-600 font-bold">{variant?.price?.toLocaleString() || 0}</span>/sq.ft{variant ? ` · ${variant.size} ${variant.thickness}` : ''}</span>
+                                </p>
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-muted text-muted-foreground mt-1">
+                                  {language === 'ur' ? 'اس کے لیے نہیں' : 'Not for this'}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

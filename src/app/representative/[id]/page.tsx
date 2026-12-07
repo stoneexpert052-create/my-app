@@ -15,6 +15,7 @@ import {
   computeSiteMeasurementSection,
   getMarbles,
   getSiteVisitPhotos,
+  getHomepageConfig,
   type Representative,
   type SiteVisitJob,
   type SiteMeasurementSection,
@@ -35,7 +36,12 @@ import {
 } from '@/lib/customer-cards';
 import { Icons } from '@/components/icons';
 import { SiteVisitCameraUploader } from '@/components/site-visit-camera-uploader';
-import type { Marble } from '@/lib/types';
+// A4 bill: the rep uses the SAME compact calculator as customers, and the
+// bill is the ONE shared StoneExpertBill — no second bill design.
+import { CompactCalculator, type CompactCalcTab } from '@/components/compact-calculator';
+import { StoneExpertBill, calculateBillTotals } from '@/components/stone-expert-bill';
+import { mergedRepRequirements, repWastageFor } from '@/lib/rep-bill';
+import type { Marble, MarbleVariant, Requirement } from '@/lib/types';
 import {
   UserCheck,
   ShieldCheck,
@@ -53,6 +59,7 @@ import {
   ClipboardList,
   Ruler,
   FileText,
+  FileDown,
   CheckCircle2,
   Loader2,
   AlertCircle,
@@ -252,6 +259,23 @@ function RepresentativePortalContent() {
   const [syncToMainOrders, setSyncToMainOrders] = useState(true);
   const photoSectionRef = React.useRef<HTMLDivElement | null>(null);
 
+  // A4 bill — the rep's complete detailed bill (Sir's ONE bill design),
+  // built automatically from the calculator items + the measured sections.
+  // VIEW / DOWNLOAD (PDF) / SHARE all live in this one dialog.
+  const [isBillDialogOpen, setIsBillDialogOpen] = useState(false);
+  const [billJob, setBillJob] = useState<SiteVisitJob | null>(null);
+  const [letterheadUrl, setLetterheadUrl] = useState('');
+  const [downloadingBillPdf, setDownloadingBillPdf] = useState(false);
+  const [sharingBill, setSharingBill] = useState(false);
+  const billRef = useRef<HTMLDivElement | null>(null);
+
+  // Calculator — the SAME compact calculator customers use. The rep picks
+  // the marble + variant (rate is locked from the live catalog — a rep
+  // can never type a rate); each save appends one bill item.
+  const [calcMarbleId, setCalcMarbleId] = useState('');
+  const [calcVariantId, setCalcVariantId] = useState('');
+  const [editingRequirementId, setEditingRequirementId] = useState<number | null>(null);
+
   // Add direct on-site customer dialog
   const [isNewCustomerOpen, setIsNewCustomerOpen] = useState(false);
   const [newCustomer, setNewCustomer] = useState({
@@ -302,12 +326,15 @@ function RepresentativePortalContent() {
     setCardsLoading(true);
     try {
       // Strictly query ONLY this representative's isolated jobs
-      const [repJobs, marbleCatalog] = await Promise.all([
+      const [repJobs, marbleCatalog, homepageConfig] = await Promise.all([
         getRepresentativeJobs(rep.id),
-        getMarbles()
+        getMarbles(),
+        getHomepageConfig().catch(() => null)
       ]);
       setJobs(repJobs.filter(j => j.representativeId === rep.id));
       setMarbles(marbleCatalog);
+      // Letterhead (if Sir uploaded one) tops the A4 bill, like the admin bill.
+      setLetterheadUrl(homepageConfig?.letterheadUrl || '');
       // My customer cards: every order for this rep's customers (app +
       // rep + admin sources), filtered to what this rep may see. The
       // audit + profit/loss are NOT built here (includeAudit: false) —
@@ -430,28 +457,21 @@ function RepresentativePortalContent() {
 
   const createDefaultSection = (cat: SiteMeasurementCategory, index = 0): SiteMeasurementSection => {
     const meta = getCategoryMeta(cat);
-    const defaultMarble = marbles[0];
-    const defaultRate =
-      defaultMarble?.variants?.find(v => typeof v.price === 'number' && v.price > 0)?.price || 350;
-
+    // EMPTY BY DESIGN — a new section starts with NO material and NO
+    // rows. The old pre-filled example measurements (18 steps, a lounge
+    // and a bedroom) could be saved as if they were the customer's real
+    // sizes; the A4 bill must come from REAL values only.
     return computeSiteMeasurementSection({
       id: `sec_${Date.now()}_${index}_${Math.floor(Math.random() * 1000)}`,
       category: cat,
       title: `${meta.labelEn} — ${meta.labelUr}`,
-      materialId: defaultMarble?.id || '',
-      materialName: defaultMarble?.name || 'Ziarat White / Badal Marble',
-      ratePerSqFt: defaultRate,
+      materialId: '',
+      materialName: '',
+      ratePerSqFt: 0,
       unit: meta.defaultUnit,
-      rows: meta.defaultRows.map((r, rIdx) => ({
-        id: `row_${Date.now()}_${rIdx}_${Math.floor(Math.random() * 1000)}`,
-        label: r.label,
-        width: r.width,
-        length: r.length,
-        qty: r.qty,
-        sqFt: 0
-      })),
+      rows: [],
       totalSqFt: 0,
-      wastagePercent: cat === 'stairs' ? 8 : 5,
+      wastagePercent: repWastageFor(cat),
       finalSqFt: 0,
       extraLabel: cat === 'stairs' ? 'Latak / Bullnose / Polish' : 'Edge Polish / Chemical',
       extraCharges: 0,
@@ -462,9 +482,24 @@ function RepresentativePortalContent() {
 
   const recalculateJob = (job: SiteVisitJob): SiteVisitJob => {
     const sections = (job.siteMeasurements || []).map(computeSiteMeasurementSection);
-    const grandTotalSqFt = Number(sections.reduce((s, sec) => s + sec.finalSqFt, 0).toFixed(2));
-    const grandTotalPKR = Math.round(sections.reduce((s, sec) => s + sec.subtotal, 0));
-    return { ...job, siteMeasurements: sections, grandTotalSqFt, grandTotalPKR };
+    // The bill is ONE list of requirements (calculator items first, then
+    // the measured sections converted) priced by the ONE shared bill
+    // maths — material + edge + extras + fixing labour + delivery (one
+    // Suzuki trip PKR 6,000 per 200 sq ft). Wastage: vanity 20%, others
+    // 15% — set by the rule, never by the rep.
+    const requirements = mergedRepRequirements({ ...job, siteMeasurements: sections }, marbles);
+    const totals = calculateBillTotals(requirements);
+    const grandTotalSqFt = Number(
+      totals.reqBills.reduce((s, b) => s + (b.isFixedPrice ? 0 : b.grossSqFt), 0).toFixed(2)
+    );
+    return {
+      ...job,
+      siteMeasurements: sections,
+      requirements: job.requirements || [],
+      deliveryCost: totals.delivery,
+      grandTotalSqFt,
+      grandTotalPKR: Math.round(totals.grandTotal)
+    };
   };
 
   const handleAddSection = (cat: SiteMeasurementCategory) => {
@@ -508,12 +543,39 @@ function RepresentativePortalContent() {
     if (!found) return;
     const minRate =
       found.variants?.map(v => v.price).filter((p): p is number => typeof p === 'number' && p > 0) || [];
-    const rate = minRate.length > 0 ? Math.min(...minRate) : 350;
+    // No priced variant: rate 0, never an invented fallback — the rep
+    // sees "ریٹ نہیں ہے" and picks a priced marble instead.
+    const rate = minRate.length > 0 ? Math.min(...minRate) : 0;
     handleUpdateSection(sectionId, {
       materialId: found.id,
       materialName: found.name,
       ratePerSqFt: rate
     });
+  };
+
+  // The Inches/Feet toggle CONVERTS the typed numbers (1 ft = 12 in) —
+  // the old toggle only changed the label, so one tap could multiply a
+  // bill by 144×.
+  const handleChangeSectionUnit = (sectionId: string, nextUnit: 'inches' | 'feet') => {
+    if (!activeJob) return;
+    setActiveJob(
+      recalculateJob({
+        ...activeJob,
+        siteMeasurements: activeJob.siteMeasurements.map(sec => {
+          if (sec.id !== sectionId || sec.unit === nextUnit) return sec;
+          const factor = nextUnit === 'feet' ? 1 / 12 : 12;
+          return {
+            ...sec,
+            unit: nextUnit,
+            rows: sec.rows.map(r => ({
+              ...r,
+              width: Number((r.width * factor).toFixed(2)),
+              length: Number((r.length * factor).toFixed(2))
+            }))
+          };
+        })
+      })
+    );
   };
 
   const handleAddRow = (sectionId: string) => {
@@ -530,8 +592,10 @@ function RepresentativePortalContent() {
               {
                 id: `row_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
                 label: `Item ${sec.rows.length + 1}`,
-                width: sec.unit === 'inches' ? 12 : 10,
-                length: sec.unit === 'inches' ? 42 : 12,
+                // Empty — the rep types the REAL measured size. A
+                // pre-filled size could end up on the bill unnoticed.
+                width: 0,
+                length: 0,
                 qty: 1,
                 sqFt: 0
               }
@@ -576,6 +640,197 @@ function RepresentativePortalContent() {
         })
       })
     );
+  };
+
+  // Calculator — the SAME compact calculator customers use. onSave gives
+  // { total, details, variant, type }; the bill item is built from that
+  // and appended to the job, so the A4 bill builds itself as items are
+  // selected. Rate and wastage come from the live catalog / admin rule —
+  // the rep never types them.
+  const calcPricedVariants = useMemo(() => {
+    const m = marbles.find(x => x.id === calcMarbleId);
+    return (m?.variants || []).filter(v => typeof v.price === 'number' && v.price > 0);
+  }, [marbles, calcMarbleId]);
+  const calcMarble = useMemo(
+    () => marbles.find(x => x.id === calcMarbleId) || null,
+    [marbles, calcMarbleId]
+  );
+  const calcVariant = useMemo(
+    () => calcPricedVariants.find(v => v.id === calcVariantId) || calcPricedVariants[0] || null,
+    [calcPricedVariants, calcVariantId]
+  );
+
+  // Default the calculator to the first marble with a live price.
+  useEffect(() => {
+    if (calcMarbleId || marbles.length === 0) return;
+    const first = marbles.find(m => (m.variants || []).some(v => typeof v.price === 'number' && v.price > 0));
+    if (first) setCalcMarbleId(first.id);
+  }, [marbles, calcMarbleId]);
+
+  const handleCalculatorSave = (saved: { total: number; details: any; variant?: MarbleVariant | null; type: CompactCalcTab }) => {
+    if (!activeJob || !calcMarble) return;
+    if (!saved.variant || typeof saved.variant.price !== 'number' || saved.variant.price <= 0) {
+      toast({
+        variant: 'destructive',
+        title: 'ریٹ نہیں ہے',
+        description: 'اس ماربل کا ریٹ ابھی نہیں لگا — پہلے کوئی اور ماربل منتخب کریں۔'
+      });
+      return;
+    }
+    const req: Requirement = {
+      id: Date.now(),
+      type: saved.type,
+      name: saved.type === 'simple' ? 'General / Custom' : calcMarble.name,
+      total: Math.round(saved.total || 0),
+      details: saved.details,
+      marbleId: calcMarble.id,
+      variantId: saved.variant.id,
+      marble: calcMarble,
+      variant: saved.variant
+    };
+    setActiveJob(recalculateJob({ ...activeJob, requirements: [...(activeJob.requirements || []), req] }));
+    toast({
+      title: 'آئٹم بل میں شامل ہو گیا',
+      description: `${calcMarble.name} — PKR ${req.total.toLocaleString()}`
+    });
+  };
+
+  const handleCalculatorEditSave = (saved: { total: number; details: any; variant?: MarbleVariant | null; type: CompactCalcTab }) => {
+    if (!activeJob || editingRequirementId == null) return;
+    setActiveJob(
+      recalculateJob({
+        ...activeJob,
+        requirements: (activeJob.requirements || []).map(r =>
+          r.id === editingRequirementId
+            ? {
+                ...r,
+                total: Math.round(saved.total || 0),
+                details: saved.details,
+                variant: saved.variant || r.variant,
+                variantId: saved.variant?.id || r.variantId
+              }
+            : r
+        )
+      })
+    );
+    setEditingRequirementId(null);
+  };
+
+  const handleRemoveRequirement = (reqId: number) => {
+    if (!activeJob) return;
+    setActiveJob(
+      recalculateJob({
+        ...activeJob,
+        requirements: (activeJob.requirements || []).filter(r => r.id !== reqId)
+      })
+    );
+  };
+
+  // The A4 bill's items, live: calculator items first, then the measured
+  // sections converted. One memo feeds the items list, the footer and the
+  // bill dialog — the same list, everywhere.
+  const billRequirements = useMemo(
+    () => (activeJob ? mergedRepRequirements(activeJob, marbles) : []),
+    [activeJob, marbles]
+  );
+  const billTotals = useMemo(
+    () => calculateBillTotals(billRequirements, activeJob?.deliveryCost || 0),
+    [billRequirements, activeJob?.deliveryCost]
+  );
+
+  // The bill dialog can show any saved bill (from the bills tab too), so
+  // its items are derived from the opened job, not the active one.
+  const dialogRequirements = useMemo(
+    () => (billJob ? mergedRepRequirements(billJob, marbles) : []),
+    [billJob, marbles]
+  );
+
+  // The calculator item being edited (locked calculator, pre-filled).
+  const editingRequirement = useMemo(
+    () =>
+      editingRequirementId != null
+        ? (activeJob?.requirements || []).find(r => r.id === editingRequirementId) || null
+        : null,
+    [activeJob?.requirements, editingRequirementId]
+  );
+
+  const openBillDialog = (job: SiteVisitJob) => {
+    setBillJob(job);
+    setIsBillDialogOpen(true);
+  };
+
+  const handleDownloadBillPdf = async () => {
+    if (!billRef.current || !billJob) return;
+    setDownloadingBillPdf(true);
+    try {
+      const html2canvas = (await import('html2canvas')).default;
+      const { jsPDF } = await import('jspdf');
+      const el = billRef.current;
+      const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF('p', 'mm', 'a4');
+      const pageWidth = 210;
+      const pageHeight = 297;
+      const margin = 10;
+      const imgWidth = pageWidth - margin * 2;
+      const imgHeight = (canvas.height * imgWidth) / canvas.width;
+      let heightLeft = imgHeight;
+      let position = margin;
+      pdf.addImage(imgData, 'PNG', margin, position, imgWidth, imgHeight);
+      heightLeft -= pageHeight - margin * 2;
+      while (heightLeft > 0) {
+        position = heightLeft - imgHeight + margin;
+        pdf.addPage();
+        pdf.addImage(imgData, 'PNG', margin, position, imgWidth, imgHeight);
+        heightLeft -= pageHeight - margin * 2;
+      }
+      pdf.save(`Stone_Expert_Bill_${billJob.id}.pdf`);
+      toast({ title: 'بل ڈاؤن لوڈ ہو گیا (PDF)' });
+    } catch (e) {
+      console.error('Bill PDF download failed', e);
+      toast({ variant: 'destructive', title: 'PDF نہیں بن سکا', description: 'دوبارہ کوشش کریں۔' });
+    } finally {
+      setDownloadingBillPdf(false);
+    }
+  };
+
+  const handleShareBill = async () => {
+    if (!billRef.current || !billJob) return;
+    setSharingBill(true);
+    try {
+      const html2canvas = (await import('html2canvas')).default;
+      const el = billRef.current;
+      const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
+      const blob = await new Promise<Blob | null>(res => canvas.toBlob(res, 'image/png'));
+      if (!blob) throw new Error('No image');
+      const file = new File([blob], `Stone_Expert_Bill_${billJob.id}.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `Stone Expert Bill — ${billJob.customerName}`,
+          text: `Stone Expert Bill ${billJob.id} — PKR ${(billJob.grandTotalPKR || 0).toLocaleString()}`
+        });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Stone_Expert_Bill_${billJob.id}.png`;
+        a.click();
+        URL.revokeObjectURL(url);
+        toast({ title: 'شیئر دستیاب نہیں — بل کی تصویر ڈاؤن لوڈ کر دی گئی' });
+      }
+    } catch (e) {
+      console.error('Bill share failed', e);
+      toast({ variant: 'destructive', title: 'شیئر نہیں ہو سکا', description: 'دوبارہ کوشش کریں۔' });
+    } finally {
+      setSharingBill(false);
+    }
+  };
+
+  const handlePrintBill = () => {
+    // The bill dialog's print CSS (globals.css) expands the dialog and
+    // hides the page behind it, so only the A4 bill prints.
+    window.print();
   };
 
   const handleCreateDirectCustomer = async () => {
@@ -623,6 +878,14 @@ function RepresentativePortalContent() {
       });
       await loadWorkspaceData();
       openJobInBuilder(res.job);
+    } else {
+      // HONEST SAVE: a failed Firestore write is never reported as saved —
+      // the customer exists only in this phone's cache until it saves.
+      toast({
+        variant: 'destructive',
+        title: 'محفوظ نہیں ہوا',
+        description: res.error || 'انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔'
+      });
     }
   };
 
@@ -649,14 +912,30 @@ function RepresentativePortalContent() {
         await loadWorkspaceData();
         // Sir sees the bill was made and saved, with its total.
         logActivity('bill_saved', res.job.customerName || '', res.job.customerPhone || '', `بل محفوظ کیا: ${res.job.customerName || 'کسٹمر'} — PKR ${res.job.grandTotalPKR.toLocaleString()}`, true, res.job.grandTotalPKR);
-        toast({
-          title: 'بل محفوظ اور ایڈمن پینل سے سنک ہو گیا!',
-          description: `Bill ID: ${res.job.id} • Total: PKR ${res.job.grandTotalPKR.toLocaleString()}`
-        });
+        // HONEST SAVE: only claim the admin sync when Firestore confirms
+        // the order was actually written.
+        if (syncToMainOrders && res.syncedToAdmin) {
+          toast({
+            title: 'بل محفوظ اور ایڈمن پینل سے سنک ہو گیا!',
+            description: `Bill ID: ${res.job.id} • Total: PKR ${res.job.grandTotalPKR.toLocaleString()}`
+          });
+        } else if (syncToMainOrders) {
+          toast({
+            title: 'بل محفوظ ہو گیا',
+            description: `Bill ID: ${res.job.id} • Total: PKR ${res.job.grandTotalPKR.toLocaleString()} — مین آرڈرز سے سنک نہیں ہوا (کل رقم صفر ہے یا سنک بند ہے)۔`
+          });
+        } else {
+          toast({
+            title: 'بل محفوظ ہو گیا',
+            description: `Bill ID: ${res.job.id} • Total: PKR ${res.job.grandTotalPKR.toLocaleString()} — صرف آپ کے پورٹل میں، مین آرڈرز سے سنک نہیں ہوا۔`
+          });
+        }
       } else {
+        // HONEST SAVE: a failed Firestore write is never reported as
+        // saved — the bill is only in this phone's cache until it saves.
         toast({
           variant: 'destructive',
-          title: 'محفوظ کرنے میں خرابی',
+          title: 'محفوظ نہیں ہوا',
           description: res.error || 'دوبارہ کوشش کریں۔'
         });
       }
@@ -681,18 +960,20 @@ function RepresentativePortalContent() {
     const cleanPhone = (job.customerPhone || '').replace(/\D/g, '');
     const waPhone = cleanPhone.startsWith('0') ? `92${cleanPhone.slice(1)}` : cleanPhone;
 
-    const sectionLines = job.siteMeasurements
+    // The SAME bill the portal shows: calculator items + measured
+    // sections, priced by the one shared bill maths.
+    const reqs = mergedRepRequirements(job, marbles);
+    const totals = calculateBillTotals(reqs, job.deliveryCost || 0);
+    const itemLines = totals.reqBills
       .map(
-        (s, idx) =>
-          `${idx + 1}. *${s.title}*\n   Material: ${s.materialName}\n   Area: ${s.finalSqFt} Sq.Ft @ PKR ${s.ratePerSqFt}/sqft${
-            s.extraCharges > 0 ? ` + Extra PKR ${s.extraCharges.toLocaleString()}` : ''
-          }\n   Subtotal: *PKR ${s.subtotal.toLocaleString()}*`
+        (b, idx) =>
+          `${idx + 1}. *${b.materialName}*${b.variantLabel ? ` (${b.variantLabel})` : ''}\n   Area: ${b.grossSqFt} Sq.Ft @ PKR ${b.rate}/sqft\n   Subtotal: *PKR ${b.total.toLocaleString()}*`
       )
       .join('\n\n');
 
     const photoCount = activeJob?.id === job.id ? activeJobPhotos.length : (job.photoCount || 0);
     const photoLine = photoCount > 0 ? `\n*Site Verification Photos:* ${photoCount} uploaded` : '';
-    const msg = `*STONE EXPERT — ON-SITE QUOTATION*\nBill Ref: ${job.id}\nRepresentative: ${rep?.nameEn} (${rep?.phone})\n\n*Customer:* ${job.customerName}\n*Site:* ${job.customerAddress || job.customerCity || 'On-Site'}\n\n${sectionLines}\n\n*Total Area:* ${job.grandTotalSqFt} Sq.Ft\n*Grand Total:* PKR ${job.grandTotalPKR.toLocaleString()}${photoLine}\n\nPlot # 375-A, Potohar Road, I-9/3, Islamabad\nhttps://stoneexpert.net`;
+    const msg = `*STONE EXPERT — ON-SITE QUOTATION*\nBill Ref: ${job.id}\nRepresentative: ${rep?.nameEn} (${rep?.phone})\n\n*Customer:* ${job.customerName}\n*Site:* ${job.customerAddress || job.customerCity || 'On-Site'}\n\n${itemLines}\n\n*Total Area:* ${job.grandTotalSqFt} Sq.Ft\n*Delivery (${totals.trips} trip${totals.trips === 1 ? '' : 's'}):* PKR ${totals.delivery.toLocaleString()}\n*Grand Total:* PKR ${job.grandTotalPKR.toLocaleString()}\n*قسطیں:* 70% PKR ${Math.round(job.grandTotalPKR * 0.7).toLocaleString()} • 20% PKR ${Math.round(job.grandTotalPKR * 0.2).toLocaleString()} • 10% PKR ${Math.round(job.grandTotalPKR * 0.1).toLocaleString()}${photoLine}\n\nPlot # 375-A, Potohar Road, I-9/3, Islamabad\nhttps://stoneexpert.net`;
 
     return `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
   };
@@ -712,7 +993,13 @@ function RepresentativePortalContent() {
   }, [jobs, statusFilter, searchQuery]);
 
   const savedBills = useMemo(
-    () => jobs.filter(j => j.siteMeasurements && j.siteMeasurements.length > 0 && j.grandTotalPKR > 0),
+    () =>
+      jobs.filter(
+        j =>
+          ((j.siteMeasurements && j.siteMeasurements.length > 0) ||
+            (j.requirements && j.requirements.length > 0)) &&
+          j.grandTotalPKR > 0
+      ),
     [jobs]
   );
 
@@ -1256,6 +1543,195 @@ function RepresentativePortalContent() {
                   </CardContent>
                 </Card>
 
+                {/* Calculator — the SAME compact calculator customers use.
+                    Each save adds one item to the bill below, automatically.
+                    Rate comes from the live catalog; the rep cannot change
+                    the rate or the wastage. */}
+                <Card className="border-amber-500/40 bg-white dark:bg-slate-900 shadow-sm print:hidden">
+                  <CardHeader className="p-4 pb-2">
+                    <CardTitle className="text-base font-black flex items-center gap-2">
+                      <Ruler className="w-4 h-4 text-amber-600" />
+                      کیلکولیٹر سے بل بنائیں (Calculator — جیسا گاہک استعمال کرتا ہے)
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      ماربل اور سائز چنیں — جیسے ہی آپ آئٹم محفوظ کرتے ہیں، وہ نیچے بل میں خود شامل ہو جاتا ہے۔ ریٹ ایپ کے کیٹلاگ سے لگتا ہے، آپ ریٹ یا ویسٹیج نہیں بدل سکتے۔
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-4 pt-0 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label className="text-[11px] font-bold text-slate-500">ماربل / پتھر (Marble)</Label>
+                        <select
+                          value={calcMarbleId}
+                          onChange={e => {
+                            setCalcMarbleId(e.target.value);
+                            setCalcVariantId('');
+                          }}
+                          className="h-9 w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-semibold"
+                        >
+                          <option value="">-- ماربل چنیں --</option>
+                          {marbles.map(m => (
+                            <option key={m.id} value={m.id}>
+                              {m.name} ({m.materialType})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] font-bold text-slate-500">
+                          سائز / موٹائی (Size — ریٹ اسی سے لگتا ہے)
+                        </Label>
+                        <select
+                          value={calcVariant?.id || ''}
+                          onChange={e => setCalcVariantId(e.target.value)}
+                          disabled={calcPricedVariants.length === 0}
+                          className="h-9 w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-semibold disabled:opacity-50"
+                        >
+                          {calcPricedVariants.length === 0 ? (
+                            <option value="">اس ماربل کا ریٹ نہیں ہے</option>
+                          ) : (
+                            calcPricedVariants.map(v => (
+                              <option key={v.id} value={v.id}>
+                                {v.size}
+                                {v.thickness ? ` (${v.thickness})` : ''} — PKR{' '}
+                                {Number(v.price).toLocaleString()}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </div>
+                    </div>
+                    {calcMarble && calcVariant ? (
+                      <CompactCalculator
+                        marble={calcMarble}
+                        variant={calcVariant}
+                        onSave={handleCalculatorSave}
+                        onCancel={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                      />
+                    ) : (
+                      <p className="text-xs text-slate-500 rounded-lg bg-slate-50 dark:bg-slate-900 border border-dashed p-3">
+                        پہلے اوپر سے ماربل اور سائز چنیں — جس ماربل کا ریٹ نہیں لگا، وہ یہاں نہیں آئے گا۔
+                      </p>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* Bill items — the A4 bill, built automatically as items
+                    are added (calculator above, or the site measurements
+                    below). */}
+                <Card className="border-slate-200 dark:border-slate-800">
+                  <CardHeader className="p-4 pb-2 flex flex-row items-start sm:items-center justify-between gap-3">
+                    <div>
+                      <CardTitle className="text-base font-black">بل کے آئٹم (Bill Items — خود بنتا ہے)</CardTitle>
+                      <CardDescription className="text-xs">
+                        کیلکولیٹر سے یا نیچے سائٹ پیمائش سے جو بھی شامل کریں گے، وہ یہاں آ جائے گا۔ نیچے "A4 بل دیکھیں" سے مکمل بل ملے گا۔
+                      </CardDescription>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={billRequirements.length === 0}
+                      onClick={() => openBillDialog(activeJob)}
+                      className="h-9 gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      <Eye className="w-4 h-4" />
+                      <span>A4 بل دیکھیں</span>
+                    </Button>
+                  </CardHeader>
+                  <CardContent className="p-4 pt-0">
+                    {billRequirements.length === 0 ? (
+                      <p className="text-xs text-slate-500 rounded-lg bg-slate-50 dark:bg-slate-900 border border-dashed p-3">
+                        ابھی بل خالی ہے — اوپر کیلکولیٹر سے آئٹم شامل کریں، یا نیچے سائٹ پیمائش لکھیں۔
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {billRequirements.map((req, idx) => {
+                          const isConverted = Boolean((req.details as any)?.repConvertedSectionId);
+                          const reqBill = billTotals.reqBills[idx];
+                          return (
+                            <div
+                              key={`${req.id}-${idx}`}
+                              className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold truncate">
+                                  {idx + 1}. {reqBill?.materialName || req.marble?.name || req.name}
+                                  {reqBill?.variantLabel ? ` (${reqBill.variantLabel})` : ''}
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  {reqBill ? `${reqBill.grossSqFt} Sq.Ft` : ''} · ریٹ PKR{' '}
+                                  {(reqBill?.rate || 0).toLocaleString()}/sqft
+                                  {isConverted ? ' · سائٹ پیمائش' : ' · کیلکولیٹر'}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="text-xs font-black">
+                                  PKR {(reqBill?.total || req.total || 0).toLocaleString()}
+                                </span>
+                                {!isConverted && (
+                                  <>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setEditingRequirementId(req.id)}
+                                      className="h-7 px-2 text-[11px] cursor-pointer"
+                                    >
+                                      بدلیں
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => handleRemoveRequirement(req.id)}
+                                      className="h-7 px-2 text-[11px] text-red-600 cursor-pointer"
+                                    >
+                                      حذف
+                                    </Button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                        <div className="rounded-lg bg-slate-50 dark:bg-slate-900 border px-3 py-2 space-y-1 text-xs">
+                          <div className="flex justify-between">
+                            <span>مٹیریل (Material)</span>
+                            <span className="font-bold">PKR {billTotals.materialTotal.toLocaleString()}</span>
+                          </div>
+                          {billTotals.edgeTotal > 0 && (
+                            <div className="flex justify-between">
+                              <span>تکّر / ایج پروفائلنگ (Edge)</span>
+                              <span className="font-bold">PKR {billTotals.edgeTotal.toLocaleString()}</span>
+                            </div>
+                          )}
+                          {billTotals.extrasTotal > 0 && (
+                            <div className="flex justify-between">
+                              <span>اضافی چارجز (Extras)</span>
+                              <span className="font-bold">PKR {billTotals.extrasTotal.toLocaleString()}</span>
+                            </div>
+                          )}
+                          {billTotals.labourTotal > 0 && (
+                            <div className="flex justify-between">
+                              <span>مزدوری / فکسنگ (Labour)</span>
+                              <span className="font-bold">PKR {billTotals.labourTotal.toLocaleString()}</span>
+                            </div>
+                          )}
+                          <div className="flex justify-between">
+                            <span>ڈیلیوری ({billTotals.trips} ٹرپ × PKR 6,000)</span>
+                            <span className="font-bold">PKR {billTotals.delivery.toLocaleString()}</span>
+                          </div>
+                          <div className="flex justify-between border-t pt-1 text-sm">
+                            <span className="font-black">کل رقم (Grand Total)</span>
+                            <span className="font-black">PKR {billTotals.grandTotal.toLocaleString()}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
                 {/* Site Verification Camera & Multi-Photo Upload Section */}
                 <div ref={photoSectionRef} className="scroll-mt-28">
                   <SiteVisitCameraUploader
@@ -1300,7 +1776,7 @@ function RepresentativePortalContent() {
                           <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-950">
                             <button
                               type="button"
-                              onClick={() => handleUpdateSection(sec.id, { unit: 'inches' })}
+                              onClick={() => handleChangeSectionUnit(sec.id, 'inches')}
                               className={`px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
                                 sec.unit === 'inches'
                                   ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
@@ -1311,7 +1787,7 @@ function RepresentativePortalContent() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleUpdateSection(sec.id, { unit: 'feet' })}
+                              onClick={() => handleChangeSectionUnit(sec.id, 'feet')}
                               className={`px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
                                 sec.unit === 'feet'
                                   ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
@@ -1371,7 +1847,9 @@ function RepresentativePortalContent() {
                               Rate (PKR / Sq.Ft) · ریٹ — ایپ کے کیٹلاگ سے
                             </Label>
                             <div className="h-9 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-2.5 flex items-center text-xs font-mono font-bold text-slate-700 dark:text-slate-200">
-                              PKR {Number(sec.ratePerSqFt || 0).toLocaleString()} / sq.ft
+                              {sec.ratePerSqFt > 0
+                                ? `PKR ${Number(sec.ratePerSqFt).toLocaleString()} / sq.ft`
+                                : 'ریٹ نہیں ہے — ماربل چنیں'}
                             </div>
                             <p className="text-[10px] text-slate-400">
                               ریٹ نمائندہ نہیں بدل سکتا — پتھر چنیں، ریٹ خود لگ جائے گا۔
@@ -1540,9 +2018,19 @@ function RepresentativePortalContent() {
                         </span>
                         <span className="text-sm font-bold text-slate-300">
                           ({activeJob.grandTotalSqFt.toLocaleString()} Sq.Ft across{' '}
-                          {activeJob.siteMeasurements.length} sections)
+                          {activeJob.siteMeasurements.length} sections
+                          {(activeJob.requirements?.length || 0) > 0
+                            ? ` + ${activeJob.requirements!.length} calculator item${activeJob.requirements!.length === 1 ? '' : 's'}`
+                            : ''}
+                          )
                         </span>
                       </div>
+                      <p className="text-xs text-slate-300">
+                        ڈیلیوری: {billTotals.trips} ٹرپ × PKR 6,000 = PKR {billTotals.delivery.toLocaleString()} •
+                        قسطیں: 70% PKR {Math.round(activeJob.grandTotalPKR * 0.7).toLocaleString()} • 20% PKR{' '}
+                        {Math.round(activeJob.grandTotalPKR * 0.2).toLocaleString()} • 10% PKR{' '}
+                        {Math.round(activeJob.grandTotalPKR * 0.1).toLocaleString()}
+                      </p>
                       <label className="inline-flex items-center gap-2 text-xs text-slate-300 pt-1 cursor-pointer print:hidden">
                         <input
                           type="checkbox"
@@ -1555,6 +2043,16 @@ function RepresentativePortalContent() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto print:hidden">
+                      <Button
+                        type="button"
+                        onClick={() => openBillDialog(activeJob)}
+                        disabled={billRequirements.length === 0}
+                        className="flex-1 lg:flex-initial bg-white hover:bg-slate-100 text-slate-950 font-black gap-2 h-11 px-5 cursor-pointer"
+                      >
+                        <FileText className="w-4 h-4" />
+                        <span>A4 بل دیکھیں</span>
+                      </Button>
+
                       <Button
                         type="button"
                         onClick={handleSaveBill}
@@ -1639,6 +2137,16 @@ function RepresentativePortalContent() {
                         {new Date(bill.updatedAt).toLocaleDateString()}
                       </p>
                     </div>
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openBillDialog(bill)}
+                      className="font-bold gap-1 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      A4 بل
+                    </Button>
 
                     <Button
                       size="sm"
@@ -1827,6 +2335,108 @@ function RepresentativePortalContent() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* A4 Bill — the ONE shared bill design (StoneExpertBill), the same
+          bill Sir sees in admin. VIEW here, DOWNLOAD as PDF, SHARE with
+          anyone, or PRINT. No payment numbers, ever. */}
+      <Dialog open={isBillDialogOpen} onOpenChange={setIsBillDialogOpen}>
+        <DialogContent className="max-w-5xl max-h-[92vh] flex flex-col gap-0 p-0 overflow-hidden print:max-w-none print:w-auto print:max-h-none print:border-none print:p-0 print:shadow-none print:bg-white print:static print:overflow-visible">
+          <DialogHeader className="p-4 pb-3 border-b shrink-0 print:hidden">
+            <DialogTitle className="flex items-center gap-2">
+              <FileText className="w-5 h-5 text-amber-600" />
+              A4 بل — {billJob?.customerName || 'کسٹمر'} ({billJob?.id})
+            </DialogTitle>
+            <DialogDescription>
+              مکمل تفصیلی بل — سر کے بل کے ڈیزائن کے مطابق۔ نیچے سے PDF ڈاؤن لوڈ کریں، کسی کو بھی شیئر کریں، یا پرنٹ کریں۔
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-slate-100 dark:bg-slate-950 print:overflow-visible print:p-0 print:bg-white">
+            {billJob && (
+              <div ref={billRef} className="bg-white shadow-sm print:shadow-none">
+                <StoneExpertBill
+                  name={billJob.customerName}
+                  phone={billJob.customerPhone}
+                  address={billJob.customerAddress || billJob.customerCity || 'On-Site'}
+                  details={billJob.id}
+                  date={billJob.createdAt || new Date().toISOString()}
+                  requirements={dialogRequirements}
+                  letterheadUrl={letterheadUrl}
+                  total={billJob.grandTotalPKR}
+                  deliveryCost={billJob.deliveryCost || 0}
+                  subTotal={dialogRequirements.reduce((a, r) => a + (r.total || 0), 0)}
+                />
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="p-4 border-t shrink-0 flex flex-wrap gap-2 print:hidden">
+            <Button type="button" variant="outline" onClick={handlePrintBill} className="gap-1.5 cursor-pointer">
+              <Printer className="w-4 h-4" />
+              <span>Print</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleDownloadBillPdf}
+              disabled={downloadingBillPdf || !billJob}
+              className="gap-1.5 cursor-pointer"
+            >
+              {downloadingBillPdf ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileDown className="w-4 h-4" />
+              )}
+              <span>PDF ڈاؤن لوڈ کریں</span>
+            </Button>
+            <Button
+              type="button"
+              onClick={handleShareBill}
+              disabled={sharingBill || !billJob}
+              className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1.5 cursor-pointer"
+            >
+              {sharingBill ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Share2 className="w-4 h-4" />
+              )}
+              <span>شیئر کریں</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsBillDialogOpen(false)}
+              className="cursor-pointer"
+            >
+              بند کریں
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit one calculator item — the SAME compact calculator, locked to
+          that item's type and pre-filled with its saved sizes. Rate and
+          wastage stay locked (live catalog / admin rule). */}
+      {editingRequirement && editingRequirement.marble && editingRequirement.variant && (
+        <Dialog open onOpenChange={open => { if (!open) setEditingRequirementId(null); }}>
+          <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>آئٹم بدلیں — {editingRequirement.marble.name}</DialogTitle>
+              <DialogDescription>
+                سائز یا ڈیزائن بدلیں — ریٹ اور ویسٹیج نہیں بدل سکتے۔
+              </DialogDescription>
+            </DialogHeader>
+            <CompactCalculator
+              marble={editingRequirement.marble}
+              variant={editingRequirement.variant}
+              lockedType={editingRequirement.type as CompactCalcTab}
+              initialState={editingRequirement.details}
+              onSave={handleCalculatorEditSave}
+              onCancel={() => setEditingRequirementId(null)}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

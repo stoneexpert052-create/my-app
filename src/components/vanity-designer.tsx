@@ -30,7 +30,7 @@ import {
 import { VanityLayout } from './vanity-layout';
 import { edgeProfiles, type ProfileType } from './order-form';
 import { useLanguage } from '@/context/language-context';
-import { cn } from '@/lib/utils';
+import { cn, toNumber } from '@/lib/utils';
 import { getSlabWidthInches } from '@/lib/slab-width';
 import { SlabWidthWarning, isSlabWidthExceeded } from '@/components/slab-width-warning';
 import { QuoteBreakdown, quotePreview } from './stone-expert-bill';
@@ -597,8 +597,8 @@ export function VanityDesigner({
       const finalSqFt = totalSqFt + wastage;
       // Fixed per-piece price: one vanity = one fixed price, never × area.
       const materialCost = isPerPieceMarble
-        ? (selectedVariant.price ?? 0)
-        : finalSqFt * (selectedVariant.price ?? 0);
+        ? toNumber(selectedVariant.price)
+        : finalSqFt * toNumber(selectedVariant.price);
       const edgeCost = Math.round((edgeLengthIn / 12) * profile.price);
       const sinkCost = sinks.length * (costs.sinkCutCost || 3000);
       const jointProfile = edgeProfiles[jointType];

@@ -6,6 +6,7 @@ import { edgeProfiles } from './order-form';
 import { PrintLayout } from './PrintLayout';
 import { OrderQrCode } from './order-qrcode';
 import costsJson from '@/lib/costs.json';
+import { toNumber } from '@/lib/utils';
 
 /**
  * Stone Expert — shared detailed bill / quotation.
@@ -19,15 +20,18 @@ import costsJson from '@/lib/costs.json';
  *
  * RATES: everything comes from the app (variant prices, stored calculator
  * figures). The PDF's printed rates are NOT reused — e.g. the PDF shows
- * Indian Red Ruby at 1,650 but the app rate is 1,725, and the PDF's
+ * Indian Red Ruby at 1,650; the live app price comes from Firestore
+ * (list rate + 20%, never hardcoded here), and the PDF's
  * 10,000 delivery lump sum is replaced by Sir's rule:
  *   trips = ceil(gross sqft / 200), delivery = trips × PKR 6,000
  *   (Suzuki, Rawalpindi / Islamabad only).
  * WASTAGE: vanity ~20%, all other materials 15% (admin settings).
  * Wastage is shown ONLY here, on the bill. The production challan lists
  * the full material with NO wastage.
- * BANK: account number printed exactly as on Sir's bill (354044) — the
- * full number was never given, so no digits are invented here.
+ * BANK: no payment numbers on the bill — Sir will add the company bank
+ * account only after it is registered in the company's name (decided
+ * 2026-12-07). Payment details are shared on WhatsApp after confirmation.
+ * The business contact 03003634052 stays in the header and footer.
  */
 
 interface BillProps {
@@ -161,7 +165,12 @@ interface ReqBill {
 export function labourFor(type: string, netSqFt: number): { rate: number; label: string } | null {
   const fr: any = (costsJson as any).fixingRates || {};
   if (type === 'simple') {
-    return { rate: fr.simpleFloor ?? 60, label: 'Fixing & installation labour — simple floor (Rs. 60/sqft)' };
+    // simpleFloor is stored as an object { min: 60, max: 60 } in
+    // costs.json, not a bare number — reading it as a number made the
+    // rate the whole object and the labour (and the bill total) NaN.
+    const sf: any = fr.simpleFloor;
+    const rate = typeof sf === 'number' ? sf : (sf?.max ?? sf?.min ?? 60);
+    return { rate, label: 'Fixing & installation labour — simple floor (Rs. 60/sqft)' };
   }
   if (type === 'floor') {
     const min = fr.gangsawFloor?.min ?? 250;
@@ -537,6 +546,17 @@ export function buildReqBill(req: Requirement): ReqBill {
     });
   }
 
+  // Representative manual sections: their one extra-charges line (e.g.
+  // "Latak / Bullnose / Polish") rides in details.repExtraCharges, so
+  // the A4 bill shows it exactly as the rep typed it. Customer
+  // requirements never set this field, so their bills are unaffected.
+  if (num(details.repExtraCharges) > 0) {
+    extras.push({
+      label: details.repExtraLabel || 'Extra charges',
+      amount: num(details.repExtraCharges),
+    });
+  }
+
   // Labour (fixing & installation) — separate line, as on Sir's bill.
   // Not added for fixing_material (the product itself) or labor_quote
   // (the requirement IS the labour), and never for a fixed-price vanity
@@ -679,10 +699,15 @@ export function quotePreview(
     edgeDetail?: string;
   }
 ): QuotePreview {
-  const materialCost = Math.round(input.materialCost);
-  const edgeCost = Math.round(input.edgeCost);
+  // NaN guard (live "PKR NaN" fix): every input is coerced to a finite
+  // number first, so a bad live value (e.g. a variant price saved as the
+  // string "3,000") can never NaN the bill total — it degrades to 0.
+  const materialCost = Math.round(toNumber(input.materialCost));
+  const edgeCost = Math.round(toNumber(input.edgeCost));
+  const netSqFt = toNumber(input.netSqFt);
+  const grossSqFt = toNumber(input.grossSqFt);
   const extras = input.extras
-    .map((e) => ({ label: e.label, amount: Math.round(e.amount) }))
+    .map((e) => ({ label: e.label, amount: Math.round(toNumber(e.amount)) }))
     .filter((e) => e.amount !== 0);
   const lines: QuotePreviewLine[] = [
     {
@@ -704,16 +729,16 @@ export function quotePreview(
   let labourCost = 0;
   let labourLabel = '';
   let labourDetail = '';
-  if (!input.isFixedPrice && input.netSqFt > 0) {
-    const lab = labourFor(type, input.netSqFt);
+  if (!input.isFixedPrice && netSqFt > 0) {
+    const lab = labourFor(type, netSqFt);
     if (lab) {
-      labourCost = Math.round(input.netSqFt * lab.rate);
+      labourCost = Math.round(netSqFt * lab.rate);
       labourLabel = lab.label;
-      labourDetail = `${input.netSqFt.toFixed(2)} sq.ft @ PKR ${lab.rate.toLocaleString()}/sq.ft`;
+      labourDetail = `${netSqFt.toFixed(2)} sq.ft @ PKR ${lab.rate.toLocaleString()}/sq.ft`;
     }
   }
   // Fixed-price (per-piece) items carry no delivery sqft on the bill.
-  const delivery = input.isFixedPrice ? { trips: 0, cost: 0 } : deliveryFor(input.grossSqFt);
+  const delivery = input.isFixedPrice ? { trips: 0, cost: 0 } : deliveryFor(grossSqFt);
   const perTrip = (costsJson as any).deliveryCostPerTrip ?? 6000;
   const deliveryDetail =
     delivery.trips > 0
@@ -750,6 +775,7 @@ export function QuoteBreakdown({
   areaWorking?: React.ReactNode;
 }) {
   if (preview.itemSubtotal <= 0 && preview.billTotal <= 0) return null;
+  // NaN guard: a bad amount must never print as "PKR NaN" — show 0.
   const row = (label: string, detail: string, amount: number, bold = false, key?: string) => (
     <div key={key ?? label} className="flex items-baseline justify-between gap-3 text-xs sm:text-sm tabular-nums">
       <span className={bold ? 'font-bold' : 'text-slate-600 dark:text-slate-300'}>
@@ -757,7 +783,7 @@ export function QuoteBreakdown({
         {detail ? <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400">{detail}</span> : null}
       </span>
       <span className={bold ? 'font-extrabold whitespace-nowrap' : 'font-semibold whitespace-nowrap'}>
-        PKR {Math.round(amount).toLocaleString()}
+        PKR {(Math.round(amount) || 0).toLocaleString()}
       </span>
     </div>
   );
@@ -1089,14 +1115,6 @@ export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((prop
               <li>Jurisdiction &amp; territory strictly Rawalpindi &amp; Islamabad. Outside destinations carry extra transit / mobilization charges.</li>
               <li>This quotation is valid for 7 days. Prices are subject to change.</li>
             </ul>
-            </div>
-
-            <div className="bill-block">
-            <h2 className="text-sm font-bold uppercase tracking-wide border-b-2 border-black pb-1 mt-4">Bank Details</h2>
-            <p className="mt-2">Account Title: <strong>FIDA HUSSAIN</strong></p>
-            <p>Account Number: <strong>354044</strong></p>
-            <p>Bank: <strong>JS BANK</strong></p>
-            <p>Contact / WhatsApp: <strong>03003634052</strong></p>
             </div>
           </section>
 

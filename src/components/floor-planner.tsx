@@ -27,6 +27,7 @@ import {
 import { edgeProfiles, ProfileType } from './order-form';
 import { Card, CardContent } from './ui/card';
 import { quotePreview } from './stone-expert-bill';
+import { toNumber } from '@/lib/utils';
 import { FloorRoomDiagram } from './calculator-diagrams';
 
 interface Room {
@@ -126,7 +127,7 @@ export function FloorPlanner({
       };
     }
 
-    const variantPrice = selectedVariant.price ?? 0;
+    const variantPrice = toNumber(selectedVariant.price);
     const floorWastage = totalFloorArea * (costs.wastagePercentage / 100);
     const finalFloorSqFt = totalFloorArea + floorWastage;
     // Whole-PKR rounding: the total is the sum of the rounded lines.

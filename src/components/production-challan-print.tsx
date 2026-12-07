@@ -321,17 +321,23 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
                             <table className="w-full text-left text-xs border-collapse" style={{ tableLayout: 'fixed' }}>
                                 <thead className="bg-gray-100">
                                 <tr className="border-b-2 border-black">
-                                    <th className="p-1 text-center border" style={{width: '5%'}}>#</th>
-                                    <th className="p-1 text-left border" style={{width: '35%'}}>Type</th>
-                                    <th className="p-1 text-center border" style={{width: '15%'}}>Size (W x L)</th>
-                                    <th className="p-1 text-center border" style={{width: '10%'}}>Qty</th>
-                                    <th className="p-1 text-center border" style={{width: '15%'}}>Edge Profile</th>
+                                    <th className="p-1 text-center border" style={{width: '4%'}}>#</th>
+                                    <th className="p-1 text-left border" style={{width: '30%'}}>Type</th>
+                                    <th className="p-1 text-center border" style={{width: '14%'}}>Size (W x L)</th>
+                                    <th className="p-1 text-center border" style={{width: '8%'}}>Qty</th>
+                                    <th className="p-1 text-center border" style={{width: '13%'}}>Edge Profile</th>
+                                    <th className="p-1 text-center border" style={{width: '11%'}}>Design (ڈیزائن)</th>
                                     <th className="p-1 text-center border" style={{width: '20%'}}>Diagram</th>
                                 </tr>
                                 </thead>
                                 <tbody>
                                     {pageItems.flatMap((simpleReq, i) => {
                                         const details = simpleReq.details || {};
+                                        // Per-piece design (Sir's rule: every piece states
+                                        // book-match or random). Only stairs stores a
+                                        // design choice (details.designMode); other items
+                                        // show '—'. Latak is ALWAYS book-match.
+                                        const designLabel = details.designMode === 'random' ? 'رینڈم' : details.designMode === 'bookmatch' ? 'بک میچ' : '—';
                                         const rows = simpleReq.type === 'stairs' ? details.dimensionRows : simpleReq.type === 'window-sill' ? details.windowSillRows : [];
                                         if (rows && rows.length > 0) {
                                             const tableRows: React.ReactNode[] = [];
@@ -343,6 +349,7 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
                                                         <td className="p-1 text-center font-semibold border align-middle">{row.width}" x {row.length}"</td>
                                                         <td className="p-1 text-center font-bold border align-middle">{row.quantity}</td>
                                                         <td className="p-1 text-center border align-middle"><EdgeProfileDisplay profileType={details.globalProfileType} /></td>
+                                                        <td className="p-1 text-center border align-middle font-semibold">{designLabel}</td>
                                                         <td className="p-1 border align-middle">
                                                             <div className="w-full h-24 flex items-center justify-center">
                                                                 <MiniEdgeSelector edges={row.edges} width={parseSutarValue(row.width)} length={parseSutarValue(row.length)} onEdgeClick={() => {}} disabled={true} widthStr={row.width} lengthStr={row.length} innerCut={'innerCut' in row ? parseSutarValue(row.innerCut) : 0} isPrintMode={true} />
@@ -365,6 +372,7 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
                                                                 <td className="p-1 text-center border align-middle font-semibold">{lp.size}</td>
                                                                 <td className="p-1 text-center border align-middle font-bold">{lp.qty}</td>
                                                                 <td className="p-1 text-center border align-middle">-</td>
+                                                                <td className="p-1 text-center border align-middle font-semibold">بک میچ</td>
                                                                 <td className="p-1 text-center text-xs text-gray-600 border align-middle">Latak / Overhang</td>
                                                             </tr>
                                                         );
@@ -380,6 +388,7 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
                                                                 <td className="p-1 text-center border align-middle font-medium">{row.riser.width}" x {row.riser.length}"</td>
                                                                 <td className="p-1 text-center border align-middle font-bold">{row.riser.quantity}</td>
                                                                 <td className="p-1 text-center border align-middle">-</td>
+                                                                <td className="p-1 text-center border align-middle font-semibold">{designLabel}</td>
                                                                 <td className="p-1 text-center text-xs text-gray-500 border align-middle">Riser Material</td>
                                                             </tr>
                                                         );
@@ -393,6 +402,7 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
                                                                 <td className="p-1 text-center border align-middle font-medium">6" x {row.riser.skirtingLength}"</td>
                                                                 <td className="p-1 text-center border align-middle font-bold">{row.quantity}</td>
                                                                 <td className="p-1 text-center border align-middle">-</td>
+                                                                <td className="p-1 text-center border align-middle font-semibold">{designLabel}</td>
                                                                 <td className="p-1 text-center text-xs text-gray-500 border align-middle">Skirting Material</td>
                                                             </tr>
                                                         );
@@ -413,6 +423,7 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
                                                                 <td className="p-1 text-center font-semibold border align-middle">{winder.width}" x {winder.length}"</td>
                                                                 <td className="p-1 text-center font-bold border align-middle">1</td>
                                                                 <td className="p-1 text-center border align-middle"><EdgeProfileDisplay profileType={details.globalProfileType} /></td>
+                                                                <td className="p-1 text-center border align-middle font-semibold">{designLabel}</td>
                                                                 <td className="p-1 border align-middle">
                                                                     <div className="w-full flex items-center justify-center">
                                                                         <WinderDiagram type={winder.type || '1-step'} turnDirection={winder.turnDirection} />
@@ -432,6 +443,7 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
                                                                     <td className="p-1 text-center border align-middle font-semibold">{lp.size}</td>
                                                                     <td className="p-1 text-center border align-middle font-bold">{lp.qty}</td>
                                                                     <td className="p-1 text-center border align-middle">-</td>
+                                                                    <td className="p-1 text-center border align-middle font-semibold">بک میچ</td>
                                                                     <td className="p-1 text-center text-xs text-gray-600 border align-middle">Latak / Overhang</td>
                                                                 </tr>
                                                             );
@@ -444,6 +456,7 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
                                                                     <td className="p-1 text-center border align-middle font-medium">{rp.size}</td>
                                                                     <td className="p-1 text-center border align-middle font-bold">1</td>
                                                                     <td className="p-1 text-center border align-middle">-</td>
+                                                                    <td className="p-1 text-center border align-middle font-semibold">{designLabel}</td>
                                                                     <td className="p-1 text-center text-xs text-gray-500 border align-middle">Winder Riser</td>
                                                                 </tr>
                                                             );
@@ -458,7 +471,7 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
                                             <tr key={simpleReq.id} className="border-b">
                                             <td className="p-1 text-center border align-middle">{i + 1}</td>
                                             <td className="p-1 font-semibold border align-middle">{simpleReq.name}</td>
-                                            <td colSpan={4} className="p-1 text-center border align-middle py-4 font-bold">Raw Area: {rawSqFt.toFixed(2)} sq.ft</td>
+                                            <td colSpan={5} className="p-1 text-center border align-middle py-4 font-bold">Raw Area: {rawSqFt.toFixed(2)} sq.ft</td>
                                             </tr>
                                         )
                                         }

@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { Separator } from '@/components/ui/separator';
 import { PlusCircle, Eye, ChevronDown, DraftingCompass, Trash2, Save, XSquare, ArrowUpRight, ArrowUpLeft } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, toNumber } from '@/lib/utils';
 import { getSlabWidthInches } from '@/lib/slab-width';
 import { SlabWidthWarning } from '@/components/slab-width-warning';
 import Image from 'next/image';
@@ -821,7 +821,7 @@ export function OrderForm({
     const newInnerCutCost = Math.round(totalInnerCutRft * costs.innerCutRft);
     setInnerCutCost(newInnerCutCost);
 
-    const newMarbleTotal = Math.round(calculatedFinalSqFt * (variant.price ?? 0));
+    const newMarbleTotal = Math.round(calculatedFinalSqFt * toNumber(variant.price));
     setMarbleTotal(newMarbleTotal);
 
     const totalEdgeCost = Object.values(newEdgeProfilingCosts).reduce((sum, p) => sum + (p?.cost || 0), 0);

@@ -5540,7 +5540,14 @@ export function computeSiteMeasurementSection(section: SiteMeasurementSection): 
     return { ...row, width: w, length: l, qty: q, sqFt };
   });
   const totalSqFt = Number(rows.reduce((sum, r) => sum + r.sqFt, 0).toFixed(2));
-  const wastagePercent = Math.max(0, Math.min(50, Number(section.wastagePercent) || 0));
+  // Wastage is an admin rule, not something a rep edits: vanity 20%,
+  // every other category 15% (costs.json). The stored value is ignored
+  // so old jobs saved with the wrong defaults (stairs 8%, others 5%)
+  // bill correctly.
+  const wastagePercent =
+    section.category === 'vanity'
+      ? (costsConfig as any).vanityWastagePercentage ?? 20
+      : (costsConfig as any).wastagePercentage ?? 15;
   const finalSqFt = Number((totalSqFt * (1 + wastagePercent / 100)).toFixed(2));
   const ratePerSqFt = Math.max(0, Number(section.ratePerSqFt) || 0);
   const extraCharges = Math.max(0, Number(section.extraCharges) || 0);
@@ -5620,7 +5627,7 @@ export async function getRepresentativeJobs(representativeId?: string): Promise<
 export async function saveRepresentativeJob(
   jobInput: Partial<SiteVisitJob>,
   options?: { syncToOrders?: boolean }
-): Promise<{ success: boolean; job?: SiteVisitJob; error?: string }> {
+): Promise<{ success: boolean; job?: SiteVisitJob; error?: string; syncedToAdmin?: boolean }> {
   const repId = (jobInput.representativeId || '').trim();
   const customerName = (jobInput.customerName || '').trim();
   const customerPhone = (jobInput.customerPhone || '').trim();
@@ -5636,12 +5643,27 @@ export async function saveRepresentativeJob(
   const jobId = jobInput.id?.trim() || `SITE-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
 
   const normalizedSections = (jobInput.siteMeasurements || []).map(computeSiteMeasurementSection);
-  const grandTotalSqFt = Number(
+  const sectionSqFt = Number(
     normalizedSections.reduce((sum, s) => sum + (s.finalSqFt || 0), 0).toFixed(2)
   );
-  const grandTotalPKR = Math.round(
+  const sectionTotal = Math.round(
     normalizedSections.reduce((sum, s) => sum + (s.subtotal || 0), 0)
   );
+  // Requirement-based jobs (the rep's A4 bill): the portal worked the
+  // totals out with the ONE shared bill maths (calculateBillTotals —
+  // material + edge + extras + labour + delivery), so trust the passed
+  // totals instead of recomputing from sections. Legacy section-only
+  // jobs keep the old section maths.
+  const hasCalcRequirements = Array.isArray(jobInput.requirements) && jobInput.requirements.length > 0;
+  const grandTotalSqFt = hasCalcRequirements
+    ? Number(jobInput.grandTotalSqFt || 0)
+    : sectionSqFt;
+  const grandTotalPKR = hasCalcRequirements
+    ? Math.round(Number(jobInput.grandTotalPKR || 0))
+    : sectionTotal;
+  const deliveryCost = hasCalcRequirements
+    ? Math.max(0, Math.round(Number(jobInput.deliveryCost || 0)))
+    : 0;
 
   const linkedOrderId =
     options?.syncToOrders && grandTotalPKR > 0
@@ -5661,6 +5683,8 @@ export async function saveRepresentativeJob(
     preferredVisitDate: jobInput.preferredVisitDate || '',
     status: jobInput.status || (normalizedSections.length > 0 && grandTotalPKR > 0 ? 'quoted' : 'assigned'),
     siteMeasurements: normalizedSections,
+    requirements: Array.isArray(jobInput.requirements) ? jobInput.requirements : [],
+    deliveryCost,
     grandTotalSqFt,
     grandTotalPKR,
     ...(typeof jobInput.photoCount === 'number' ? { photoCount: jobInput.photoCount } : {}),
@@ -5695,7 +5719,13 @@ export async function saveRepresentativeJob(
 
   const db = getDb();
   if (!db) {
-    return { success: true, job };
+    // No Firestore connection: the job is only in this phone's local
+    // cache — never claim it reached the app/admin.
+    return {
+      success: false,
+      job,
+      error: 'انٹرنیٹ / فائر بیس سے رابطہ نہیں ہوا — بل صرف اس فون پر محفوظ ہے، ایڈمن میں نہیں گیا۔ دوبارہ کوشش کریں۔'
+    };
   }
 
   try {
@@ -5705,6 +5735,7 @@ export async function saveRepresentativeJob(
     // Create-only: the representative portal is unauthenticated, and orders are
     // admin-only for updates under the tightened rules. Once the order exists
     // the admin owns it — later quote edits update the job doc, not the order.
+    let syncedToAdmin = false;
     if (options?.syncToOrders && linkedOrderId && grandTotalPKR > 0) {
       const materialSummary = Array.from(
         new Set(normalizedSections.map(s => s.materialName).filter(Boolean))
@@ -5726,19 +5757,29 @@ export async function saveRepresentativeJob(
           representativeName: job.representativeName,
           siteJobId: job.id,
           address: job.customerAddress,
-          sections: normalizedSections
+          sections: normalizedSections,
+          // The A4 bill items: admin renders the bill from these, so the
+          // admin bill and the rep's portal bill are the same bill.
+          requirements: job.requirements || []
         }
       };
       const existingOrder = await getDoc(doc(db, 'orders', linkedOrderId));
       if (!existingOrder.exists()) {
         await setDoc(doc(db, 'orders', linkedOrderId), orderDoc, { merge: true });
       }
+      syncedToAdmin = true;
     }
 
-    return { success: true, job };
+    return { success: true, job, syncedToAdmin };
   } catch (err: any) {
     logFetchError('saveRepresentativeJob', err);
-    return { success: true, job };
+    // HONEST SAVE: a Firestore failure must never report success — the
+    // job is only in this phone's local cache, not in the app/admin.
+    return {
+      success: false,
+      job,
+      error: 'محفوظ نہیں ہوا — انٹرنیٹ یا فائر بیس میں خرابی ہے۔ بل صرف اس فون پر ہے، ایڈمن میں نہیں گیا۔ دوبارہ کوشش کریں۔'
+    };
   }
 }
 

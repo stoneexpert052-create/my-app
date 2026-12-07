@@ -6,6 +6,21 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 /**
+ * Lenient number read for LIVE Firestore values, which are not always
+ * numbers — a price saved as "3,000" or "Rs 3000" is a string, and
+ * `area * "3,000"` is NaN, which used to NaN a whole calculator total
+ * (the "Full bill total: PKR NaN" seen live). Strips commas, spaces and
+ * currency text, then parses; never returns NaN, so one bad live value
+ * degrades to 0 instead of poisoning a total.
+ */
+export function toNumber(v: unknown): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (v == null) return 0;
+  const n = Number(String(v).replace(/[^0-9.\-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
  * Returns the public app origin. Returns the current window origin so that
  * copied links and shared WhatsApp links always open directly on the active site.
  */

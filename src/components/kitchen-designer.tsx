@@ -31,7 +31,7 @@ import { edgeProfiles, type ProfileType } from './order-form';
 import { useCalculation, KitchenDesignerState } from '@/context/calculation-context';
 import { useLanguage } from '@/context/language-context';
 import { Slider } from './ui/slider';
-import { cn } from '@/lib/utils';
+import { cn, toNumber } from '@/lib/utils';
 import { getSlabWidthInches } from '@/lib/slab-width';
 import { SlabWidthWarning, isSlabWidthExceeded } from '@/components/slab-width-warning';
 import { QuoteBreakdown, quotePreview } from './stone-expert-bill';
@@ -147,23 +147,30 @@ export function KitchenDesigner({
   const [activeCutoutId, setActiveCutoutId] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState(1);
 
-  // VOICE FILL: when the voice assistant fills a size / sides into this
-  // calculator (via fill_calculator), apply the top piece + edges so the
-  // customer sees the told size drawn on the diagram — the designer otherwise
-  // only reads initialState once and would ignore the voice fill. Guarded by
-  // a signature so each voice fill applies once and a later manual edit (or a
-  // re-open after save) is never overwritten.
+  // VOICE FILL: when the voice assistant fills a size / shape / sides
+  // into this calculator (via fill_calculator), apply the layout, the
+  // top + side pieces and the edges so the customer sees the told size
+  // drawn on the diagram in the right shape — the designer otherwise
+  // only reads initialState once and would ignore the voice fill.
+  // Guarded by a signature so each voice fill applies once and a later
+  // manual edit (or a re-open after save) is never overwritten.
   const voiceFillSigRef = useRef('');
   useEffect(() => {
     const s = (initialState || {}) as Record<string, any>;
     const tp = s.topPiece as { length?: string; width?: string; cutouts?: any[] } | undefined;
     const edges = s.selectedEdges as Record<string, boolean> | undefined;
     const vAt = s.voiceFillAt;
-    if (!tp && !edges && vAt === undefined) return;
+    const lay = s.layout as LayoutType | undefined;
+    const lp = s.leftPiece as { length?: string; width?: string; cutouts?: any[] } | undefined;
+    const rp = s.rightPiece as { length?: string; width?: string; cutouts?: any[] } | undefined;
+    if (!tp && !edges && vAt === undefined && !lay && !lp && !rp) return;
     const sig = JSON.stringify({
       tp: tp ? { l: tp.length, w: tp.width } : null,
       edges,
       vAt,
+      lay,
+      lp: lp ? { l: lp.length, w: lp.width } : null,
+      rp: rp ? { l: rp.length, w: rp.width } : null,
     });
     if (sig === voiceFillSigRef.current) return;
     voiceFillSigRef.current = sig;
@@ -177,6 +184,25 @@ export function KitchenDesigner({
     }
     if (edges) {
       setSelectedEdges((prev) => ({ ...prev, ...edges }));
+    }
+    if (lay && LAYOUT_OPTIONS.some((o) => o.id === lay)) {
+      setLayout(lay);
+    }
+    if (lp) {
+      setLeftPiece((prev) => ({
+        ...prev,
+        ...(lp.length !== undefined ? { length: lp.length } : {}),
+        ...(lp.width !== undefined ? { width: lp.width } : {}),
+        ...(Array.isArray(lp.cutouts) ? { cutouts: lp.cutouts } : {}),
+      }));
+    }
+    if (rp) {
+      setRightPiece((prev) => ({
+        ...prev,
+        ...(rp.length !== undefined ? { length: rp.length } : {}),
+        ...(rp.width !== undefined ? { width: rp.width } : {}),
+        ...(Array.isArray(rp.cutouts) ? { cutouts: rp.cutouts } : {}),
+      }));
     }
   }, [initialState]);
 
@@ -361,7 +387,7 @@ export function KitchenDesigner({
   );
 
   const calculations = useMemo(() => {
-    const rate = selectedVariant?.price || 0;
+    const rate = toNumber(selectedVariant?.price);
     const getArea = (p: Piece | Island) =>
       getInches(p.length, selectedUnit) * getInches(p.width, selectedUnit);
 
@@ -659,7 +685,7 @@ export function KitchenDesigner({
           className="relative z-20 flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800"
         >
           {/* Shape Segmented Controls */}
-          <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800/80 p-0.5 rounded-lg">
+          <div data-voice-field="layout" className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800/80 p-0.5 rounded-lg">
             {LAYOUT_OPTIONS.map((opt) => {
               const active = layout === opt.id;
               return (
@@ -745,7 +771,7 @@ export function KitchenDesigner({
           </div>
 
           {/* THE MAXIMIZED LIVE SVG BLUEPRINT */}
-          <div data-voice-field="sides" className="absolute inset-0 flex items-center justify-center px-[78px] sm:px-[104px] pt-6 pb-12">
+          <div data-voice-field="sides pieces" className="absolute inset-0 flex items-center justify-center px-[78px] sm:px-[104px] pt-6 pb-12">
             <KitchenLayout
               layout={layout}
               dimensions={{ top: topPiece, left: leftPiece, right: rightPiece, islands }}

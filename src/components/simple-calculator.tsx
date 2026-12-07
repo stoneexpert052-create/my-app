@@ -14,7 +14,7 @@ import Image from 'next/image';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Card, CardContent } from './ui/card';
 import { Separator } from './ui/separator';
-import { cn } from '@/lib/utils';
+import { cn, toNumber } from '@/lib/utils';
 
 interface SimpleCalculatorProps {
   onSave: (data: { total: number; details: any; variant: MarbleVariant }) => void;
@@ -151,7 +151,7 @@ export function SimpleCalculator({
       wastage = area * (costs.wastagePercentage / 100);
       finalSqFt = area + wastage;
       // Whole-PKR rounding: the total is the sum of the rounded lines.
-      materialCost = Math.round(finalSqFt * (selectedVariant.price ?? 0));
+      materialCost = Math.round(finalSqFt * toNumber(selectedVariant.price));
     }
 
     const skirtingPolishCost = Math.round(skirtingLength * 40);
