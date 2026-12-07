@@ -45,7 +45,13 @@ import { formatSaleBadgeText } from '@/lib/utils';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { getSeoImageUrl, getSeoImageAlt, SITE_URL } from '@/lib/seo';
 import { Skeleton } from '@/components/ui/skeleton';
-import { LoadingSpinner } from '@/components/loading-spinner';
+import { LoadingSpinner, isImageAlreadyLoaded, markImageLoaded } from '@/components/loading-spinner';
+import {
+  resolveProductId,
+  cheapestPricedVariant,
+  hasPricedVariant,
+  getDisplayDescription,
+} from '@/components/marble-card';
 
 export default function ProductDetailPage() {
   const params = useParams();
@@ -53,15 +59,19 @@ export default function ProductDetailPage() {
   const { language } = useLanguage();
   const { openGallery } = useFullscreenImage();
   const id = params?.id as string;
+  // Correctly-spelled links (e.g. /product-detail/red-ruby-new) resolve to
+  // the live record, whose document id is still the misspelled
+  // `red-rubby-new` — the record itself is admin data, not renamed here.
+  const resolvedId = resolveProductId(id);
 
   const initialMatch = useMemo(() => {
-    if (!id) return null;
-    const stone = getBundledMarbles().find(m => m.id === id);
+    if (!resolvedId) return null;
+    const stone = getBundledMarbles().find(m => m.id === resolvedId);
     if (stone) return { item: stone as Marble | FixingMaterial, type: 'stone' as const };
-    const fixing = getBundledFixingMaterials().find(f => f.id === id);
+    const fixing = getBundledFixingMaterials().find(f => f.id === resolvedId);
     if (fixing) return { item: fixing as Marble | FixingMaterial, type: 'fixing' as const };
     return null;
-  }, [id]);
+  }, [resolvedId]);
 
   const [requestedCalc, setRequestedCalc] = useState<string>('simple');
   const [requestedLightbox, setRequestedLightbox] = useState<boolean>(false);
@@ -75,22 +85,35 @@ export default function ProductDetailPage() {
   // spinner instead of that photo until the real picture arrives.
   const [liveReady, setLiveReady] = useState(false);
   const [activeImage, setActiveImage] = useState<string>(() => initialMatch?.item?.imageUrl || '');
+  // Default variant = the cheapest priced one — the same variant the card
+  // advertises as "Starting Price", so the card price and the calculator's
+  // default rate agree (audit defect 4: Ziarat card 1,200 Counter vs
+  // calculator defaulting to 1,800 Gangsaw, the first variant in the list).
   const [selectedVariant, setSelectedVariant] = useState<MarbleVariant | null>(() =>
-    initialMatch?.type === 'stone' && (initialMatch.item as Marble).variants?.length
-      ? (initialMatch.item as Marble).variants[0]
+    initialMatch?.type === 'stone'
+      ? cheapestPricedVariant(initialMatch.item as Marble) ||
+        (initialMatch.item as Marble).variants?.[0] ||
+        null
       : null
   );
 
   // Main picture loading state: while the picture downloads, show a round
   // spinner + "تصویر لوڈ ہو رہی ہے…" instead of a stuck building/house
   // photo. On failure show a plain empty state, never the house photo.
-  const [mainImgLoading, setMainImgLoading] = useState(true);
+  // A picture that already loaded once this session never shows the
+  // spinner again, and an 8s safety timer clears it so it can never stick
+  // on loading forever (audit defect 7).
+  const [mainImgLoading, setMainImgLoading] = useState(
+    () => !isImageAlreadyLoaded(initialMatch?.item?.imageUrl)
+  );
   const [mainImgError, setMainImgError] = useState(false);
   const [thumbLoaded, setThumbLoaded] = useState<Record<number, boolean>>({});
   useEffect(() => {
-    setMainImgLoading(true);
+    setMainImgLoading(!isImageAlreadyLoaded(item?.imageUrl) && !isImageAlreadyLoaded(activeImage));
     setMainImgError(false);
     setThumbLoaded({});
+    const timer = setTimeout(() => setMainImgLoading(false), 8000);
+    return () => clearTimeout(timer);
   }, [item?.imageUrl, activeImage]);
 
   useEffect(() => {
@@ -110,7 +133,7 @@ export default function ProductDetailPage() {
 
     const applyFound = (marbles: Marble[], fixingMaterials: FixingMaterial[]) => {
       if (!active) return false;
-      const foundMarble = marbles.find(m => m.id === id);
+      const foundMarble = marbles.find(m => m.id === resolvedId);
       if (foundMarble) {
         setItem(foundMarble);
         setItemType('stone');
@@ -120,14 +143,19 @@ export default function ProductDetailPage() {
           // every refresh: the seed copy and the live copy carry different
           // prices (and sometimes different ids), so a stale variant kept
           // the calculator on the old price (Ziarat: 1500 vs live 1800/1200).
+          // A variant the customer has already picked is kept; otherwise
+          // the default is the cheapest priced variant — the one the card
+          // advertises — so card and calculator never disagree (defect 4).
           setSelectedVariant(prev =>
-            (prev ? foundMarble.variants.find(v => v.id === prev.id) || foundMarble.variants[0] : foundMarble.variants[0])
+            (prev ? foundMarble.variants.find(v => v.id === prev.id) : null) ||
+            cheapestPricedVariant(foundMarble) ||
+            foundMarble.variants[0]
           );
         }
         setIsLoading(false);
         return true;
       }
-      const foundFixing = fixingMaterials.find(f => f.id === id);
+      const foundFixing = fixingMaterials.find(f => f.id === resolvedId);
       if (foundFixing) {
         setItem(foundFixing);
         setItemType('fixing');
@@ -139,7 +167,7 @@ export default function ProductDetailPage() {
     };
 
     async function loadProduct() {
-      if (!id) return;
+      if (!resolvedId) return;
 
       // Instant render from local/memory snapshot (0ms skeleton delay)
       const instantMatched = applyFound(
@@ -169,7 +197,7 @@ export default function ProductDetailPage() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [resolvedId]);
 
   // Auto-open fullscreen lightbox when requested via Live Voice (?lightbox=1)
   useEffect(() => {
@@ -308,12 +336,21 @@ export default function ProductDetailPage() {
       )
     : fixingItem.price || 0;
 
+  // Display description: a stored portal stub ("Quick portal submission
+  // by …") is replaced by a description built from the product's own
+  // data — name, material, origin and priced formats (audit defect 6).
+  // For Red Ruby New this correctly says granite (materialType Granite,
+  // defect 5). The live record itself is unchanged (admin data).
+  const displayDescription = isStone
+    ? getDisplayDescription(stoneItem)
+    : item.description || '';
+
   const productJsonLd = {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: `Stone Expert - ${item.name}`,
     description:
-      item.description ||
+      displayDescription ||
       `${item.name} available at factory rates from Stone Expert — Best Marble Factory, Supplier, Fixer & Granite Polisher in Islamabad, Rawalpindi and Pakistan.`,
     brand: {
       '@type': 'Brand',
@@ -451,7 +488,11 @@ export default function ProductDetailPage() {
                         (galleryItems[activeIndex]?.url || activeSeoImage).startsWith('data:') ||
                         (galleryItems[activeIndex]?.url || activeSeoImage).startsWith('/api/stone-image/')
                       }
-                      onLoad={() => setMainImgLoading(false)}
+                      onLoad={() => {
+                        markImageLoaded(galleryItems[activeIndex]?.url || activeSeoImage);
+                        markImageLoaded(activeSeoImage);
+                        setMainImgLoading(false);
+                      }}
                       onError={() => {
                         setMainImgLoading(false);
                         setMainImgError(true);
@@ -579,7 +620,7 @@ export default function ProductDetailPage() {
                   {labels.description}
                 </h3>
                 <p className="text-foreground/90 text-sm md:text-base leading-relaxed whitespace-pre-line bg-muted/20 p-4 rounded-xl border border-border/40 font-medium">
-                  {item.description || (language === 'ur' ? 'یہ بہترین کوالٹی کا پریمیم مٹیریل ہے جو خوبصورتی اور پائیداری کا امتزاج فراہم کرتا ہے۔' : 'Premium selected materials chosen specifically for ultimate durability, refined style, and professional grade application.')}
+                  {displayDescription || (language === 'ur' ? 'یہ بہترین کوالٹی کا پریمیم مٹیریل ہے جو خوبصورتی اور پائیداری کا امتزاج فراہم کرتا ہے۔' : 'Premium selected materials chosen specifically for ultimate durability, refined style, and professional grade application.')}
                 </p>
               </div>
 
@@ -751,8 +792,25 @@ export default function ProductDetailPage() {
               )}
 
               {/* Call-to-Action Action Buttons */}
+              {/* Zero-price / Coming Soon stones never enter an order: no
+                  calculator and no quotation link, only a disabled Coming
+                  Soon button (audit defect 21). */}
               <div className="pt-8 border-t border-border/60 flex flex-col sm:flex-row gap-3">
-                {isStone ? (
+                {isStone && !hasPricedVariant(stoneItem) ? (
+                  <Button
+                    type="button"
+                    size="lg"
+                    disabled
+                    className="flex-1 font-bold h-12 rounded-xl gap-2 text-base bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/15"
+                  >
+                    <Clock className="h-5 w-5" />
+                    <span>
+                      {language === 'ur'
+                        ? 'کمنگ سون — ریٹ جلد شامل کیا جائے گا'
+                        : 'Coming Soon — rates will be added soon'}
+                    </span>
+                  </Button>
+                ) : isStone ? (
                   <>
                     <Button
                       type="button"
@@ -807,7 +865,10 @@ export default function ProductDetailPage() {
           </div>
 
           {/* Embedded Guided All-in-One Stone Calculators right inside this Full-Screen Product Page */}
-          {isStone && (
+          {/* Gated: a stone with no priced variant (price 0 / Coming Soon)
+              gets a notice instead of calculators, so it can never enter
+              an order (audit defect 21). */}
+          {isStone && hasPricedVariant(stoneItem) ? (
             <ProductCalculatorStudio
               marble={stoneItem}
               selectedVariant={
@@ -827,7 +888,18 @@ export default function ProductDetailPage() {
                   : 'simple') as 'simple' | 'kitchen' | 'vanity' | 'stairs' | 'window-sill' | 'floor'
               }
             />
-          )}
+          ) : isStone ? (
+            <div id="product-calculators" className="mt-10 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-6 text-center space-y-2 scroll-mt-28">
+              <p className="text-lg font-black uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                {language === 'ur' ? 'کمنگ سون' : 'Coming Soon'}
+              </p>
+              <p className="text-sm font-semibold text-muted-foreground">
+                {language === 'ur'
+                  ? 'اس پروڈکٹ کا ریٹ ابھی شامل نہیں ہوا — کیلکولیٹر ریٹ آتے ہی کھل جائے گا۔ ریٹ کے لیے واٹس ایپ پر رابطہ کریں۔'
+                  : 'This product has no rate yet — calculators will open as soon as the rate is added. Ask on WhatsApp for the live rate.'}
+              </p>
+            </div>
+          ) : null}
 
         </div>
       </main>

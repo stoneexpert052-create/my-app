@@ -394,7 +394,12 @@ export function GeminiLiveConcierge() {
   // fetch, or the Live session itself).
   const [connectPhase, setConnectPhase] = useState<'mic' | 'token' | 'connect' | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [isWelcomeDismissed, setIsWelcomeDismissed] = useState(false);
+  // MINIMISED BY DEFAULT (audit defects 19 + 22): the widget must show only
+  // the small floating button on page load — the big welcome card used to
+  // cover page content on every page (e.g. the first card on /renovation)
+  // and half a phone screen. The card is kept for the dismiss flow but is
+  // hidden until the visitor opens the drawer from the button.
+  const [isWelcomeDismissed, setIsWelcomeDismissed] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [micAvailable, setMicAvailable] = useState(true);
   const [micError, setMicError] = useState<string | null>(null);
@@ -1112,7 +1117,10 @@ export function GeminiLiveConcierge() {
 
   // Mints a 30-min ephemeral token from /api/live-token. Throws an error
   // with .kind = 'token' (HTTP 502/empty = key problem, shown distinctly),
-  // 'timeout' (10s abort), or 'network'.
+  // 'timeout' (10s abort), or 'network'. The HTTP status is attached as
+  // .status so the connect failure can tell "key not configured on the
+  // server" (500) apart from "voice service unreachable" (502) — without
+  // that distinction every failure looked like the same "Connection Error".
   const fetchLiveToken = useCallback(async (timeoutMs = 10000): Promise<string> => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -1121,6 +1129,7 @@ export function GeminiLiveConcierge() {
       if (!res.ok) {
         const err: any = new Error(`token_http_${res.status}`);
         err.kind = 'token';
+        err.status = res.status;
         throw err;
       }
       const data = await res.json().catch(() => ({}));
@@ -2214,8 +2223,16 @@ export function GeminiLiveConcierge() {
               if (gen !== connectGenRef.current) return;
               void handleLiveMessage(msg, liveSessionRef.current).catch(() => {});
             },
-            onerror: () => {
+            onerror: (e: ErrorEvent) => {
               if (gen !== connectGenRef.current) return;
+              // The WebSocket error event carries the only clue when the
+              // Live handshake itself fails (bad model, dead endpoint,
+              // rejected token) — it used to be discarded entirely.
+              console.error('[live-voice] Live session error:', {
+                message: (e as any)?.message || '',
+                type: (e as any)?.type || '',
+                wasConnected: isConnectedRef.current,
+              });
               if (!isConnectedRef.current) {
                 if (connectTimeoutRef.current) {
                   clearTimeout(connectTimeoutRef.current);
@@ -2274,11 +2291,24 @@ export function GeminiLiveConcierge() {
           connectTimeoutRef.current = null;
         }
         const kind = err?.kind as string | undefined;
+        // Log the real failure: before this, every connect failure was
+        // swallowed here and only a generic "Connection Error" was shown,
+        // so nobody — not even DevTools — could tell a missing server key
+        // (token HTTP 500) from a dead Live endpoint or a bad model name.
+        console.error('[live-voice] connect failed:', {
+          kind: kind ?? 'connect',
+          status: err?.status,
+          message: err?.message || String(err),
+        });
         setErrorMessage(
-          kind === 'token'
+          kind === 'token' && err?.status === 500
             ? languageRef.current === 'ur'
-              ? 'وائس کی چابی (ٹوکن) نہیں مل سکی — شاید کی کا مسئلہ ہے۔ براہ کرم تھوڑی دیر بعد دوبارہ کوشش کریں۔'
-              : 'Could not get a voice token (key problem). Please try again in a moment.'
+              ? 'وائس کی سرور پر سیٹ نہیں ہے (GEMINI_API_KEY)۔ براہ کرم بعد میں دوبارہ کوشش کریں۔'
+              : 'Voice key (GEMINI_API_KEY) is not set on the server. Please try again later.'
+            : kind === 'token'
+              ? languageRef.current === 'ur'
+                ? 'وائس کی چابی (ٹوکن) نہیں مل سکی — شاید کی کا مسئلہ ہے۔ براہ کرم تھوڑی دیر بعد دوبارہ کوشش کریں۔'
+                : 'Could not get a voice token (key problem). Please try again in a moment.'
             : kind === 'timeout' || kind === 'network'
               ? languageRef.current === 'ur'
                 ? 'وائس سروس سے رابطہ نہ ہو سکا۔ انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔'
@@ -2304,7 +2334,11 @@ export function GeminiLiveConcierge() {
   );
 
   // Auto-start Stone Expert Live Voice automatically when a client enters the app
-  // (unless they explicitly ended the call during this session).
+  // (unless they explicitly ended the call during this session). Runs in the
+  // BACKGROUND and stays minimised (audit defects 19 + 22): only the small
+  // floating button is visible, the drawer never pops open by itself, and
+  // talking/listening works while minimised — mic streaming and audio
+  // playback do not depend on the drawer being open.
   useEffect(() => {
     if (isInternalPortal || autoStartedRef.current) return;
     if (typeof window === 'undefined') return;
@@ -2318,7 +2352,7 @@ export function GeminiLiveConcierge() {
     const timer = window.setTimeout(() => {
       if (autoStartedRef.current || userEndedRef.current) return;
       autoStartedRef.current = true;
-      startLiveSession(undefined, { autoStart: true });
+      startLiveSession(undefined, { autoStart: true, background: true });
     }, 650);
 
     return () => window.clearTimeout(timer);
@@ -2410,12 +2444,10 @@ export function GeminiLiveConcierge() {
 
   return (
     <>
-      {/* Welcome Note Prompt Card on first portal entry.
-          It also stays visible while a background auto-start session is live
-          but silent: that one tap resumes audio output and greets. It stays
-          mounted while connecting too (with a spinner) — hiding it then left
-          the page with no voice button at all whenever the connect was slow
-          or stuck. It hides only once dismissed. */}
+      {/* Welcome Note Prompt Card — hidden by default (audit defects 19 +
+          22): only the small floating button shows on page load, so the card
+          never covers page content. It renders only if the visitor had it
+          open; the button below is the way in. */}
       <AnimatePresence>
         {!isDrawerOpen && !isWelcomeDismissed && (
           <motion.div

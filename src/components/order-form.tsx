@@ -435,7 +435,7 @@ export function OrderForm({
   initialState,
   onCancel
 }: OrderFormProps) {
-  const { costs } = useCalculation();
+  const { costs, setLiveCalculation } = useCalculation();
   const { language } = useLanguage();
   
   const [dimensionRows, setDimensionRows] = useState<DimensionRow[]>(initialState?.dimensionRows || []);
@@ -797,7 +797,9 @@ export function OrderForm({
     const newEdgeProfilingCosts = {
       [globalProfileType]: {
         rft: totalRft,
-        cost: totalRft * profilePrice
+        // Defect 11: round each money component once; the total is the sum
+        // of the rounded lines, so displayed lines always add to the total.
+        cost: Math.round(totalRft * profilePrice)
       }
     };
     setEdgeProfilingCosts(newEdgeProfilingCosts);
@@ -814,10 +816,10 @@ export function OrderForm({
         });
     }
     setInnerCutRft(totalInnerCutRft);
-    const newInnerCutCost = totalInnerCutRft * costs.innerCutRft;
+    const newInnerCutCost = Math.round(totalInnerCutRft * costs.innerCutRft);
     setInnerCutCost(newInnerCutCost);
 
-    const newMarbleTotal = calculatedFinalSqFt * (variant.price ?? 0);
+    const newMarbleTotal = Math.round(calculatedFinalSqFt * (variant.price ?? 0));
     setMarbleTotal(newMarbleTotal);
 
     const totalEdgeCost = Object.values(newEdgeProfilingCosts).reduce((sum, p) => sum + (p?.cost || 0), 0);
@@ -827,8 +829,17 @@ export function OrderForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isClient, dimensionRows, windowSillRows, winders, variant.price, applicationType, globalProfileType, selectedUnit]);
 
+  // Live summary (defect 15): publish the running total so the header
+  // summary shows it before Save; cleared on unmount / on save.
+  useEffect(() => {
+    if (!isClient) return;
+    setLiveCalculation({ name: `${applicationType === 'window-sill' ? 'Window Sill' : 'Stairs'} — ${marble?.name ?? ''}`.trim(), total: Math.round(total) });
+    return () => setLiveCalculation(null);
+  }, [total, isClient, applicationType, marble?.name, setLiveCalculation]);
+
   
   const handleSaveClick = () => {
+    setLiveCalculation(null);
     onSave({
       total: total,
       details: {
@@ -958,7 +969,9 @@ export function OrderForm({
   };
   
   const addWindowSillRow = () => {
-      setWindowSillRows([...windowSillRows, { id: generateUniqueId(), length: '', width: '12', quantity: '1', innerCut: '5', edges: {...defaultEdges}}]);
+      // Defect 10: a new sill row used to start with an empty length, so the
+      // form opened at PKR 0 with Save disabled and no hint. Default 48".
+      setWindowSillRows([...windowSillRows, { id: generateUniqueId(), length: '48', width: '12', quantity: '1', innerCut: '5', edges: {...defaultEdges}}]);
   }
   
   const deleteWindowSillRow = (id: number) => {
@@ -984,6 +997,24 @@ export function OrderForm({
   // Slab-width reference for the fit warning (window sills use 6-sutar
   // counter material; the standard counter slab is 24" wide).
   const slabWidthRef = getSlabWidthInches(variant);
+  // Gate Save while the won't-fit warning is active (window sill only —
+  // the only place this file shows the warning). This reuses the exact
+  // condition the warning above uses, so the button and the warning can
+  // never disagree. Stairs / kitchen / vanity warnings live in their own
+  // designer files, not here.
+  const windowSillWontFit =
+    applicationType === 'window-sill' &&
+    windowSillRows.some((row) => getValueInInches(row.width) > slabWidthRef.slabWidthIn);
+  const saveDisabledReason =
+    total <= 0
+      ? (language === 'ur'
+          ? 'پہلے لمبائی اور چوڑائی لکھیں — ابھی ٹوٹل 0 روپے ہے۔'
+          : 'Enter the length and width first — the total is still PKR 0.')
+      : windowSillWontFit
+        ? (language === 'ur'
+            ? `یہ چوڑائی ایک سلیب (${slabWidthRef.slabWidthIn} انچ) سے نہیں نکلے گی — محفوظ کرنے کے لیے چوڑائی کم کریں۔`
+            : `This width will not come out of one ${slabWidthRef.slabWidthIn}" slab — reduce the width to save.`)
+        : null;
   const selectedProfileIcon = edgeProfiles[globalProfileType]?.icon || edgeProfiles.none.icon;
 
   
@@ -1703,12 +1734,19 @@ export function OrderForm({
             </Card>
 
 
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={onCancel}>Cancel</Button>
-            <Button onClick={handleSaveClick} disabled={total <= 0}>
-                <Save className="mr-2 h-4 w-4" />
-                Save Requirement
-            </Button>
+          <div className="flex flex-col items-end gap-2">
+            {saveDisabledReason && (
+              <p role="alert" className="text-xs font-semibold text-amber-700 dark:text-amber-400 text-right">
+                {saveDisabledReason}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={onCancel}>Cancel</Button>
+              <Button onClick={handleSaveClick} disabled={total <= 0 || windowSillWontFit} title={saveDisabledReason ?? undefined}>
+                  <Save className="mr-2 h-4 w-4" />
+                  Save to Quotation
+              </Button>
+            </div>
           </div>
         </div>
       </div>

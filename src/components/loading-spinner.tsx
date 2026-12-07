@@ -23,6 +23,21 @@ const RING_SIZES: Record<NonNullable<LoadingSpinnerProps['size']>, string> = {
   lg: 'h-14 w-14 border-4',
 };
 
+// --- Already-loaded image cache (audit defect 7) ---
+// Once a picture URL has finished loading anywhere in the app (hero,
+// card, detail page), remember it for this session so a card showing the
+// same picture never flashes a spinner for an image that is already
+// loaded/cached. Module scope: shared by every component that imports it.
+const loadedImageUrls = new Set<string>();
+
+export function isImageAlreadyLoaded(url: string | undefined | null): boolean {
+  return Boolean(url) && loadedImageUrls.has(url as string);
+}
+
+export function markImageLoaded(url: string | undefined | null): void {
+  if (url) loadedImageUrls.add(url);
+}
+
 export function LoadingSpinner({
   label,
   size = 'md',

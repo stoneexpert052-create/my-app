@@ -14,7 +14,7 @@ import {
   isSeedPlaceholderImageUrl,
 } from '@/lib/instant-catalog';
 import type { Marble, FixingMaterial, ServiceProvider } from '@/lib/types';
-import { MarbleCard } from '@/components/marble-card';
+import { MarbleCard, matchesProductSearch, getDisplayDescription, hasPricedVariant } from '@/components/marble-card';
 import { FixingMaterialCard } from '@/components/fixing-material-card';
 import { ComingSoonFixingCard } from '@/components/coming-soon-fixing-card';
 import { FIXING_SECTION_CATEGORIES, isSameCategory } from '@/lib/data';
@@ -49,6 +49,7 @@ import {
   Gem,
   Info,
   Calendar,
+  Clock,
   X,
   FileText,
   Maximize
@@ -213,9 +214,13 @@ function ProductsContent() {
   const filteredStones = useMemo(() => {
     if (activeCategory !== 'stone') return [];
     return marbles.filter(m => {
-      const matchesSearch = (m.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            (m.materialType || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            (m.origin && m.origin.toLowerCase().includes(searchQuery.toLowerCase()));
+      // Alias-aware search (audit defects 3, 4): "Ziarat White" also finds
+      // the slab spelled "Ziarat Whait", and "Indian Red Ruby" finds the
+      // stone sold as "Red Ruby New" — plain substring matching missed both.
+      const matchesSearch = matchesProductSearch(
+        [m.name, m.materialType, m.origin, m.id, m.description],
+        searchQuery
+      );
       const matchesType = selectedStoneType === 'All' || m.materialType === selectedStoneType;
       return matchesSearch && matchesType && !m.isHidden;
     });
@@ -786,7 +791,7 @@ function ProductsContent() {
                   </div>
 
                   <p className="text-sm text-muted-foreground leading-relaxed">
-                    {selectedMarble.description || (language === 'ur' ? 'یہ بہترین کوالٹی کا سنگِ مرمر ہے جو اعلیٰ ترین پالش اور خوبصورت بناوٹ کے لیے موزوں ہے۔' : 'Premium quality stone inspected carefully for unmatched texture and structure.')}
+                    {getDisplayDescription(selectedMarble)}
                   </p>
 
                   {/* Characteristics & Uses */}
@@ -812,12 +817,22 @@ function ProductsContent() {
                       {language === 'ur' ? 'بند کریں' : 'Close'}
                     </Button>
                   </DialogClose>
-                  <Button asChild className="flex-1 rounded-xl font-bold gap-2">
-                    <Link href={`/order/${selectedMarble.id}`}>
-                      <Calculator className="h-4 w-4" />
-                      <span>{language === 'ur' ? 'ڈیزائن اور قیمت حاصل کریں' : 'Design & Calculate'}</span>
-                    </Link>
-                  </Button>
+                  {/* Zero-price / Coming Soon stones never enter an order
+                      (audit defect 21): no calculator link, only a disabled
+                      Coming Soon button. */}
+                  {hasPricedVariant(selectedMarble) ? (
+                    <Button asChild className="flex-1 rounded-xl font-bold gap-2">
+                      <Link href={`/order/${selectedMarble.id}`}>
+                        <Calculator className="h-4 w-4" />
+                        <span>{language === 'ur' ? 'ڈیزائن اور قیمت حاصل کریں' : 'Design & Calculate'}</span>
+                      </Link>
+                    </Button>
+                  ) : (
+                    <Button disabled className="flex-1 rounded-xl font-bold gap-2 bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/15">
+                      <Clock className="h-4 w-4" />
+                      <span>{language === 'ur' ? 'کمنگ سون' : 'Coming Soon'}</span>
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>

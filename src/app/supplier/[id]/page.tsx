@@ -636,7 +636,7 @@ function SupplierPortalContent() {
           thickness: item.thickness || (item.size.includes('12') ? '4-Sutar' : '6-Sutar'),
           size: item.size || '24"',
           rate: item.rate,
-          description: `Quick portal submission by ${supplier.name} (${item.thickness || '6-Sutar'})`,
+          description: `${item.productName} — ${defaultCategory}, Local · ${item.size || '24"'} ${item.thickness || '6-Sutar'} · supplied by ${supplier.name}`,
           imageUrl: primaryImg || `https://placehold.co/400x300?text=${encodeURIComponent(item.productName)}`,
           unit: getDefaultUnitForCategory(defaultCategory)
         });

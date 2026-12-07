@@ -183,7 +183,7 @@ export const CALCULATOR_GUIDES: Record<GuidedCalculatorType, CalculatorGuideSpec
         titleEn: 'Add Sink / Stove Cutout & Front Edge Gola',
         titleUr: 'سنک یا چولہا کٹ آؤٹ اور اگلے کنارے کا گولہ چنیں',
         instructionEn:
-          'Click "+ Add Sink" or "+ Add Stove" if you need cutouts, and pick your front edge profile (Tukker, Double Border, or Bullnose).',
+          'Click "+ Add Sink" or "+ Add Stove" if you need cutouts, and pick your front edge profile (Tukker Polish, Double Border, or Gola / Bullnose).',
         instructionUr:
           'اگر کچن میں سنک یا چولہے کی کٹنگ کروانی ہے تو Sink یا Stove بٹن دبائیں، اور سامنے کے کنارے کے لیے گولہ یا ڈبل بارڈر منتخب کریں۔',
         exampleEn: 'Tip: Select Double/Triple Border for luxury thick front look',
@@ -261,15 +261,15 @@ export const CALCULATOR_GUIDES: Record<GuidedCalculatorType, CalculatorGuideSpec
       {
         stepNumber: 3,
         targetStepId: '3',
-        shortEn: 'Basin & Lutak',
+        shortEn: 'Basin & Latak',
         shortUr: 'بیسن اور لٹک',
-        titleEn: 'Set Basin Cutout, Backsplash & Front Drop (Lutak)',
-        titleUr: 'بیسن کٹ آؤٹ، دیوار پٹی اور اگلی لٹک (Lutak) سیٹ کریں',
+        titleEn: 'Set Basin Cutout, Backsplash & Front Drop (Latak)',
+        titleUr: 'بیسن کٹ آؤٹ، دیوار پٹی اور اگلی لٹک (Latak) سیٹ کریں',
         instructionEn:
-          'Add your washbasin cutout (Undermount or Drop-in) and tick Backsplash or Front Lutak (apron) if you want side/front stone drops.',
+          'Add your washbasin cutout (Undermount or Drop-in) and tick Backsplash or Front Latak (apron) if you want side/front stone drops.',
         instructionUr:
-          'اگر بیسن کٹنگ چاہیے تو Basin شامل کریں، اور اگر دیوار پر پٹی (Backsplash) یا سامنے لٹک (Lutak) لگوانی ہے تو اس پر ٹک کر کے اونچائی لکھیں۔',
-        exampleEn: 'Tip: Front Lutak of 4–6 inches gives a modern floating vanity look',
+          'اگر بیسن کٹنگ چاہیے تو Basin شامل کریں، اور اگر دیوار پر پٹی (Backsplash) یا سامنے لٹک (Latak) لگوانی ہے تو اس پر ٹک کر کے اونچائی لکھیں۔',
+        exampleEn: 'Tip: Front Latak of 4–6 inches gives a modern floating vanity look',
         exampleUr: 'مشورہ: سامنے 4 سے 6 انچ لٹک سے جدید وینٹی لُک بنتا ہے',
         speechEn:
           'Step 3. Add a washbasin cutout and select optional backsplash or front drop lutak height.',
@@ -349,13 +349,13 @@ export const CALCULATOR_GUIDES: Record<GuidedCalculatorType, CalculatorGuideSpec
         titleEn: 'Choose Step Front Molding (Gola)',
         titleUr: 'سیڑھی کے اگلے کنارے کا گولہ (Molding) چنیں',
         instructionEn:
-          'Pick your front edge finish (Half Bullnose, Full Bullnose, or Double Border) and add winders/turn steps if your stair turns.',
+          'Pick your front edge finish (Half Gola / Half Bullnose, Gola / Bullnose, or Double Border) and add winders/turn steps if your stair turns.',
         instructionUr:
           'سیڑھی کے سامنے والے کنارے کے لیے گولہ یا ڈبل بارڈر چنیں، اور اگر موڑ پر ترچھے اسٹیپ (Winders) ہوں تو وہ بھی شامل کریں۔',
-        exampleEn: 'Tip: Half-Bullnose or Double Gola protects step edges',
+        exampleEn: 'Tip: Half Gola / Half Bullnose or Double Border protects step edges',
         exampleUr: 'مشورہ: ہاف گولہ یا ڈبل بارڈر سیڑھی کے کناروں کو مضبوط بناتا ہے',
         speechEn:
-          'Step 3. Pick the front edge molding style for your steps, such as half bullnose or double border.',
+          'Step 3. Pick the front edge molding style for your steps, such as half gola / half bullnose or double border.',
         speechUr:
           'تیسرا مرحلہ۔ سیڑھی کے اگلے کنارے کے لیے گولہ یا ڈبل بارڈر منتخب کریں۔',
       },

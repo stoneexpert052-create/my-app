@@ -158,7 +158,7 @@ interface ReqBill {
 }
 
 /** Fixing labour for a calculator type — top of Sir's quoted range, labelled with the range. */
-function labourFor(type: string, netSqFt: number): { rate: number; label: string } | null {
+export function labourFor(type: string, netSqFt: number): { rate: number; label: string } | null {
   const fr: any = (costsJson as any).fixingRates || {};
   if (type === 'simple') {
     return { rate: fr.simpleFloor ?? 60, label: 'Fixing & installation labour — simple floor (Rs. 60/sqft)' };
@@ -217,7 +217,7 @@ export function buildReqBill(req: Requirement): ReqBill {
         .filter(Boolean)
         .join(', ');
       rows.push({
-        description: `Vanity Top — ${v.name || materialName}${sides ? ` · Lutak: ${sides}` : ''}${backsplashSides ? ` · Backsplash: ${backsplashSides}` : ''}`,
+        description: `Vanity Top — ${v.name || materialName}${sides ? ` · Latak: ${sides}` : ''}${backsplashSides ? ` · Backsplash: ${backsplashSides}` : ''}`,
         qty: '1',
         dimensions: `${fmtDim(v.length)}" × ${fmtDim(v.width)}"`,
         unitArea: num(c.totalArea) || areaSqFt(lIn, wIn),
@@ -561,6 +561,18 @@ export function buildReqBill(req: Requirement): ReqBill {
     grossSqFt = netSqFt;
   }
 
+  // Whole-PKR rounding (audit defect 11 class): every money component is
+  // rounded HERE, once, and the total is the sum of the rounded lines —
+  // so the printed lines always add up to the printed total exactly.
+  // (Display-only rounding with toLocaleString rounded each line and the
+  // total independently, which could show e.g. 3,985 + 248 = 4,232.)
+  materialCost = Math.round(materialCost);
+  edgeCost = Math.round(edgeCost);
+  extras.forEach((e) => {
+    e.amount = Math.round(e.amount);
+  });
+  labourCost = Math.round(labourCost);
+
   // The item's full charge on the bill — material + edge profiling +
   // extras + fixing labour. This is the single number the Place Order
   // total is built from, so the customer is charged exactly what the
@@ -596,9 +608,7 @@ export function calculateBillTotals(requirements: Requirement[], deliveryCost = 
   // PKR 6,000 per trip; above 200 sqft it splits into more trips.
   const totalGrossSqFt = reqBills.reduce((a, b) => a + (b.isFixedPrice ? 0 : b.grossSqFt), 0);
   const perTrip = (costsJson as any).deliveryCostPerTrip ?? 6000;
-  const sqftPerTrip = (costsJson as any).sqftPerDeliveryTrip ?? 200;
-  const computedTrips = totalGrossSqFt > 0 ? Math.max(1, Math.ceil(totalGrossSqFt / sqftPerTrip)) : 0;
-  const computedDelivery = computedTrips * perTrip;
+  const { trips: computedTrips, cost: computedDelivery } = deliveryFor(totalGrossSqFt);
   // A saved order already carries its delivery charge — use it as-is.
   const delivery = deliveryCost > 0 ? deliveryCost : computedDelivery;
   const trips = deliveryCost > 0 ? Math.max(1, Math.round(deliveryCost / perTrip)) : computedTrips;
@@ -610,6 +620,186 @@ export function calculateBillTotals(requirements: Requirement[], deliveryCost = 
   const grandTotal = materialTotal + edgeTotal + extrasTotal + labourTotal + delivery;
 
   return { reqBills, materialTotal, edgeTotal, extrasTotal, labourTotal, delivery, trips, grandTotal };
+}
+
+/**
+ * Delivery — Sir's rule, shared by the bill and every calculator preview:
+ * one Suzuki trip carries up to 200 sqft in Rawalpindi/Islamabad,
+ * PKR 6,000 per trip; above 200 sqft it splits into more trips.
+ * Rates come from costs.json (deliveryCostPerTrip / sqftPerDeliveryTrip).
+ */
+export function deliveryFor(grossSqFt: number): { trips: number; cost: number } {
+  const perTrip = (costsJson as any).deliveryCostPerTrip ?? 6000;
+  const sqftPerTrip = (costsJson as any).sqftPerDeliveryTrip ?? 200;
+  const trips = grossSqFt > 0 ? Math.max(1, Math.ceil(grossSqFt / sqftPerTrip)) : 0;
+  return { trips, cost: trips * perTrip };
+}
+
+export interface QuotePreviewLine {
+  label: string;
+  detail: string;
+  amount: number;
+}
+
+export interface QuotePreview {
+  /** Material + edge + extras — exactly the calculator's saved item total. */
+  lines: QuotePreviewLine[];
+  itemSubtotal: number;
+  labourCost: number;
+  labourLabel: string;
+  labourDetail: string;
+  deliveryTrips: number;
+  deliveryCost: number;
+  deliveryDetail: string;
+  /** What the bill charges for this item: subtotal + labour + delivery. */
+  billTotal: number;
+}
+
+/**
+ * Itemised preview for ONE calculator item, built from the SAME labour and
+ * delivery maths as calculateBillTotals above — so the breakdown a customer
+ * sees in the calculator can never disagree with the bill (audit defect 9).
+ * The saved quotation total stays the item subtotal (material + edge +
+ * extras); labour and delivery are added by the bill, and shown here so
+ * every rupee is visible before saving. All money is whole PKR, rounded
+ * once per line, and the bill total is the sum of the rounded lines.
+ */
+export function quotePreview(
+  type: string,
+  input: {
+    netSqFt: number;
+    grossSqFt: number;
+    materialCost: number;
+    edgeCost: number;
+    extras: { label: string; amount: number }[];
+    isFixedPrice?: boolean;
+    materialLabel?: string;
+    materialDetail?: string;
+    edgeLabel?: string;
+    edgeDetail?: string;
+  }
+): QuotePreview {
+  const materialCost = Math.round(input.materialCost);
+  const edgeCost = Math.round(input.edgeCost);
+  const extras = input.extras
+    .map((e) => ({ label: e.label, amount: Math.round(e.amount) }))
+    .filter((e) => e.amount !== 0);
+  const lines: QuotePreviewLine[] = [
+    {
+      label: input.materialLabel || 'Marble / material',
+      detail: input.materialDetail || '',
+      amount: materialCost,
+    },
+  ];
+  if (edgeCost !== 0) {
+    lines.push({
+      label: input.edgeLabel || 'Edge profiling',
+      detail: input.edgeDetail || '',
+      amount: edgeCost,
+    });
+  }
+  lines.push(...extras);
+  const itemSubtotal = lines.reduce((a, l) => a + l.amount, 0);
+
+  let labourCost = 0;
+  let labourLabel = '';
+  let labourDetail = '';
+  if (!input.isFixedPrice && input.netSqFt > 0) {
+    const lab = labourFor(type, input.netSqFt);
+    if (lab) {
+      labourCost = Math.round(input.netSqFt * lab.rate);
+      labourLabel = lab.label;
+      labourDetail = `${input.netSqFt.toFixed(2)} sq.ft @ PKR ${lab.rate.toLocaleString()}/sq.ft`;
+    }
+  }
+  // Fixed-price (per-piece) items carry no delivery sqft on the bill.
+  const delivery = input.isFixedPrice ? { trips: 0, cost: 0 } : deliveryFor(input.grossSqFt);
+  const perTrip = (costsJson as any).deliveryCostPerTrip ?? 6000;
+  const deliveryDetail =
+    delivery.trips > 0
+      ? `${delivery.trips} trip${delivery.trips > 1 ? 's' : ''} × PKR ${perTrip.toLocaleString()} (1 trip per 200 sq.ft)`
+      : '';
+  const billTotal = itemSubtotal + labourCost + delivery.cost;
+  return {
+    lines,
+    itemSubtotal,
+    labourCost,
+    labourLabel,
+    labourDetail,
+    deliveryTrips: delivery.trips,
+    deliveryCost: delivery.cost,
+    deliveryDetail,
+    billTotal,
+  };
+}
+
+/**
+ * The itemised breakdown card every calculator renders under its diagram —
+ * same lines, same order, same totals as the bill (defect 9). Shows the
+ * area working when the calculator passes it, then material / edge /
+ * extras, the item subtotal (the saved quotation total), fixing labour,
+ * delivery, and the full bill total.
+ */
+export function QuoteBreakdown({
+  preview,
+  isUr,
+  areaWorking,
+}: {
+  preview: QuotePreview;
+  isUr?: boolean;
+  areaWorking?: React.ReactNode;
+}) {
+  if (preview.itemSubtotal <= 0 && preview.billTotal <= 0) return null;
+  const row = (label: string, detail: string, amount: number, bold = false, key?: string) => (
+    <div key={key ?? label} className="flex items-baseline justify-between gap-3 text-xs sm:text-sm tabular-nums">
+      <span className={bold ? 'font-bold' : 'text-slate-600 dark:text-slate-300'}>
+        {label}
+        {detail ? <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400">{detail}</span> : null}
+      </span>
+      <span className={bold ? 'font-extrabold whitespace-nowrap' : 'font-semibold whitespace-nowrap'}>
+        PKR {Math.round(amount).toLocaleString()}
+      </span>
+    </div>
+  );
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2.5 space-y-1.5">
+      <p className="text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-100">
+        {isUr ? 'قیمت کی تفصیل — ہر روپیہ' : 'Price breakdown — every rupee itemised'}
+      </p>
+      {areaWorking}
+      {preview.lines.map((l, i) => row(l.label, l.detail, l.amount, false, `${l.label}-${i}`))}
+      <div className="border-t border-slate-200 dark:border-slate-700 pt-1.5">
+        {row(
+          isUr ? 'آئٹم کا ٹوٹل (کوٹیشن میں محفوظ ہوتا ہے)' : 'Item total (saved to quotation)',
+          '',
+          preview.itemSubtotal,
+          true
+        )}
+      </div>
+      {preview.labourCost > 0 &&
+        row(
+          isUr ? 'فکسنگ لیبر' : 'Fixing labour',
+          preview.labourLabel ? `${preview.labourLabel} — ${preview.labourDetail}` : preview.labourDetail,
+          preview.labourCost
+        )}
+      {preview.deliveryCost > 0 &&
+        row(
+          isUr ? 'ڈیلیوری (سوزوکی، راولپنڈی / اسلام آباد)' : 'Delivery (Suzuki, Rawalpindi / Islamabad)',
+          preview.deliveryDetail,
+          preview.deliveryCost
+        )}
+      <div className="border-t border-slate-200 dark:border-slate-700 pt-1.5">
+        {row(
+          isUr ? 'بل کا مکمل ٹوٹل (لیبر + ڈیلیوری سمیت)' : 'Full bill total (incl. labour + delivery)',
+          isUr
+            ? 'آخری ڈیلیوری پورے کوٹیشن پر بنتی ہے — ایک سے زیادہ آئٹم ہوں تو ٹرپ آپس میں مل سکتے ہیں۔'
+            : 'Final delivery is worked out on the whole quotation — trips may be shared across items.',
+          preview.billTotal,
+          true
+        )}
+      </div>
+    </div>
+  );
 }
 
 export const StoneExpertBill = React.forwardRef<HTMLDivElement, BillProps>((props, ref) => {

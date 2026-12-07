@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState, useMemo, useEffect } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import { Button } from '@/components/ui/button';
 import {
@@ -110,14 +110,25 @@ function ProductCardSkeleton({ index }: { index?: number }) {
   );
 }
 
-export default function ManualOrdersPage() {
+function ManualOrdersPageInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { toast } = useToast();
   const [marbles, setMarbles] = useState<Marble[]>([]);
   const [isLoadingMarbles, setIsLoadingMarbles] = useState(true);
 
   // Active Mode inside Manual Orders: 'optimizer' | 'hub'
-  const [activeTab, setActiveTab] = useState<'optimizer' | 'hub'>('optimizer');
+  // Deep link (Sir, 2026-12-06): /dashboard/manual-orders?view=optimizer opens the
+  // optimizer directly; ?view=hub opens the order builder. The URL stays in sync.
+  const [activeTab, setActiveTab] = useState<'optimizer' | 'hub'>(() =>
+    searchParams.get('view') === 'hub' ? 'hub' : 'optimizer'
+  );
+  const goTab = (next: 'optimizer' | 'hub') => {
+    setActiveTab(next);
+    router.replace(
+      next === 'hub' ? '/dashboard/manual-orders?view=hub' : '/dashboard/manual-orders?view=optimizer'
+    );
+  };
 
   // Search & Filter for Material Browser
   const [materialSearch, setMaterialSearch] = useState('');
@@ -139,7 +150,7 @@ export default function ManualOrdersPage() {
     if (load) {
       clearChallanLoad();
       setChallanLoad(load);
-      setActiveTab('optimizer');
+      goTab('optimizer');
     }
   }, []);
 
@@ -157,7 +168,16 @@ export default function ManualOrdersPage() {
 
   // Quick Custom Line Item inputs
   const [newItemTitle, setNewItemTitle] = useState('');
-  const [newItemSize, setNewItemSize] = useState('42" × 12"');
+  // Marble-name picker under the item field: every marble from the live catalog,
+  // filtered as the user types (Sir, 2026-12-06).
+  const [showMarbleList, setShowMarbleList] = useState(false);
+  const marbleMatches = useMemo(() => {
+    const q = newItemTitle.trim().toLowerCase();
+    return q ? marbles.filter((m) => m.name.toLowerCase().includes(q)) : marbles;
+  }, [marbles, newItemTitle]);
+  // Separate Length / Width boxes (Sir, 2026-12-06) — never one combined size field.
+  const [newItemLength, setNewItemLength] = useState('42');
+  const [newItemWidth, setNewItemWidth] = useState('12');
   const [newItemQty, setNewItemQty] = useState<number>(1);
   const [newItemArea, setNewItemArea] = useState<number>(10);
   const [newItemRate, setNewItemRate] = useState<number>(380);
@@ -458,7 +478,7 @@ export default function ManualOrdersPage() {
     setCuttingLaborPKR(Math.max(0, Number(details.cuttingLaborPKR) || 0));
     setLineItems(items);
     setEditingOrder(order);
-    setActiveTab('hub');
+    goTab('hub');
     toast({
       title: 'پرانا آرڈر کھل گیا — اب یہیں بدلیں',
       description: `${order.id} · محفوظ کرتے ہی یہی آرڈر اپڈیٹ ہو گا، نیا نہیں بنے گا۔`,
@@ -522,7 +542,7 @@ export default function ManualOrdersPage() {
     });
 
     setLineItems((prev) => [...prev, ...generatedItems]);
-    setActiveTab('hub');
+    goTab('hub');
     toast({
       title: 'کٹنگ لسٹ مینوئل آرڈر میں شامل ہو گئی!',
       description: `${generatedItems.length} items added to the Manual Order sequence.`,
@@ -556,7 +576,10 @@ export default function ManualOrdersPage() {
       id: `item-${Date.now()}`,
       title: newItemTitle.trim(),
       category: 'Manual Order Item',
-      dimensionsText: newItemSize || 'Standard',
+      dimensionsText:
+        newItemLength.trim() || newItemWidth.trim()
+          ? `${newItemLength.trim() || '—'}" × ${newItemWidth.trim() || '—'}"`
+          : 'Standard',
       quantity: Math.max(1, Number(newItemQty) || 1),
       areaSqFt: area,
       ratePerSqFt: rate,
@@ -685,7 +708,7 @@ export default function ManualOrdersPage() {
           <div className="flex items-center gap-1 p-1 rounded-lg bg-muted border">
             <button
               type="button"
-              onClick={() => setActiveTab('optimizer')}
+              onClick={() => goTab('optimizer')}
               className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${
                 activeTab === 'optimizer'
                   ? 'bg-amber-500 text-slate-950 shadow-xs'
@@ -698,7 +721,7 @@ export default function ManualOrdersPage() {
 
             <button
               type="button"
-              onClick={() => setActiveTab('hub')}
+              onClick={() => goTab('hub')}
               className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${
                 activeTab === 'hub'
                   ? 'bg-primary text-primary-foreground shadow-xs'
@@ -731,6 +754,7 @@ export default function ManualOrdersPage() {
           onSendToManualOrder={handleSendCutPlanToOrder}
           initialChallanLoad={challanLoad}
           onChallanLoadApplied={() => setChallanLoad(null)}
+          onBack={() => goTab('hub')}
         />
       )}
 
@@ -754,7 +778,7 @@ export default function ManualOrdersPage() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setActiveTab('optimizer')}
+                  onClick={() => goTab('optimizer')}
                   className="gap-1.5 font-semibold border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
                 >
                   <Scissors className="h-4 w-4" />
@@ -855,21 +879,54 @@ export default function ManualOrdersPage() {
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-                  <div className="sm:col-span-4 space-y-1">
+                  <div className="sm:col-span-4 space-y-1 relative">
                     <Label className="text-[11px]">Item / Stone Name (پتھر یا کام کا نام)</Label>
                     <Input
                       placeholder="e.g., Ziarat White Stair Steps"
                       value={newItemTitle}
-                      onChange={(e) => setNewItemTitle(e.target.value)}
+                      onChange={(e) => {
+                        setNewItemTitle(e.target.value);
+                        setShowMarbleList(true);
+                      }}
+                      onFocus={() => setShowMarbleList(true)}
+                      onBlur={() => window.setTimeout(() => setShowMarbleList(false), 150)}
                       className="h-8 text-xs bg-background"
                     />
+                    {/* Marble picker — ALL marbles from the live catalog in a scrollable list (Sir, 2026-12-06). Type to filter, or scroll and pick. */}
+                    {showMarbleList && marbleMatches.length > 0 && (
+                      <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-md border bg-background shadow-lg">
+                        {marbleMatches.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setNewItemTitle(m.name);
+                              setShowMarbleList(false);
+                            }}
+                            className="block w-full px-2.5 py-1.5 text-left text-xs hover:bg-muted"
+                          >
+                            {m.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="sm:col-span-2 space-y-1">
-                    <Label className="text-[11px]">Dimensions (سائز)</Label>
+                  <div className="sm:col-span-1 space-y-1">
+                    <Label className="text-[11px]">Length (لمبائی)</Label>
                     <Input
-                      placeholder='42" × 12"'
-                      value={newItemSize}
-                      onChange={(e) => setNewItemSize(e.target.value)}
+                      placeholder='42"'
+                      value={newItemLength}
+                      onChange={(e) => setNewItemLength(e.target.value)}
+                      className="h-8 text-xs font-mono bg-background"
+                    />
+                  </div>
+                  <div className="sm:col-span-1 space-y-1">
+                    <Label className="text-[11px]">Width (چوڑائی)</Label>
+                    <Input
+                      placeholder='12"'
+                      value={newItemWidth}
+                      onChange={(e) => setNewItemWidth(e.target.value)}
                       className="h-8 text-xs font-mono bg-background"
                     />
                   </div>
@@ -938,7 +995,7 @@ export default function ManualOrdersPage() {
                           ابھی کوئی آئٹم شامل نہیں ہے۔ اوپر سے نیا آئٹم ڈالیں یا{' '}
                           <button
                             type="button"
-                            onClick={() => setActiveTab('optimizer')}
+                            onClick={() => goTab('optimizer')}
                             className="text-amber-600 dark:text-amber-400 font-bold underline"
                           >
                             Cutting Optimizer Pro
@@ -1110,7 +1167,7 @@ export default function ManualOrdersPage() {
                   <Button
                     variant="outline"
                     className="h-24 flex-col gap-2 border-2 border-amber-500/40 bg-amber-500/5 hover:border-amber-500 hover:bg-amber-500/10"
-                    onClick={() => setActiveTab('optimizer')}
+                    onClick={() => goTab('optimizer')}
                   >
                     <Scissors className="h-7 w-7 text-amber-600 dark:text-amber-400" />
                     <span className="text-xs font-bold">Cutting Optimizer</span>
@@ -1483,5 +1540,13 @@ export default function ManualOrdersPage() {
         </DialogContent>
       </Dialog>
     </main>
+  );
+}
+
+export default function ManualOrdersPage() {
+  return (
+    <Suspense fallback={null}>
+      <ManualOrdersPageInner />
+    </Suspense>
   );
 }

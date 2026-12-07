@@ -30,18 +30,6 @@ const GeminiLiveConcierge = dynamic(
   { ssr: false }
 );
 
-// Female cartoon guide (design #1, owner-approved): appears beside the
-// live assistant while a bill is being made by voice, points at each
-// button and presses it in front of the customer. Driven by window
-// events from the concierge; renders nothing when idle.
-const VoiceGuideCharacter = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import('@/components/voice-guide-character').then((m) => m.VoiceGuideCharacter)
-    ),
-  { ssr: false }
-);
-
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || '';
   const isDashboardRoute = pathname.startsWith('/dashboard');
@@ -68,7 +56,6 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
                     {!isInternalPortal && (
                       <ChunkErrorBoundary>
                         <GeminiLiveConcierge />
-                        <VoiceGuideCharacter />
                       </ChunkErrorBoundary>
                     )}
                     {/* Anonymous visit counter — fire-and-forget, never

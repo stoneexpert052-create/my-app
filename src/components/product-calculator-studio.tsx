@@ -83,7 +83,7 @@ const STUDIO_CALCULATOR_TABS: Array<{
     id: 'vanity',
     labelEn: 'Vanity',
     labelUr: 'باتھ روم وینٹی',
-    subEn: 'Basin & Lutak',
+    subEn: 'Basin & Latak',
     subUr: 'بیسن اور لٹک',
     icon: Bath,
   },

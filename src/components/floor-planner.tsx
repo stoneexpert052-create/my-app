@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { edgeProfiles, ProfileType } from './order-form';
 import { Card, CardContent } from './ui/card';
+import { quotePreview } from './stone-expert-bill';
 
 interface Room {
   id: number;
@@ -48,7 +49,7 @@ export function FloorPlanner({
   variant,
   onCancel,
 }: FloorPlannerProps) {
-  const { costs } = useCalculation();
+  const { costs, setLiveCalculation } = useCalculation();
   const [selectedVariant, setSelectedVariant] = useState(variant);
   const [rooms, setRooms] = useState<Room[]>(
     initialState?.rooms || [{ id: 1, length: '12', width: '10' }]
@@ -127,7 +128,8 @@ export function FloorPlanner({
     const variantPrice = selectedVariant.price ?? 0;
     const floorWastage = totalFloorArea * (costs.wastagePercentage / 100);
     const finalFloorSqFt = totalFloorArea + floorWastage;
-    const floorMaterialCost = finalFloorSqFt * variantPrice;
+    // Whole-PKR rounding: the total is the sum of the rounded lines.
+    const floorMaterialCost = Math.round(finalFloorSqFt * variantPrice);
 
     let skirtingRft = 0;
     let skirtingSqFt = 0;
@@ -149,10 +151,10 @@ export function FloorPlanner({
         skirtingSqFt = skirtingRft * heightInFt;
         skirtingWastage = skirtingSqFt * (costs.wastagePercentage / 100);
         finalSkirtingSqFt = skirtingSqFt + skirtingWastage;
-        skirtingMaterialCost = finalSkirtingSqFt * variantPrice;
+        skirtingMaterialCost = Math.round(finalSkirtingSqFt * variantPrice);
       }
-      
-      skirtingPolishCost = skirtingRft * profilePrice;
+
+      skirtingPolishCost = Math.round(skirtingRft * profilePrice);
     }
 
     const grandTotal = floorMaterialCost + skirtingMaterialCost + skirtingPolishCost;
@@ -178,7 +180,37 @@ export function FloorPlanner({
     };
   }, [rooms, selectedVariant.price, includeSkirting, skirtingHeight, skirtingProfile, costs.wastagePercentage]);
 
+  // Live summary (defect 15): publish the running total so the header
+  // summary shows it before Save; cleared on unmount / on save.
+  useEffect(() => {
+    setLiveCalculation({ name: `Flooring — ${marble?.name ?? ''}`.trim(), total: Math.round(calculations.grandTotal) });
+    return () => setLiveCalculation(null);
+  }, [calculations.grandTotal, marble?.name, setLiveCalculation]);
+
+  // Itemised preview (defect 9): the same shared totals the bill charges
+  // — fixing labour and delivery, on top of the saved item total. The
+  // bill shows skirting as one "material + polish" extra; same here.
+  const preview = useMemo(
+    () =>
+      quotePreview('floor', {
+        netSqFt: calculations.totalFloorArea,
+        grossSqFt: calculations.finalFloorSqFt,
+        materialCost: calculations.floorMaterialCost,
+        edgeCost: 0,
+        extras: [
+          {
+            label: 'Skirting (material + polish)',
+            amount:
+              calculations.skirtingMaterialCost + calculations.skirtingPolishCost,
+          },
+        ],
+        materialDetail: `${calculations.finalFloorSqFt.toFixed(2)} sq.ft (gross, incl. ${calculations.wastagePercentage}% wastage) @ PKR ${(selectedVariant.price ?? 0).toLocaleString()}/sq.ft`,
+      }),
+    [calculations, selectedVariant.price]
+  );
+
   const handleSave = () => {
+    setLiveCalculation(null);
     onSave({ total: calculations.grandTotal, details: { ...calculations }, variant: selectedVariant });
   };
   
@@ -397,20 +429,59 @@ export function FloorPlanner({
                         })}
                       </span>
                     </div>
+                    {/* Fixing labour + delivery, from the same shared totals
+                        as the bill (defect 9) — the item total above is what
+                        is saved; the bill adds these two lines. */}
+                    {preview.labourCost > 0 && (
+                      <div className="flex justify-between items-center text-sm pt-1">
+                        <span className="text-muted-foreground">
+                          Fixing labour — {preview.labourDetail}
+                        </span>
+                        <span className="font-semibold">
+                          PKR {preview.labourCost.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                    {preview.deliveryCost > 0 && (
+                      <div className="flex justify-between items-center text-sm pt-1">
+                        <span className="text-muted-foreground">
+                          Delivery (Suzuki, Rawalpindi / Islamabad) —{' '}
+                          {preview.deliveryDetail}
+                        </span>
+                        <span className="font-semibold">
+                          PKR {preview.deliveryCost.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                    {(preview.labourCost > 0 || preview.deliveryCost > 0) && (
+                      <div className="flex justify-between items-center text-base font-bold pt-2 border-t">
+                        <span>Full bill total (incl. labour + delivery):</span>
+                        <span className="text-primary">
+                          PKR {preview.billTotal.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
                 </div>
             </CardContent>
           </Card>
         </div>
       )}
 
-      <div className="mt-6 border-t pt-4 flex justify-end gap-2">
+      <div className="mt-6 border-t pt-4 flex flex-col items-end gap-2">
+        {calculations.grandTotal <= 0 && (
+          <p role="alert" className="text-xs font-semibold text-amber-700 dark:text-amber-400 text-right">
+            Enter the room sizes first — the total is still PKR 0.
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={onCancel}>
           Cancel
         </Button>
         <Button onClick={handleSave} disabled={calculations.grandTotal <= 0}>
           <Save className="mr-2 h-4 w-4" />
-          Save Requirement
+          Save to Quotation
         </Button>
+        </div>
       </div>
     </div>
   );

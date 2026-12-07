@@ -73,9 +73,11 @@ export function getBundledCostsConfig() {
   return costsConfig;
 }
 
-// Bumped to v8 (Batch 1 fix): the v7 saved copy holds stale seed prices
-// (e.g. Ziarat Counter 950, now 1200) — devices must drop it once.
-export const CATALOG_CACHE_VERSION = 'v8_seed_resync_ziarat';
+// Bumped to v9 (Batch 1 fix + 2026-12-07): STONETECH Heavy Duty Grout
+// Sealer (Gallon + Quart) added to the bundled fixing-materials seed, so
+// public search finds them on the offline fallback — devices must drop
+// their stale saved copy once.
+export const CATALOG_CACHE_VERSION = 'v9_seed_add_stonetech';
 
 function ensureCatalogCacheVersion(): boolean {
   if (typeof window === 'undefined') return false;

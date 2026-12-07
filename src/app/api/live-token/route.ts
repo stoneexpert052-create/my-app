@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 // App Hosting never runs, so the assistant could never connect in production.
 //
 // The GEMINI_API_KEY never leaves the server: only the token NAME
-// ("authTokens/...") is returned. The token is single-use, may only start a
+// ("auth_tokens/...") is returned. The token is single-use, may only start a
 // new session for 60 seconds, and expires after 30 minutes. No
 // LiveEphemeralParameters are baked in, so each session can use its own
 // configuration (model, voice, tools) sent from the browser at setup.

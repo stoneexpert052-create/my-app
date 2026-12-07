@@ -440,6 +440,9 @@ export default function OrderPage() {
   
   const [loadSizes, setLoadSizes] = useState<string[]>([]);
   const [newLoadSize, setNewLoadSize] = useState<string>('');
+  // Common load origins — quick picks for the Load Location field; the
+  // free-text box below still accepts any other location.
+  const LOAD_LOCATION_PRESETS = ['Showroom — I-9/3, Islamabad', 'Sargodha', 'Karachi'];
 
   useEffect(() => {
     const saved = localStorage.getItem('custom_load_sizes');
@@ -1017,6 +1020,21 @@ export default function OrderPage() {
       toast({ variant: 'destructive', title: `Failed to save order`, description: result.error });
     }
     setIsPlacingOrder(false);
+  };
+
+  // Post-order flow: site visit is booked over WhatsApp (no visit-booking
+  // screen exists in the app yet). Payment numbers are NOT in the app —
+  // Sir has not given JazzCash / EasyPaisa / bank details — so the message
+  // only asks for the visit; payment details are shared on WhatsApp after
+  // confirmation (see the "What happens next" strip below).
+  const handleBookVisit = () => {
+    const businessPhone = config.businessWhatsAppNumber;
+    if (!businessPhone) {
+      toast({ variant: 'destructive', title: 'Contact Number Missing', description: 'Admin WhatsApp number is not configured.' });
+      return;
+    }
+    const message = `*السلام علیکم!*\n\nمیں سائٹ وزٹ / پیمائش بک کروانا چاہتا ہوں۔\n\n*کوٹیشن نمبر:* ${quotationNumber}\n*نام:* ${customerInfo.name || ''}\n*فون:* ${customerInfo.phone || ''}\n*پتہ:* ${customerInfo.address || ''}\n\nبراہ کرم وزٹ کا وقت بتائیں۔ شکریہ!`;
+    window.open(`https://wa.me/${businessPhone}?text=${encodeURIComponent(message)}`, '_blank');
   };
 
   const handleShareToWhatsApp = () => {
@@ -2203,15 +2221,47 @@ export default function OrderPage() {
                         </div>
 
                       <div className="space-y-4">
-                           {requirements.map(req => (
-                              <RequirementCard 
-                                key={req.id} 
-                                req={req} 
-                                onEdit={setEditingRequirementId} 
+                           {requirements.length === 0 ? (
+                              <Card className="border-dashed print-hidden">
+                                  <CardContent className="p-6 text-center space-y-3">
+                                      <div className="mx-auto bg-muted h-14 w-14 rounded-full flex items-center justify-center">
+                                          <Calculator className="h-7 w-7 text-muted-foreground" />
+                                      </div>
+                                      <h3 className="font-bold text-lg">
+                                          {language === 'ur' ? 'ابھی کوئی آئٹم نہیں ہے' : 'No items yet'}
+                                      </h3>
+                                      <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                                          {language === 'ur'
+                                            ? 'کوٹیشن خالی ہے۔ پہلے گاہک کی تفصیل شامل کریں، پھر فارمیٹ چنیں اور نیچے سے کیلکولیٹر (کچن، سیڑھیاں، فلور، ونڈو سل) سے آئٹم شامل کریں — ٹوٹل یہیں نظر آئے گا۔'
+                                            : 'This quotation is empty. First add the customer details, then pick a format, then add an item from a calculator below (kitchen, stairs, floor, window sill) — the total will appear here.'}
+                                      </p>
+                                      <p className="text-sm font-bold">
+                                          {language === 'ur' ? 'موجودہ ٹوٹل: PKR 0' : 'Current total: PKR 0'}
+                                      </p>
+                                      <div className="flex flex-wrap justify-center gap-2 pt-1">
+                                          {!customerInfo.name && (
+                                              <Button onClick={() => setIsCustomerDialogOpen(true)}>
+                                                  <PlusCircle className="mr-2 h-4 w-4" />
+                                                  {language === 'ur' ? 'گاہک کی تفصیل شامل کریں' : 'Add Customer Details'}
+                                              </Button>
+                                          )}
+                                          <Button variant="outline" onClick={() => router.push('/products')}>
+                                              <LayoutGrid className="mr-2 h-4 w-4" />
+                                              {language === 'ur' ? 'پروڈکٹس دیکھیں' : 'Browse Products'}
+                                          </Button>
+                                      </div>
+                                  </CardContent>
+                              </Card>
+                           ) : (
+                              requirements.map(req => (
+                              <RequirementCard
+                                key={req.id}
+                                req={req}
+                                onEdit={setEditingRequirementId}
                                 onRemove={removeRequirement}
                                 onMaterialChange={setChangingMaterialId}
                               />
-                            ))}
+                            )))}
                       </div>
                       
                        <div className="space-y-4 mt-4 print-hidden">
@@ -2345,6 +2395,58 @@ export default function OrderPage() {
                                 {searchParams.get('orderId') ? `Update Order (PKR ${grandTotal.toLocaleString()})` : `Place Order (PKR ${grandTotal.toLocaleString()})`}
                             </Button>
                           )}
+
+                          {/* What happens next — the post-order flow (visit,
+                              payment, delivery) made visible and working.
+                              Payment numbers are NOT in the app yet: Sir has
+                              not given JazzCash / EasyPaisa / bank details,
+                              so payment is explained as "shared on WhatsApp
+                              after confirmation" until he provides them. */}
+                          {requirements.length > 0 && (
+                            <Card className="print-hidden">
+                              <CardHeader className="pb-2">
+                                <CardTitle className="text-base">
+                                  {language === 'ur' ? 'آرڈر کے بعد کیا ہوگا؟' : 'What happens next?'}
+                                </CardTitle>
+                              </CardHeader>
+                              <CardContent className="space-y-3 text-sm">
+                                <div className="flex items-start gap-3">
+                                  <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600 mt-0.5" />
+                                  <div>
+                                    <p className="font-semibold">{language === 'ur' ? '1۔ آرڈر دیں' : '1. Place the order'}</p>
+                                    <p className="text-muted-foreground">{language === 'ur' ? 'اوپر والے بٹن سے آرڈر مکمل کریں — کوٹیشن واٹس ایپ پر بھیجی جا سکتی ہے۔' : 'Finish the order with the button above — the quotation can also be sent on WhatsApp.'}</p>
+                                  </div>
+                                </div>
+                                <div className="flex items-start gap-3">
+                                  <Send className="h-5 w-5 shrink-0 text-primary mt-0.5" />
+                                  <div className="flex-1">
+                                    <p className="font-semibold">{language === 'ur' ? '2۔ سائٹ وزٹ اور پیمائش' : '2. Site visit & measurement'}</p>
+                                    <p className="text-muted-foreground">{language === 'ur' ? 'ہماری ٹیم سائٹ پر آ کر پیمائش کرتی ہے، پھر حتمی بل بنتا ہے۔' : 'Our team visits the site to measure, then the final bill is made.'}</p>
+                                    <Button variant="outline" size="sm" className="mt-2" onClick={handleBookVisit}>
+                                      {language === 'ur' ? 'واٹس ایپ پر وزٹ بک کریں' : 'Book a visit on WhatsApp'}
+                                    </Button>
+                                  </div>
+                                </div>
+                                <div className="flex items-start gap-3">
+                                  <Info className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
+                                  <div>
+                                    <p className="font-semibold">{language === 'ur' ? '3۔ ادائیگی' : '3. Payment'}</p>
+                                    <p className="text-muted-foreground">{language === 'ur' ? 'ادائیگی کی تفصیل (جاز کیش / ایزی پیسہ / بینک) تصدیق کے بعد واٹس ایپ پر بھیجی جائے گی۔' : 'Payment details (JazzCash / EasyPaisa / bank) are shared on WhatsApp after confirmation.'}</p>
+                                  </div>
+                                </div>
+                                <div className="flex items-start gap-3">
+                                  <Truck className="h-5 w-5 shrink-0 text-primary mt-0.5" />
+                                  <div className="flex-1">
+                                    <p className="font-semibold">{language === 'ur' ? '4۔ ڈیلیوری' : '4. Delivery'}</p>
+                                    <p className="text-muted-foreground">{language === 'ur' ? 'ایک سوزوکی ٹرپ فی 200 مربع فٹ — PKR 6,000 فی ٹرپ۔ راولپنڈی اور اسلام آباد۔' : 'One Suzuki trip per 200 sq ft — PKR 6,000 per trip. Rawalpindi & Islamabad.'}</p>
+                                    <Button variant="outline" size="sm" className="mt-2" onClick={() => router.push('/track-order')}>
+                                      {language === 'ur' ? 'میرے آرڈرز دیکھیں' : 'Track My Orders'}
+                                    </Button>
+                                  </div>
+                                </div>
+                              </CardContent>
+                            </Card>
+                          )}
                         </div>
                   </div>
               </div>
@@ -2422,18 +2524,35 @@ export default function OrderPage() {
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div className="space-y-2">
                                 <Label htmlFor="loadLocation">{language === 'ur' ? 'لوڈ لوکیشن (Load Location)' : 'Load Location'}</Label>
-                                <Input 
-                                    id="loadLocation" 
-                                    value={customerForm.loadLocation || ''} 
-                                    onChange={(e) => setCustomerForm(prev => ({...prev, loadLocation: e.target.value}))} 
+                                <div className="flex flex-wrap gap-1.5">
+                                    {LOAD_LOCATION_PRESETS.map((preset) => (
+                                        <Button
+                                            key={preset}
+                                            type="button"
+                                            variant={customerForm.loadLocation === preset ? 'default' : 'outline'}
+                                            size="sm"
+                                            className="h-7 px-2.5 text-[11px]"
+                                            onClick={() => setCustomerForm(prev => ({...prev, loadLocation: preset}))}
+                                        >
+                                            {preset}
+                                        </Button>
+                                    ))}
+                                </div>
+                                <Input
+                                    id="loadLocation"
+                                    value={customerForm.loadLocation || ''}
+                                    onChange={(e) => setCustomerForm(prev => ({...prev, loadLocation: e.target.value}))}
                                     placeholder="e.g. Sargodha Factory"
                                     className="h-12"
                                 />
+                                <p className="text-xs text-muted-foreground">
+                                    {language === 'ur' ? 'وہ جگہ جہاں سے لوڈ اٹھانا ہے — اوپر سے چنیں یا خود لکھیں۔' : 'Where the load is picked up from — tap a preset above or type it.'}
+                                </p>
                             </div>
                             <div className="space-y-2">
                                 <Label htmlFor="loadSize">{language === 'ur' ? 'لوڈ سائز (Load Size)' : 'Load Size'}</Label>
-                                <Select 
-                                    value={customerForm.loadSize || ''} 
+                                <Select
+                                    value={customerForm.loadSize || ''}
                                     onValueChange={(val) => setCustomerForm(prev => ({...prev, loadSize: val}))}
                                 >
                                     <SelectTrigger className="h-12 w-full text-foreground">
@@ -2445,7 +2564,23 @@ export default function OrderPage() {
                                         ))}
                                     </SelectContent>
                                 </Select>
+                                <p className="text-xs text-muted-foreground">
+                                    {language === 'ur' ? 'سلیب کا فارمیٹ — کاؤنٹر انچ میں ہیں (مثلاً 24 انچ کاؤنٹر)۔' : 'Slab format for this load — counters are in inches (e.g. 24-inch counter).'}
+                                </p>
                             </div>
+                        </div>
+
+                        {/* Delivery rule — the same rule the bill charges by
+                            (one Suzuki trip per 200 sq ft, PKR 6,000/trip,
+                            Rawalpindi & Islamabad — see costs.json). */}
+                        <div className="flex items-start gap-2.5 rounded-lg border bg-muted/40 p-3.5 text-sm">
+                            <Truck className="h-5 w-5 shrink-0 text-primary mt-0.5" />
+                            <p className="text-muted-foreground">
+                                <span className="font-semibold text-foreground">{language === 'ur' ? 'ڈیلیوری: ' : 'Delivery: '}</span>
+                                {language === 'ur'
+                                  ? 'ایک سوزوکی ٹرپ فی 200 مربع فٹ — PKR 6,000 فی ٹرپ (راولپنڈی / اسلام آباد)۔ بل میں یہ کل رقبے کے حساب سے خود شامل ہو جاتی ہے۔'
+                                  : 'One Suzuki trip per 200 sq ft — PKR 6,000 per trip (Rawalpindi & Islamabad). The bill adds it automatically by total area.'}
+                            </p>
                         </div>
 
                         {/* Row to add a custom size to the dropdown */}
@@ -2482,7 +2617,7 @@ export default function OrderPage() {
                     </div>
                 </ScrollArea>
                 <DialogFooter className="p-6 pt-2">
-                    <Button onClick={handleSaveCustomer} className="w-full h-12 text-lg">Save Details</Button>
+                    <Button onClick={handleSaveCustomer} className="w-full h-12 text-lg">Save Customer Details</Button>
                 </DialogFooter>
             </DialogContent>
         </Dialog>
@@ -2509,11 +2644,19 @@ export default function OrderPage() {
                         <Button variant="outline" className="w-full h-12" onClick={() => router.push('/track-order')}>
                             Go to My Orders
                         </Button>
+                        <Button variant="outline" className="w-full h-12" onClick={handleBookVisit}>
+                            <Send className="mr-2 h-4 w-4" />
+                            {language === 'ur' ? 'واٹس ایپ پر وزٹ بک کریں' : 'Book a site visit on WhatsApp'}
+                        </Button>
                         {isAdmin && (
                             <Button variant="secondary" className="w-full h-12" onClick={() => router.push('/dashboard/manual-orders')}>
                                 <ArrowRight className="mr-2" /> Back to Manual Orders
                             </Button>
                         )}
+                        <div className="rounded-lg border bg-muted/40 p-4 text-sm space-y-2">
+                            <p className="font-bold">{language === 'ur' ? 'آگے کیا ہوگا؟' : 'What happens next?'}</p>
+                            <p className="text-muted-foreground">{language === 'ur' ? '1۔ ہماری ٹیم سائٹ وزٹ اور پیمائش کرے گی۔ 2۔ ادائیگی کی تفصیل (جاز کیش / ایزی پیسہ / بینک) تصدیق کے بعد واٹس ایپ پر بھیجی جائے گی۔ 3۔ ڈیلیوری: ایک سوزوکی ٹرپ فی 200 مربع فٹ — PKR 6,000 فی ٹرپ (راولپنڈی / اسلام آباد)۔' : '1. Our team will visit the site and measure. 2. Payment details (JazzCash / EasyPaisa / bank) are shared on WhatsApp after confirmation. 3. Delivery: one Suzuki trip per 200 sq ft — PKR 6,000 per trip (Rawalpindi / Islamabad).'}</p>
+                        </div>
                     </div>
                 </ScrollArea>
                 <DialogFooter className="p-6 pt-2">

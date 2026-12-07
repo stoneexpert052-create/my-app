@@ -124,7 +124,9 @@ const Edge: React.FC<{
   length: number;
   isPrintMode?: boolean;
   unit?: 'inches' | 'feet' | 'cm' | 'mm';
-}> = ({ x1, y1, x2, y2, id, isSelected, onToggle, disabled, length, isPrintMode, unit }) => {
+  /** Short name shown with the length when polished, e.g. "Front" / "Back". */
+  label?: string;
+}> = ({ x1, y1, x2, y2, id, isSelected, onToggle, disabled, length, isPrintMode, unit, label }) => {
   const isVertical = x1 === x2;
   const offset = 4;
   
@@ -178,7 +180,7 @@ const Edge: React.FC<{
             dominantBaseline="middle"
             transform={isVertical ? `rotate(-90 ${x1 + (x1 > 0 ? offset + 12 : -offset - 12)},${(y1 + y2) / 2})` : ""}
           >
-            {length.toFixed(1)}{getUnitSymbol(unit)}
+            {length.toFixed(1)}{getUnitSymbol(unit)}{label ? ` · ${label}` : ''}
           </text>
         </>
       )}
@@ -279,20 +281,25 @@ export function KitchenLayout({
                   onClick={(e) => { e.stopPropagation(); if (setActiveCutout) setActiveCutout(c); }}
               />
               <g className="pointer-events-none">
-                <text 
-                  x={rectX + rectW/2} y={rectY + rectH/2 - 4} 
-                  fontSize="7" fontWeight="bold" fill="#0066cc" 
+                <text
+                  x={rectX + rectW/2} y={rectY + rectH/2 - (rectW >= 60 ? 4 : 0)}
+                  fontSize="7" fontWeight="bold" fill="#0066cc"
                   textAnchor="middle" dominantBaseline="middle"
                 >
-                  {c.type.toUpperCase()}: {c.width}{getUnitSymbol(unit)} x {c.depth}{getUnitSymbol(unit)}
+                  {c.type.toUpperCase()} {c.width}{getUnitSymbol(unit)}×{c.depth}{getUnitSymbol(unit)}
                 </text>
-                <text 
-                  x={rectX + rectW/2} y={rectY + rectH/2 + 5} 
-                  fontSize="6.5" fontWeight="extrabold" fill="#d97706" 
-                  textAnchor="middle" dominantBaseline="middle"
-                >
-                  Pos: {c.x.toFixed(1)}{getUnitSymbol(unit)}
-                </text>
+                {/* The position line only fits in a wide cut-out; in a narrow
+                    one it ran over the piece label and dimension lines and
+                    the labels looked jumbled (audit defect 13). */}
+                {rectW >= 60 && (
+                  <text
+                    x={rectX + rectW/2} y={rectY + rectH/2 + 5}
+                    fontSize="6.5" fontWeight="extrabold" fill="#d97706"
+                    textAnchor="middle" dominantBaseline="middle"
+                  >
+                    Pos: {c.x.toFixed(1)}{getUnitSymbol(unit)}
+                  </text>
+                )}
               </g>
 
               {isDimensioningMode && (
@@ -395,19 +402,26 @@ export function KitchenLayout({
         })}
         {edges}
         {dims}
-        <text 
-          x={labelX} 
-          y={labelY} 
-          fontSize="9.5" 
-          fontWeight="bold" 
-          textAnchor="middle" 
-          dominantBaseline="middle" 
+        {/* The piece size is drawn at the centre — exactly where a sink /
+            stove cut-out sits — so with a cut-out it printed over the
+            cut-out's own labels and the two looked jumbled (defect 13).
+            With a cut-out present the size stays visible in the bottom
+            bar's Length × Width boxes, so the diagram label is hidden. */}
+        {!(pData.cutouts || []).length && (
+        <text
+          x={labelX}
+          y={labelY}
+          fontSize="9.5"
+          fontWeight="bold"
+          textAnchor="middle"
+          dominantBaseline="middle"
           transform={isVerticalPiece ? `rotate(-90 ${labelX} ${labelY})` : undefined}
           fill={isSelectedPiece ? '#b45309' : '#0f172a'}
           className="pointer-events-none opacity-65"
         >
           {pData.length}{getUnitSymbol(unit)} × {pData.width}{getUnitSymbol(unit)}
         </text>
+        )}
       </g>
     );
   };
@@ -418,9 +432,10 @@ export function KitchenLayout({
 
     if (layout === 'straight') {
         const edges = [
-            <Edge key="t_f" id="top_front" x1={0} y1={tW} x2={tL} y2={tW} isSelected={!!selectedEdges['top_front']} onToggle={onEdgeToggle} length={tL} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="t_l" id="top_left" x1={0} y1={0} x2={0} y2={tW} isSelected={!!selectedEdges['top_left']} onToggle={onEdgeToggle} length={tW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="t_r" id="top_right" x1={tL} y1={0} x2={tL} y2={tW} isSelected={!!selectedEdges['top_right']} onToggle={onEdgeToggle} length={tW} isPrintMode={isPrintMode} unit={unit} />,
+            <Edge key="t_f" id="top_front" x1={0} y1={tW} x2={tL} y2={tW} isSelected={!!selectedEdges['top_front']} onToggle={onEdgeToggle} length={tL} isPrintMode={isPrintMode} unit={unit} label="Front" />,
+            <Edge key="t_b" id="top_back" x1={0} y1={0} x2={tL} y2={0} isSelected={!!selectedEdges['top_back']} onToggle={onEdgeToggle} length={tL} isPrintMode={isPrintMode} unit={unit} label="Back" />,
+            <Edge key="t_l" id="top_left" x1={0} y1={0} x2={0} y2={tW} isSelected={!!selectedEdges['top_left']} onToggle={onEdgeToggle} length={tW} isPrintMode={isPrintMode} unit={unit} label="Left" />,
+            <Edge key="t_r" id="top_right" x1={tL} y1={0} x2={tL} y2={tW} isSelected={!!selectedEdges['top_right']} onToggle={onEdgeToggle} length={tW} isPrintMode={isPrintMode} unit={unit} label="Right" />,
         ];
         const dims = isDimensioningMode ? [
           <DimensionLine key="dim_t_l" idKey="dim_t_l" x1={0} y1={0} x2={tL} y2={0} text={top.length} offset={25} unit={unit} />,
@@ -430,13 +445,14 @@ export function KitchenLayout({
         bbox = { x1: -46, y1: -46, x2: tL + 46, y2: tW + 46 };
     } else if (layout === 'l-shape-right') {
         const tEdges = [
-            <Edge key="t_f" id="top_front" x1={0} y1={tW} x2={tL-rW} y2={tW} isSelected={!!selectedEdges['top_front']} onToggle={onEdgeToggle} length={tL-rW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="t_l" id="top_left" x1={0} y1={0} x2={0} y2={tW} isSelected={!!selectedEdges['top_left']} onToggle={onEdgeToggle} length={tW} isPrintMode={isPrintMode} unit={unit} />,
+            <Edge key="t_f" id="top_front" x1={0} y1={tW} x2={tL-rW} y2={tW} isSelected={!!selectedEdges['top_front']} onToggle={onEdgeToggle} length={tL-rW} isPrintMode={isPrintMode} unit={unit} label="Front" />,
+            <Edge key="t_b" id="top_back" x1={0} y1={0} x2={tL} y2={0} isSelected={!!selectedEdges['top_back']} onToggle={onEdgeToggle} length={tL} isPrintMode={isPrintMode} unit={unit} label="Back" />,
+            <Edge key="t_l" id="top_left" x1={0} y1={0} x2={0} y2={tW} isSelected={!!selectedEdges['top_left']} onToggle={onEdgeToggle} length={tW} isPrintMode={isPrintMode} unit={unit} label="Left" />,
         ];
         const rEdges = [
-            <Edge key="r_f" id="right_front" x1={0} y1={0} x2={0} y2={rL-tW} isSelected={!!selectedEdges['right_front']} onToggle={onEdgeToggle} length={rL-tW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="r_e" id="right_end" x1={0} y1={rL-tW} x2={rW} y2={rL-tW} isSelected={!!selectedEdges['right_end']} onToggle={onEdgeToggle} length={rW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="r_r" id="right_right" x1={rW} y1={-tW} x2={rW} y2={rL-tW} isSelected={!!selectedEdges['right_right']} onToggle={onEdgeToggle} length={rL} isPrintMode={isPrintMode} unit={unit} />,
+            <Edge key="r_f" id="right_front" x1={0} y1={0} x2={0} y2={rL-tW} isSelected={!!selectedEdges['right_front']} onToggle={onEdgeToggle} length={rL-tW} isPrintMode={isPrintMode} unit={unit} label="Front" />,
+            <Edge key="r_e" id="right_end" x1={0} y1={rL-tW} x2={rW} y2={rL-tW} isSelected={!!selectedEdges['right_end']} onToggle={onEdgeToggle} length={rW} isPrintMode={isPrintMode} unit={unit} label="End" />,
+            <Edge key="r_r" id="right_right" x1={rW} y1={-tW} x2={rW} y2={rL-tW} isSelected={!!selectedEdges['right_right']} onToggle={onEdgeToggle} length={rL} isPrintMode={isPrintMode} unit={unit} label="Outer" />,
         ];
         const tDims = isDimensioningMode ? [
           <DimensionLine key="dim_t_l" idKey="dim_t_l" x1={0} y1={0} x2={tL} y2={0} text={top.length} offset={25} unit={unit} />,
@@ -452,13 +468,14 @@ export function KitchenLayout({
         bbox = { x1: -46, y1: -46, x2: tL + 54, y2: Math.max(tW, rL) + 52 };
     } else if (layout === 'l-shape-left') {
         const tEdges = [
-            <Edge key="t_f" id="top_front" x1={lW} y1={tW} x2={tL} y2={tW} isSelected={!!selectedEdges['top_front']} onToggle={onEdgeToggle} length={tL-lW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="t_r" id="top_right" x1={tL} y1={0} x2={tL} y2={tW} isSelected={!!selectedEdges['top_right']} onToggle={onEdgeToggle} length={tW} isPrintMode={isPrintMode} unit={unit} />,
+            <Edge key="t_f" id="top_front" x1={lW} y1={tW} x2={tL} y2={tW} isSelected={!!selectedEdges['top_front']} onToggle={onEdgeToggle} length={tL-lW} isPrintMode={isPrintMode} unit={unit} label="Front" />,
+            <Edge key="t_b" id="top_back" x1={0} y1={0} x2={tL} y2={0} isSelected={!!selectedEdges['top_back']} onToggle={onEdgeToggle} length={tL} isPrintMode={isPrintMode} unit={unit} label="Back" />,
+            <Edge key="t_r" id="top_right" x1={tL} y1={0} x2={tL} y2={tW} isSelected={!!selectedEdges['top_right']} onToggle={onEdgeToggle} length={tW} isPrintMode={isPrintMode} unit={unit} label="Right" />,
         ];
         const lEdges = [
-            <Edge key="l_f" id="left_front" x1={lW} y1={0} x2={lW} y2={lL-tW} isSelected={!!selectedEdges['left_front']} onToggle={onEdgeToggle} length={lL-tW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="l_e" id="left_end" x1={0} y1={lL-tW} x2={lW} y2={lL-tW} isSelected={!!selectedEdges['left_end']} onToggle={onEdgeToggle} length={lW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="l_l" id="left_left" x1={0} y1={-tW} x2={0} y2={lL-tW} isSelected={!!selectedEdges['left_left']} onToggle={onEdgeToggle} length={lL} isPrintMode={isPrintMode} unit={unit} />,
+            <Edge key="l_f" id="left_front" x1={lW} y1={0} x2={lW} y2={lL-tW} isSelected={!!selectedEdges['left_front']} onToggle={onEdgeToggle} length={lL-tW} isPrintMode={isPrintMode} unit={unit} label="Front" />,
+            <Edge key="l_e" id="left_end" x1={0} y1={lL-tW} x2={lW} y2={lL-tW} isSelected={!!selectedEdges['left_end']} onToggle={onEdgeToggle} length={lW} isPrintMode={isPrintMode} unit={unit} label="End" />,
+            <Edge key="l_l" id="left_left" x1={0} y1={-tW} x2={0} y2={lL-tW} isSelected={!!selectedEdges['left_left']} onToggle={onEdgeToggle} length={lL} isPrintMode={isPrintMode} unit={unit} label="Outer" />,
         ];
         const tDims = isDimensioningMode ? [
           <DimensionLine key="dim_t_l" idKey="dim_t_l" x1={0} y1={0} x2={tL} y2={0} text={top.length} offset={25} unit={unit} />,
@@ -474,17 +491,18 @@ export function KitchenLayout({
         bbox = { x1: -54, y1: -46, x2: tL + 48, y2: Math.max(tW, lL) + 52 };
     } else if (layout === 'u-shape') {
         const tEdges = [
-            <Edge key="t_f" id="top_front" x1={lW} y1={tW} x2={tL-rW} y2={tW} isSelected={!!selectedEdges['top_front']} onToggle={onEdgeToggle} length={tL-lW-rW} isPrintMode={isPrintMode} unit={unit} />,
+            <Edge key="t_f" id="top_front" x1={lW} y1={tW} x2={tL-rW} y2={tW} isSelected={!!selectedEdges['top_front']} onToggle={onEdgeToggle} length={tL-lW-rW} isPrintMode={isPrintMode} unit={unit} label="Front" />,
+            <Edge key="t_b" id="top_back" x1={0} y1={0} x2={tL} y2={0} isSelected={!!selectedEdges['top_back']} onToggle={onEdgeToggle} length={tL} isPrintMode={isPrintMode} unit={unit} label="Back" />,
         ];
         const lEdges = [
-            <Edge key="l_f" id="left_front" x1={lW} y1={0} x2={lW} y2={lL-tW} isSelected={!!selectedEdges['left_front']} onToggle={onEdgeToggle} length={lL-tW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="l_e" id="left_end" x1={0} y1={lL-tW} x2={lW} y2={lL-tW} isSelected={!!selectedEdges['left_end']} onToggle={onEdgeToggle} length={lW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="l_l" id="left_left" x1={0} y1={-tW} x2={0} y2={lL-tW} isSelected={!!selectedEdges['left_left']} onToggle={onEdgeToggle} length={lL} isPrintMode={isPrintMode} unit={unit} />,
+            <Edge key="l_f" id="left_front" x1={lW} y1={0} x2={lW} y2={lL-tW} isSelected={!!selectedEdges['left_front']} onToggle={onEdgeToggle} length={lL-tW} isPrintMode={isPrintMode} unit={unit} label="Front" />,
+            <Edge key="l_e" id="left_end" x1={0} y1={lL-tW} x2={lW} y2={lL-tW} isSelected={!!selectedEdges['left_end']} onToggle={onEdgeToggle} length={lW} isPrintMode={isPrintMode} unit={unit} label="End" />,
+            <Edge key="l_l" id="left_left" x1={0} y1={-tW} x2={0} y2={lL-tW} isSelected={!!selectedEdges['left_left']} onToggle={onEdgeToggle} length={lL} isPrintMode={isPrintMode} unit={unit} label="Outer" />,
         ];
         const rEdges = [
-            <Edge key="r_f" id="right_front" x1={0} y1={0} x2={0} y2={rL-tW} isSelected={!!selectedEdges['right_front']} onToggle={onEdgeToggle} length={rL-tW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="r_e" id="right_end" x1={0} y1={rL-tW} x2={rW} y2={rL-tW} isSelected={!!selectedEdges['right_end']} onToggle={onEdgeToggle} length={rW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key="r_r" id="right_right" x1={rW} y1={-tW} x2={rW} y2={rL-tW} isSelected={!!selectedEdges['right_right']} onToggle={onEdgeToggle} length={rL} isPrintMode={isPrintMode} unit={unit} />,
+            <Edge key="r_f" id="right_front" x1={0} y1={0} x2={0} y2={rL-tW} isSelected={!!selectedEdges['right_front']} onToggle={onEdgeToggle} length={rL-tW} isPrintMode={isPrintMode} unit={unit} label="Front" />,
+            <Edge key="r_e" id="right_end" x1={0} y1={rL-tW} x2={rW} y2={rL-tW} isSelected={!!selectedEdges['right_end']} onToggle={onEdgeToggle} length={rW} isPrintMode={isPrintMode} unit={unit} label="End" />,
+            <Edge key="r_r" id="right_right" x1={rW} y1={-tW} x2={rW} y2={rL-tW} isSelected={!!selectedEdges['right_right']} onToggle={onEdgeToggle} length={rL} isPrintMode={isPrintMode} unit={unit} label="Outer" />,
         ];
 
         const tDims = isDimensioningMode ? [
@@ -510,10 +528,10 @@ export function KitchenLayout({
         const iW = parseFloat(isl.width) || 0;
         const yOff = bbox.y2 + 24;
         const iEdges = [
-            <Edge key={`isl-${i}-t`} id={`island_${isl.id}_top`} x1={0} y1={0} x2={iL} y2={0} isSelected={!!selectedEdges[`island_${isl.id}_top`]} onToggle={onEdgeToggle} length={iL} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key={`isl-${i}-b`} id={`island_${isl.id}_bottom`} x1={0} y1={iW} x2={iL} y2={iW} isSelected={!!selectedEdges[`island_${isl.id}_bottom`]} onToggle={onEdgeToggle} length={iL} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key={`isl-${i}-l`} id={`island_${isl.id}_left`} x1={0} y1={0} x2={0} y2={iW} isSelected={!!selectedEdges[`island_${isl.id}_left`]} onToggle={onEdgeToggle} length={iW} isPrintMode={isPrintMode} unit={unit} />,
-            <Edge key={`isl-${i}-r`} id={`island_${isl.id}_right`} x1={iL} y1={0} x2={iL} y2={iW} isSelected={!!selectedEdges[`island_${isl.id}_right`]} onToggle={onEdgeToggle} length={iW} isPrintMode={isPrintMode} unit={unit} />,
+            <Edge key={`isl-${i}-t`} id={`island_${isl.id}_top`} x1={0} y1={0} x2={iL} y2={0} isSelected={!!selectedEdges[`island_${isl.id}_top`]} onToggle={onEdgeToggle} length={iL} isPrintMode={isPrintMode} unit={unit} label="Top" />,
+            <Edge key={`isl-${i}-b`} id={`island_${isl.id}_bottom`} x1={0} y1={iW} x2={iL} y2={iW} isSelected={!!selectedEdges[`island_${isl.id}_bottom`]} onToggle={onEdgeToggle} length={iL} isPrintMode={isPrintMode} unit={unit} label="Bottom" />,
+            <Edge key={`isl-${i}-l`} id={`island_${isl.id}_left`} x1={0} y1={0} x2={0} y2={iW} isSelected={!!selectedEdges[`island_${isl.id}_left`]} onToggle={onEdgeToggle} length={iW} isPrintMode={isPrintMode} unit={unit} label="Left" />,
+            <Edge key={`isl-${i}-r`} id={`island_${isl.id}_right`} x1={iL} y1={0} x2={iL} y2={iW} isSelected={!!selectedEdges[`island_${isl.id}_right`]} onToggle={onEdgeToggle} length={iW} isPrintMode={isPrintMode} unit={unit} label="Right" />,
         ];
         const iDims = isDimensioningMode ? [
           <DimensionLine key={`dim_isl_${i}_l`} idKey={`dim_isl_${i}_l`} x1={0} y1={0} x2={iL} y2={0} text={isl.length} offset={18} unit={unit} />,

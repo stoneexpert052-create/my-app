@@ -58,7 +58,8 @@ import { useLanguage } from '@/context/language-context';
 import { useCalculation } from '@/context/calculation-context';
 import { cn } from '@/lib/utils';
 import { getSlabWidthInches } from '@/lib/slab-width';
-import { SlabWidthWarning } from '@/components/slab-width-warning';
+import { SlabWidthWarning, isSlabWidthExceeded } from '@/components/slab-width-warning';
+import { QuoteBreakdown, quotePreview } from './stone-expert-bill';
 
 interface StairDesignerProps {
   marble: Marble;
@@ -292,7 +293,7 @@ export function StairDesigner({
   initialState,
   onCancel,
 }: StairDesignerProps) {
-  const { costs } = useCalculation();
+  const { costs, setLiveCalculation } = useCalculation();
   const { language } = useLanguage();
   const isUr = language === 'ur';
 
@@ -578,6 +579,7 @@ export function StairDesigner({
     let latakAreaIn = 0;
     let winder23AreaIn = 0;
     let chowkiFlatAreaIn = 0;
+    let skirtingAreaIn = 0;
     let totalProfiledIn = 0;
     let totalLatakLenIn = 0;
     let totalStepsCount = 0;
@@ -631,14 +633,15 @@ export function StairDesigner({
           }
         }
 
-        // Skirting
+        // Skirting (6" high strip along the steps) — its own area line
+        // (defect 25), not folded into the risers.
         if (seg.riser.hasSkirting) {
           const skLen = seg.riser.skirtingLength
             ? toInches(seg.riser.skirtingLength, selectedUnit)
             : wid;
           if (skLen > 0 && qty > 0) {
             const sides = seg.riser.skirtingType === 'two-sided' ? 2 : 1;
-            riserAreaIn += skLen * 6 * sides * qty;
+            skirtingAreaIn += skLen * 6 * sides * qty;
           }
         }
       } else {
@@ -718,13 +721,16 @@ export function StairDesigner({
     const riserSqFt = riserAreaIn / 144;
     const latakSqFt = latakAreaIn / 144;
     const winderSqFt = winder23AreaIn / 144;
+    const skirtingSqFt = skirtingAreaIn / 144;
 
-    const totalSqFt = regularSqFt + riserSqFt + latakSqFt + winderSqFt;
+    const totalSqFt = regularSqFt + riserSqFt + latakSqFt + winderSqFt + skirtingSqFt;
     const wastagePct = (costs.wastagePercentage || 15) / 100;
-    const wastage = (regularSqFt + riserSqFt + latakSqFt) * wastagePct + winderSqFt * 0.3;
+    const wastage =
+      (regularSqFt + riserSqFt + latakSqFt + skirtingSqFt) * wastagePct + winderSqFt * 0.3;
     const finalSqFt = totalSqFt + wastage;
 
-    const marbleTotal = finalSqFt * (variant.price ?? 0);
+    // Whole-PKR rounding: the total is the sum of the rounded lines.
+    const marbleTotal = Math.round(finalSqFt * (variant.price ?? 0));
 
     const profileRft = totalProfiledIn / 12;
     const profileObj = edgeProfiles[globalProfileType];
@@ -732,7 +738,7 @@ export function StairDesigner({
       costs.edgeProfilePrices[globalProfileType as keyof typeof costs.edgeProfilePrices] ??
       profileObj?.price ??
       0;
-    const edgeCost = profileRft * profilePrice;
+    const edgeCost = Math.round(profileRft * profilePrice);
 
     const latakRft = totalLatakLenIn / 12;
     const jointObj = edgeProfiles[jointType];
@@ -740,18 +746,23 @@ export function StairDesigner({
       costs.edgeProfilePrices[jointType as keyof typeof costs.edgeProfilePrices] ??
       jointObj?.price ??
       0;
-    const latakJointCost = latakRft * jointPrice;
+    const latakJointCost = Math.round(latakRft * jointPrice);
 
     const grandTotal = marbleTotal + edgeCost + latakJointCost;
 
     return {
       totalSqFt,
+      // Area breakdown (defect 25) — each part shown separately.
+      regularSqFt,
+      riserSqFt,
+      latakSqFt,
+      winderSqFt,
+      skirtingSqFt,
       wastage,
       finalSqFt,
       marbleTotal,
       profileRft,
       edgeCost,
-      latakSqFt,
       latakRft,
       latakJointCost,
       grandTotal,
@@ -766,7 +777,58 @@ export function StairDesigner({
     costs,
   ]);
 
+  // Live summary (defect 15): publish the running total so the header
+  // summary shows it before Save; cleared on unmount / on save.
+  useEffect(() => {
+    setLiveCalculation({ name: `Stairs — ${marble?.name ?? ''}`.trim(), total: Math.round(calculations.grandTotal) });
+    return () => setLiveCalculation(null);
+  }, [calculations.grandTotal, marble?.name, setLiveCalculation]);
+
+  // Itemised preview (defects 9 + 25): the same shared totals the bill
+  // charges. Edge profiling + latak jointing are one edge line, as on
+  // the bill; the area working shows tread / riser / latak / winder /
+  // skirting separately.
+  const preview = useMemo(
+    () =>
+      quotePreview('stairs', {
+        netSqFt: calculations.totalSqFt,
+        grossSqFt: calculations.finalSqFt,
+        materialCost: calculations.marbleTotal,
+        edgeCost: calculations.edgeCost + calculations.latakJointCost,
+        extras: [],
+        materialDetail: `${calculations.finalSqFt.toFixed(2)} sq.ft (gross, incl. wastage) @ PKR ${(variant.price ?? 0).toLocaleString()}/sq.ft`,
+        edgeDetail: `${calculations.profileRft.toFixed(2)} RFT ${edgeProfiles[globalProfileType]?.name || ''} + latak ${calculations.latakRft.toFixed(2)} RFT ${edgeProfiles[jointType]?.name || ''}`,
+      }),
+    [calculations, globalProfileType, jointType, variant.price]
+  );
+
+  const areaWorking = useMemo(
+    () => (
+      <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
+        {isUr ? 'رقبہ: ' : 'Area: '}
+        {isUr ? 'ٹریڈ' : 'Treads'} {calculations.regularSqFt.toFixed(2)}
+        {' + '}
+        {isUr ? 'رائزر' : 'Risers'} {calculations.riserSqFt.toFixed(2)}
+        {' + '}
+        {isUr ? 'لٹک' : 'Latak'} {calculations.latakSqFt.toFixed(2)}
+        {' + '}
+        {isUr ? 'چوکی / ونڈر' : 'Chowki / winders'} {calculations.winderSqFt.toFixed(2)}
+        {' + '}
+        {isUr ? 'اسکرٹنگ' : 'Skirting'} {calculations.skirtingSqFt.toFixed(2)}
+        {' = '}
+        <strong>{calculations.totalSqFt.toFixed(2)} sq.ft</strong>
+        {' + '}
+        {(costs.wastagePercentage || 15)}% {isUr ? 'ویسٹیج' : 'wastage'}
+        {` (${isUr ? 'ونڈر 30%' : 'winders 30%'})`} {calculations.wastage.toFixed(2)}
+        {' = '}
+        <strong>{calculations.finalSqFt.toFixed(2)} sq.ft</strong>
+      </p>
+    ),
+    [calculations, costs.wastagePercentage, isUr]
+  );
+
   const handleSave = () => {
+    setLiveCalculation(null);
     // Map segments back into dimensionRows + winders for 100% print/quotation compatibility
     const dimensionRows: DimensionRow[] = [];
     const winders: Winder[] = [];
@@ -2409,11 +2471,29 @@ export function StairDesigner({
               type="button"
               size="sm"
               onClick={handleSave}
-              disabled={calculations.grandTotal <= 0}
+              disabled={
+                calculations.grandTotal <= 0 ||
+                (activeSegment?.kind === 'steps'
+                  ? isSlabWidthExceeded(
+                      toInches(activeSegment.width, selectedUnit),
+                      getSlabWidthInches(variant).slabWidthIn
+                    )
+                  : false)
+              }
+              data-slab-width-warning={
+                activeSegment?.kind === 'steps'
+                  ? String(
+                      isSlabWidthExceeded(
+                        toInches(activeSegment.width, selectedUnit),
+                        getSlabWidthInches(variant).slabWidthIn
+                      )
+                    )
+                  : 'false'
+              }
               className="h-8 px-3 text-xs font-extrabold gap-1.5 whitespace-nowrap shrink-0"
             >
               <Save className="h-3.5 w-3.5" />
-              <span>{isUr ? 'محفوظ کریں' : 'Save'}</span>
+              <span>{isUr ? 'کوٹیشن میں محفوظ کریں' : 'Save to Quotation'}</span>
             </Button>
           </div>
         </div>
@@ -2429,6 +2509,13 @@ export function StairDesigner({
               enteredWidthIn={toInches(activeSegment.width, selectedUnit)}
               {...getSlabWidthInches(variant)}
             />
+          </div>
+        )}
+
+        {/* Itemised price breakdown (defects 9 + 25). */}
+        {calculations.grandTotal > 0 && (
+          <div className="px-2.5 pb-2.5">
+            <QuoteBreakdown preview={preview} isUr={isUr} areaWorking={areaWorking} />
           </div>
         )}
       </div>

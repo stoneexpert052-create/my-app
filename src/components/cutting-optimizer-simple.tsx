@@ -1,11 +1,14 @@
 'use client';
 
 /**
- * Cutting Optimizer — ROUND 5 DESIGN RESTORED (2026-12-06, Sir's order).
+ * Cutting Optimizer — VIP WORKSPACE (2026-12-06, Sir's order).
  *
- * Back to the design from where today's changes started (commit 3984ab3):
- * a single-column stacked flow, light background, NO 3-column workspace,
- * NO black AutoCAD screen. From top to bottom:
+ * Morning order kept on the phone (stock on top, job buttons, diagram,
+ * bill below; marble-photo view default, NO black screen). On desktop it
+ * is the 3-column VIP workspace: left = block & slab stock, center =
+ * locked canvas, right = measurements & bill. On a phone the three
+ * panels stack in that same order and nothing runs off the screen.
+ * From top to bottom:
  *   1. Title bar — plain title + Blade Kerf / Edge Trim + Photo / AutoCAD
  *      view toggle. AutoCAD mode is now a CLEAN LIGHT blueprint (white
  *      background, dark lines) — the black screen is gone.
@@ -133,6 +136,9 @@ interface SimpleOptimizerProps {
   initialChallanLoad?: ChallanLoad | null;
   /** Called after the challan load is applied, so the parent can clear it. */
   onChallanLoadApplied?: () => void;
+  /** Way back: shown as a clear "واپس — مینوئل آرڈر" button at the top and
+      bottom of the optimizer, so the user never gets stuck inside it. */
+  onBack?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -154,7 +160,7 @@ const DEFAULT_LOTS: SimpleStockLot[] = [
     lengthIn: 110,
     quantity: 12,
     ratePerSqFt: 480,
-    imageUrl: '/images/ziarat_white_slab.png',
+    imageUrl: '/images/snow-white-1761489249888.jpeg',
   },
   {
     id: 'stock-default-bg-208',
@@ -166,7 +172,7 @@ const DEFAULT_LOTS: SimpleStockLot[] = [
     lengthIn: 106,
     quantity: 8,
     ratePerSqFt: 650,
-    imageUrl: '/images/black_gold_slab.png',
+    imageUrl: '/images/black-and-gold-1761065357151.jpg',
   },
   {
     id: 'stock-default-offcut-1',
@@ -178,7 +184,7 @@ const DEFAULT_LOTS: SimpleStockLot[] = [
     lengthIn: 62,
     quantity: 2,
     ratePerSqFt: 350,
-    imageUrl: '/images/ziarat_white_slab.png',
+    imageUrl: '/images/snow-white-1761489249888.jpeg',
   },
 ];
 
@@ -535,7 +541,7 @@ function buildDxf(rects: Array<{ x: number; y: number; w: number; l: number; lab
 // Component
 // ---------------------------------------------------------------------------
 
-export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, initialChallanLoad, onChallanLoadApplied }: SimpleOptimizerProps) {
+export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, initialChallanLoad, onChallanLoadApplied, onBack }: SimpleOptimizerProps) {
   // --- View mode + kerf/trim ------------------------------------------------
   const [viewMode, setViewMode] = useState<ViewMode>('photo');
   const [kerfIn, setKerfIn] = useState(0.2);
@@ -866,6 +872,17 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
     setPieces(JOB_PIECES[next].map((p) => ({ ...p })));
   };
 
+  // VIP header steps: jump to a section with a smooth scroll. Step 3
+  // ("Optimize Cut") also builds the job's pieces first when the diagram
+  // is still empty, so the button always shows a result.
+  const scrollToSection = (ref: { current: { scrollIntoView: (options?: ScrollIntoViewOptions) => void } | null }) => {
+    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const handleOptimizeStep = () => {
+    if (job !== 'flooring' && pieces.length === 0) applyJobPreset(job);
+    scrollToSection(canvasRef);
+  };
+
   // --- Flooring pieces: room size + tile size -> tiles ------------------------
   const floorPieces = useMemo(() => {
     if (job !== 'flooring') return [];
@@ -1163,7 +1180,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
 
   // --- Render: Round 5 stacked flow ------------------------------------------
   return (
-    <div dir="rtl" className="w-full rounded-[14px] border border-[#d8d4c9] bg-[#eceae5] text-[#1c1e1c] shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
+    <div dir="rtl" className="w-full max-w-full min-w-0 overflow-x-clip rounded-[14px] border border-[#d8d4c9] bg-[#eceae5] text-[#1c1e1c] shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
       {/* Challan opened in the optimizer: show which order's pieces are on the diagram. */}
       {challanBanner && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[14px] border-b-2 border-amber-500/60 bg-amber-500/15 px-3 py-2 text-xs font-bold">
@@ -1188,6 +1205,15 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
       )}
       {/* Title bar — Round 5 look: plain title + kerf/trim + view toggle, nothing fixed */}
       <div className="flex flex-wrap items-center gap-2 rounded-t-[14px] border-b-2 border-[#b8860b]/60 bg-white px-3 py-2.5">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="rounded-[12px] bg-[#1c1e1c] px-3 py-2 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]"
+          >
+            ← واپس — مینوئل آرڈر
+          </button>
+        )}
         <span className="text-lg font-extrabold text-[#1c1e1c]">
           کٹنگ آپٹیمائزر <span className="text-xs font-bold text-[#5c6058]">Cutting Optimizer</span>
         </span>
@@ -1208,7 +1234,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
           </button>
         </span>
         <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#5c6058]">
-          <label className="flex items-center gap-1">
+          <label className="flex min-w-0 flex-wrap items-center gap-1">
             آرے کی کاٹ (Blade Kerf — انچ):
             <input
               type="number"
@@ -1219,7 +1245,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               className="h-10 w-16 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-base font-semibold text-[#1c1e1c]"
             />
           </label>
-          <label className="flex items-center gap-1">
+          <label className="flex min-w-0 flex-wrap items-center gap-1">
             کنارے کی تراش (Edge Trim — انچ):
             <input
               type="number"
@@ -1238,9 +1264,34 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
           </span>
         </div>
       </div>
-      {/* STACKED WORKSPACE — Round 5 single-column flow: stock strip, job line, form, diagram, bill */}
-      <div className="space-y-3 p-3">
-        {/* ============ STOCK STRIP — on top (Round 5) ============ */}
+      {/* VIP 5 STEPS — one tap jumps to that part of the workspace */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[#d8d4c9] bg-white px-3 py-2">
+        <span className="text-xs font-extrabold text-[#5c6058]">مراحل — Steps:</span>
+        <button type="button" onClick={() => scrollToSection(catRef)}
+          className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-3 py-2 text-xs font-extrabold text-[#1c1e1c] hover:bg-[#e9e6df]">
+          <span className="text-[#7a5a00]">1 ·</span> کیٹگری / ڈیزائن <span className="font-bold text-[#5c6058]">Category</span>
+        </button>
+        <button type="button" onClick={() => scrollToSection(stockRef)}
+          className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-3 py-2 text-xs font-extrabold text-[#1c1e1c] hover:bg-[#e9e6df]">
+          <span className="text-[#7a5a00]">2 ·</span> بلاک اور اسٹاک <span className="font-bold text-[#5c6058]">Stock</span>
+        </button>
+        <button type="button" onClick={handleOptimizeStep}
+          className="rounded-[12px] border-[1.5px] border-[#1c1e1c] bg-[#1c1e1c] px-3 py-2 text-xs font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
+          <span>3 ·</span> کٹ بہتر کریں <span className="font-bold">Optimize Cut</span>
+        </button>
+        <button type="button" onClick={() => scrollToSection(billRef)}
+          className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-3 py-2 text-xs font-extrabold text-[#1c1e1c] hover:bg-[#e9e6df]">
+          <span className="text-[#7a5a00]">4 ·</span> بل بنائیں <span className="font-bold text-[#5c6058]">Bill / Quote</span>
+        </button>
+        <button type="button" onClick={() => scrollToSection(shareRef)}
+          className="rounded-[12px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-3 py-2 text-xs font-extrabold text-[#1c1e1c] hover:bg-[#e9e6df]">
+          <span className="text-[#7a5a00]">5 ·</span> واٹس ایپ / پرنٹ <span className="font-bold text-[#5c6058]">Share / Print</span>
+        </button>
+      </div>
+      {/* VIP WORKSPACE — desktop: 3 columns (stock | canvas | measurements + bill). Phone: stacked in the same order. */}
+      <div className="grid grid-cols-1 gap-3 p-3 lg:grid-cols-[minmax(0,18%)_minmax(0,1fr)_minmax(0,30%)] lg:items-start">
+
+        {/* ============ STOCK — VIP left panel ============ */}
         <section ref={stockRef} className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
           <div className="flex items-center gap-2">
             <span className="text-base font-extrabold text-[#1c1e1c]">بلاک اور اسٹاک</span>
@@ -1277,25 +1328,25 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                   ))}
                 </datalist>
               </label>
-              <div className="flex gap-2">
-                <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
+              <div className="flex flex-wrap gap-2">
+                <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
                   چوڑائی (انچ):
                   <input type="number" min={12} value={newWidth} onChange={(e) => setNewWidth(Number(e.target.value) || 60)}
                     className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                 </label>
-                <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
+                <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
                   لمبائی (انچ):
                   <input type="number" min={24} value={newLength} onChange={(e) => setNewLength(Number(e.target.value) || 110)}
                     className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                 </label>
               </div>
-              <div className="flex gap-2">
-                <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
+              <div className="flex flex-wrap gap-2">
+                <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
                   سلیب تعداد:
                   <input type="number" min={1} value={newQty} onChange={(e) => setNewQty(Math.max(1, Number(e.target.value) || 1))}
                     className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
                 </label>
-                <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
+                <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
                   ریٹ (روپے/فٹ):
                   <input type="number" min={0} value={newRate} onChange={(e) => setNewRate(Math.max(0, Number(e.target.value) || 0))}
                     className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
@@ -1351,21 +1402,20 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
 
           {/* Block / lot list */}
           <div className="mt-2 text-xs font-extrabold text-[#5c6058]">بلاک منتخب کریں:</div>
-          <div className="mt-1 flex gap-1.5 overflow-x-auto pb-1">
+          <div className="mt-1 grid grid-cols-1 gap-1.5 lg:max-h-[380px] lg:overflow-y-auto lg:pr-1">
             {lots.map((lot) => {
               const active = lot.id === selectedLot.id;
               return (
                 <button key={lot.id} type="button" onClick={() => selectLot(lot.id)}
-                  className={`flex w-64 shrink-0 items-center gap-2 rounded-[10px] border-[1.5px] p-1.5 text-right ${
+                  className={`flex w-full min-w-0 items-center gap-2 rounded-[10px] border-[1.5px] p-1.5 text-right ${
                     active ? 'border-[#b8860b] bg-[#f6ead0] ring-1 ring-[#b8860b]/50' : 'border-[#d8d4c9] bg-[#f7f5f0]'
                   }`}>
-                  <span className="h-10 w-12 shrink-0 overflow-hidden rounded-md bg-[#e9e6df]">
+                  <span className="relative h-10 w-12 shrink-0 overflow-hidden rounded-md bg-[#e9e6df]">
+                    <span className="absolute inset-0 flex items-center justify-center text-lg">🪨</span>
                     {lot.imageUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={lot.imageUrl} alt={lot.materialName} className="h-full w-full object-cover" />
-                    ) : (
-                      <span className="flex h-full w-full items-center justify-center text-lg">🪨</span>
-                    )}
+                      <img src={lot.imageUrl} alt={lot.materialName} onError={(e) => { e.currentTarget.style.display = 'none'; }} className="relative h-full w-full object-cover" />
+                    ) : null}
                   </span>
                   <span className="min-w-0">
                     <span className="block truncate text-xs font-extrabold">{lot.blockNo} · {lot.materialName}</span>
@@ -1388,22 +1438,21 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               </button>
             )}
           </div>
-          <div className="mt-1 flex gap-1.5 overflow-x-auto pb-1">
+          <div className="mt-1 grid grid-cols-2 gap-1.5 lg:max-h-[380px] lg:grid-cols-1 lg:overflow-y-auto lg:pr-1">
             {Array.from({ length: slabCount }).map((_, i) => {
               const photo = slabPhotos[selectedLot.id]?.[i] ?? selectedLot.imageUrl;
               const active = i === activeSlabIdx;
               return (
-                <div key={i} className={`flex w-64 shrink-0 items-center gap-2 rounded-[10px] border-[1.5px] p-1.5 ${
+                <div key={i} className={`flex w-full min-w-0 items-center gap-1.5 rounded-[10px] border-[1.5px] p-1.5 ${
                   active ? 'border-[#b8860b] bg-[#f6ead0]' : 'border-[#d8d4c9] bg-[#f7f5f0]'
                 }`}>
                   <button type="button" onClick={() => setActiveSlabIdx(i)} className="flex min-w-0 flex-1 items-center gap-2 text-right">
-                    <span className="h-10 w-12 shrink-0 overflow-hidden rounded-md bg-[#e9e6df]">
+                    <span className="relative h-10 w-12 shrink-0 overflow-hidden rounded-md bg-[#e9e6df]">
+                      <span className="absolute inset-0 flex items-center justify-center text-lg">🪨</span>
                       {photo ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={photo} alt={`سلیب ${i + 1}`} className="h-full w-full object-cover" />
-                      ) : (
-                        <span className="flex h-full w-full items-center justify-center text-lg">🪨</span>
-                      )}
+                        <img src={photo} alt={`سلیب ${i + 1}`} onError={(e) => { e.currentTarget.style.display = 'none'; }} className="relative h-full w-full object-cover" />
+                      ) : null}
                     </span>
                     <span className="min-w-0">
                       <span className="block text-xs font-extrabold">سلیب {i + 1}{active ? ' ✓ منتخب' : ''}</span>
@@ -1452,271 +1501,15 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
 
           {stockNote && <div className="mt-2 text-[11px] font-bold text-[#2e7d4f]">{stockNote}</div>}
         </section>
-        <section className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
-          {/* Job button line — Stairs / Kitchen / Window Sill / Flooring / Vanity (Round 5) */}
-          <div ref={catRef} className="flex flex-wrap items-center gap-1.5">
-            <span className="text-base font-extrabold text-[#1c1e1c]">کیٹگری:</span>
-            {JOBS.map((j) => (
-              <button
-                key={j.id}
-                type="button"
-                onClick={() => pickJob(j.id)}
-                className={`rounded-[12px] border-[1.5px] px-3 py-2.5 text-sm font-extrabold ${
-                  job === j.id
-                    ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542] shadow'
-                    : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c] hover:bg-[#e9e6df]'
-                }`}
-              >
-                {j.icon} {j.ur}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => applyJobPreset(job)}
-              className="ms-auto rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-3 py-2 text-xs font-bold text-[#5c6058] hover:bg-[#f7f5f0]"
-            >
-              پہلے والا نمونہ لگائیں
-            </button>
-          </div>
-        </section>
-          {/* Category smart form — ONLY these fields change per category */}
-          <section className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
-            <div className="mb-2 text-base font-extrabold text-[#1c1e1c]">
-              ناپ لکھیں — {jobUr} <span className="text-xs font-bold text-[#5c6058]">Measurements</span>
-            </div>
 
-            {job === 'flooring' && (
-              <div className="space-y-2">
-                <div className="flex gap-2">
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    کمرے کی لمبائی (فٹ):
-                    <input type="number" min={1} value={roomLenFt} onChange={(e) => setRoomLenFt(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    کمرے کی چوڑائی (فٹ):
-                    <input type="number" min={1} value={roomWidFt} onChange={(e) => setRoomWidFt(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                </div>
-                <div>
-                  <div className="text-[11px] font-bold text-[#5c6058]">ٹائل سائز:</div>
-                  <div className="mt-0.5 flex gap-1.5">
-                    {(['12x24', '24x24', 'custom'] as const).map((s) => (
-                      <button key={s} type="button" onClick={() => setTileSizeId(s)}
-                        className={`flex-1 rounded-[10px] border-[1.5px] px-2 py-2 text-xs font-extrabold ${
-                          tileSizeId === s ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
-                        }`}>
-                        {s === 'custom' ? 'اپنا سائز' : s}
-                      </button>
-                    ))}
-                  </div>
-                  {tileSizeId === 'custom' && (
-                    <div className="mt-1 flex gap-2">
-                      <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                        چوڑائی (انچ):
-                        <input type="number" min={2} value={tileW} onChange={(e) => setTileW(Math.max(2, Number(e.target.value) || 12))}
-                          className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
-                      </label>
-                      <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                        لمبائی (انچ):
-                        <input type="number" min={2} value={tileL} onChange={(e) => setTileL(Math.max(2, Number(e.target.value) || 24))}
-                          className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
-                      </label>
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <div className="text-[11px] font-bold text-[#5c6058]">نمونہ / پیٹرن:</div>
-                  <div className="mt-0.5 flex flex-wrap gap-1.5">
-                    {FLOOR_PATTERNS.map((p) => (
-                      <button key={p.id} type="button" onClick={() => setPattern(p.id)}
-                        className={`rounded-[10px] border-[1.5px] px-2.5 py-2 text-xs font-extrabold ${
-                          pattern === p.id ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
-                        }`}>
-                        {p.ur}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {/* Rooms — room-wise marble selection */}
-                <div>
-                  <div className="text-[11px] font-bold text-[#5c6058]">کمرے — ہر کمرے کا اپنا ماربل:</div>
-                  <div className="mt-0.5 flex flex-wrap gap-1.5">
-                    {rooms.map((r) => (
-                      <button key={r.id} type="button" onClick={() => activateRoom(r)}
-                        className={`rounded-[10px] border-[1.5px] px-2.5 py-2 text-xs font-bold ${
-                          r.id === activeRoomId ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
-                        }`}>
-                        {r.name} · {lotName(r.lotId)}
-                      </button>
-                    ))}
-                    <button type="button" onClick={addRoom}
-                      className="rounded-[10px] border-2 border-dashed border-[#b8860b] bg-transparent px-2.5 py-2 text-xs font-bold text-[#7a5a00] hover:bg-[#f6ead0]">
-                      + کمرہ
-                    </button>
-                  </div>
-                  <label className="mt-1 flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
-                    اس کمرے کا نام:
-                    <input type="text" value={activeRoom.name}
-                      onChange={(e) => setRooms((prev) => prev.map((r) => (r.id === activeRoomId ? { ...r, name: e.target.value } : r)))}
-                      className="h-10 flex-1 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-sm font-semibold text-[#1c1e1c]" />
-                  </label>
-                </div>
-                <div className="rounded-[10px] bg-[#f7f5f0] p-2 text-xs font-bold text-[#5c6058]">
-                  ٹائل خود بن گئیں: {floorPieces[0]?.qty ?? 0} ٹائل
-                  {floorPieces.length > 1 ? ` + ${floorPieces.slice(1).map((p) => `${p.label} ×${p.qty}`).join(' + ')}` : ''} — ڈایاگرام بیچ میں دیکھیں۔
-                </div>
-              </div>
-            )}
-
-            {(job === 'kitchen' || job === 'vanity') && (
-              <div className="space-y-2">
-                <div className="flex gap-2">
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    لمبائی (انچ):
-                    <input type="number" min={1} value={kLen} onChange={(e) => setKLen(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    گہرائی (انچ):
-                    <input type="number" min={1} value={kDepth} onChange={(e) => setKDepth(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                </div>
-                <div className="flex gap-2">
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    بیک سپلیش (انچ):
-                    <input type="number" min={0} value={kBacksplash} onChange={(e) => setKBacksplash(Math.max(0, Number(e.target.value) || 0))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    ایپرن / ڈراپ ایج (انچ):
-                    <input type="number" min={0} value={kApron} onChange={(e) => setKApron(Math.max(0, Number(e.target.value) || 0))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                </div>
-                <div className="flex flex-wrap gap-2 text-xs font-bold">
-                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
-                    <input type="checkbox" checked={kSink} onChange={(e) => setKSink(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                    سنک کٹ آؤٹ
-                  </label>
-                  {job === 'kitchen' && (
-                    <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
-                      <input type="checkbox" checked={kHob} onChange={(e) => setKHob(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                      ہوب کٹ آؤٹ
-                    </label>
-                  )}
-                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
-                    رگ کا رخ:
-                    <select value={kVein} onChange={(e) => setKVein(e.target.value as 'length' | 'width')}
-                      className="rounded-md border border-[#d8d4c9] bg-white px-1 py-0.5 text-xs font-bold">
-                      <option value="length">لمبائی کی طرف</option>
-                      <option value="width">چوڑائی کی طرف</option>
-                    </select>
-                  </label>
-                </div>
-                <button type="button" onClick={job === 'kitchen' ? buildKitchenPieces : buildVanityPieces}
-                  className="w-full rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
-                  پیس بنائیں — ڈایاگرام بیچ میں دیکھیں
-                </button>
-              </div>
-            )}
-
-            {job === 'stairs' && (
-              <div className="space-y-2">
-                <div className="flex gap-2">
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    سیڑھیاں (تعداد):
-                    <input type="number" min={1} value={stSteps} onChange={(e) => setStSteps(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    سٹیپ لمبائی (انچ):
-                    <input type="number" min={1} value={stTreadLen} onChange={(e) => setStTreadLen(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                </div>
-                <div className="flex gap-2">
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    سٹیپ گہرائی (انچ):
-                    <input type="number" min={1} value={stTreadDepth} onChange={(e) => setStTreadDepth(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    رائزر اونچائی (انچ):
-                    <input type="number" min={1} value={stRiserH} onChange={(e) => setStRiserH(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    لٹک (انچ):
-                    <input type="number" min={1} value={stLatak} onChange={(e) => setStLatak(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                </div>
-                <div className="flex flex-wrap gap-2 text-xs font-bold">
-                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
-                    <input type="checkbox" checked={stSkirting} onChange={(e) => setStSkirting(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                    اسکرٹنگ
-                  </label>
-                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
-                    <input type="checkbox" checked={stLanding} onChange={(e) => setStLanding(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                    لینڈنگ سلیب
-                  </label>
-                </div>
-                <div className="rounded-[10px] border border-[#b8860b]/60 bg-[#f6ead0] p-2 text-[11px] font-bold text-[#7a5a00]">
-                  رائزر اسی سلیب کی رگ سے ملے گا جس سے سٹیپ کٹے گا۔ لٹک ہمیشہ بک میچ ہوتا ہے۔
-                </div>
-                <button type="button" onClick={buildStairsPieces}
-                  className="w-full rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
-                  پیس بنائیں — ڈایاگرام بیچ میں دیکھیں
-                </button>
-              </div>
-            )}
-
-            {job === 'window_sill' && (
-              <div className="space-y-2">
-                <div className="flex gap-2">
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    لمبائی (انچ):
-                    <input type="number" min={1} value={wLen} onChange={(e) => setWLen(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    چوڑائی (انچ):
-                    <input type="number" min={1} value={wWid} onChange={(e) => setWWid(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                  <label className="flex-1 text-[11px] font-bold text-[#5c6058]">
-                    تعداد:
-                    <input type="number" min={1} value={wQty} onChange={(e) => setWQty(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
-                  </label>
-                </div>
-                <div className="flex flex-wrap gap-2 text-xs font-bold">
-                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
-                    <input type="checkbox" checked={wBullnose} onChange={(e) => setWBullnose(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                    بل نوز ایج
-                  </label>
-                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
-                    <input type="checkbox" checked={wPolish} onChange={(e) => setWPolish(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
-                    پالش ایج
-                  </label>
-                </div>
-                <button type="button" onClick={buildWindowPieces}
-                  className="w-full rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
-                  پیس بنائیں — ڈایاگرام بیچ میں دیکھیں
-                </button>
-              </div>
-            )}
-          </section>
-        {/* ============ DIAGRAM BOX — big diagram below the job form (Round 5) ============ */}
+        {/* ============ DIAGRAM — VIP center canvas ============ */}
         <section ref={canvasRef} className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
           {/* Selected slab preview card — beside the main canvas */}
           <div className="mt-2 flex items-center gap-2 rounded-[12px] border-[1.5px] border-[#b8860b]/60 bg-[#f7f5f0] p-2">
-            <span className="h-16 w-24 shrink-0 overflow-hidden rounded-[10px] border border-[#d8d4c9] bg-[#e9e6df]">
+            <span className="relative h-16 w-24 shrink-0 overflow-hidden rounded-[10px] border border-[#d8d4c9] bg-[#e9e6df]">
+              <span className="absolute inset-0 flex items-center justify-center text-2xl">🪨</span>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={activeSlabPhoto} alt={`منتخب سلیب ${activeSlabIdx + 1}`} className="h-full w-full object-cover" />
+              <img src={activeSlabPhoto} alt={`منتخب سلیب ${activeSlabIdx + 1}`} onError={(e) => { e.currentTarget.style.display = 'none'; }} className="relative h-full w-full object-cover" />
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-extrabold text-[#1c1e1c]">
@@ -1870,8 +1663,8 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                 </div>
                 <svg
                   viewBox={`-24 -24 ${floorRoom.roomWIn + 48} ${floorRoom.roomLIn + 48}`}
-                  className="h-64 w-full rounded-[10px] border border-[#c9c4b8]"
-                  style={{ background: '#ffffff' }}
+                  className="mx-auto block h-auto w-full max-w-[420px] rounded-[10px] border border-[#c9c4b8]"
+                  style={{ background: '#ffffff', aspectRatio: `${floorRoom.roomWIn + 48} / ${floorRoom.roomLIn + 48}` }}
                   role="img"
                   aria-label="کمرے کا نقشہ — فلورنگ ڈایاگرام"
                 >
@@ -1983,8 +1776,8 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                   </div>
                   <svg
                     viewBox={viewMode === 'cad' ? `-16 -16 ${selectedLot.widthIn + 32} ${selectedLot.lengthIn + 32}` : `0 0 ${selectedLot.widthIn} ${selectedLot.lengthIn}`}
-                    className={`w-full rounded-[10px] border ${'border-[#c9c4b8]'}`}
-                    style={{ maxHeight: 460, background: viewMode === 'cad' ? '#ffffff' : '#f7f5f0' }}
+                    className="mx-auto block h-auto w-full max-w-[280px] rounded-[10px] border border-[#c9c4b8]"
+                    style={{ aspectRatio: viewMode === 'cad' ? `${selectedLot.widthIn + 32} / ${selectedLot.lengthIn + 32}` : `${selectedLot.widthIn} / ${selectedLot.lengthIn}`, background: viewMode === 'cad' ? '#ffffff' : '#f7f5f0' }}
                     role="img"
                     aria-label={`سلیب ${si + 1} کٹنگ ڈایاگرام`}
                   >
@@ -2014,11 +1807,23 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                         <text x={2} y={-13} fill="#1c1e1c" fontSize={3.2} fontWeight="bold">KERF {kerfIn}&quot; · TRIM {edgeTrimIn}&quot;</text>
                       </g>
                     ) : (
-                      <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill={`url(#slabTex-${si})`} />
+                      <g>
+                        <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill="#eceae5" />
+                        <rect x={0} y={0} width={selectedLot.widthIn} height={selectedLot.lengthIn} fill={`url(#slabTex-${si})`} />
+                      </g>
                     )}
                     {slab.rects.map((pl, pi) => {
                       const color = pl.pairId > 0 ? PIECE_COLORS[pl.pairId % PIECE_COLORS.length] : PIECE_COLORS[pi % PIECE_COLORS.length];
                       const isCircle = pl.piece.shape === 'circle';
+                      // Label sizing (Sir: labels overlapped into a garbled row):
+                      // wide rect → full label; tall narrow rect → short label
+                      // written vertically; tiny rect → no text at all.
+                      const cx = pl.xIn + pl.wIn / 2;
+                      const cy = pl.yIn + pl.lIn / 2;
+                      const labelShort = pl.piece.label;
+                      const labelFull = `${labelShort} ${Math.round(pl.lIn)}×${Math.round(pl.wIn)}${bmForJob && pl.pairId > 0 ? ' · بک میچ' : ''}`;
+                      const wide = pl.wIn >= 24;
+                      const tall = !wide && pl.lIn >= 24;
                       if (viewMode === 'cad') {
                         return (
                           <g key={pi}>
@@ -2030,14 +1835,31 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                                 fill={pl.pairId > 0 ? 'rgba(28,30,28,0.06)' : 'none'} stroke="#1c1e1c" strokeWidth={pl.pairId > 0 ? 1.4 : 0.8}
                                 strokeDasharray={pl.pairId > 0 ? '0' : '3 2'} />
                             )}
-                            <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2 - 1.5} textAnchor="middle" dominantBaseline="middle"
-                              fill="#1c1e1c" fontSize={Math.max(3, Math.min(5, pl.wIn / 6))} fontWeight="bold">
-                              P{pi + 1} {pl.piece.label}
-                            </text>
-                            <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2 + 3.5} textAnchor="middle" dominantBaseline="middle"
-                              fill="#1c1e1c" fontSize={Math.max(2.6, Math.min(4, pl.wIn / 7))}>
-                              {Math.round(pl.lIn)}×{Math.round(pl.wIn)}&quot;
-                            </text>
+                            {wide && (
+                              <>
+                                <text x={cx} y={cy - 1.5} textAnchor="middle" dominantBaseline="middle"
+                                  fill="#1c1e1c" fontSize={Math.max(3, Math.min(5, pl.wIn / 6))} fontWeight="bold">
+                                  P{pi + 1} {labelShort}
+                                </text>
+                                <text x={cx} y={cy + 3.5} textAnchor="middle" dominantBaseline="middle"
+                                  fill="#1c1e1c" fontSize={Math.max(2.6, Math.min(4, pl.wIn / 7))}>
+                                  {Math.round(pl.lIn)}×{Math.round(pl.wIn)}&quot;
+                                </text>
+                              </>
+                            )}
+                            {tall && (
+                              <text x={cx} y={cy} textAnchor="middle" dominantBaseline="middle"
+                                fill="#1c1e1c" fontSize={3.2} fontWeight="bold"
+                                transform={`rotate(-90 ${cx} ${cy})`}>
+                                P{pi + 1} {labelShort}
+                              </text>
+                            )}
+                            {!wide && !tall && pl.wIn >= 12 && (
+                              <text x={cx} y={cy} textAnchor="middle" dominantBaseline="middle"
+                                fill="#1c1e1c" fontSize={3} fontWeight="bold">
+                                P{pi + 1}
+                              </text>
+                            )}
                           </g>
                         );
                       }
@@ -2051,12 +1873,21 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                               fill={`url(#slabTex-${si})`} fillOpacity={0.85}
                               stroke={pl.pairId > 0 ? '#f5c542' : '#ffffff'} strokeWidth={pl.pairId > 0 ? 1.2 : 0.8} />
                           )}
-                          <text x={pl.xIn + pl.wIn / 2} y={pl.yIn + pl.lIn / 2} textAnchor="middle" dominantBaseline="middle"
-                            fill="#ffffff" fontSize={Math.max(3, Math.min(6, pl.wIn / 5))} fontWeight="bold"
-                            style={{ paintOrder: 'stroke', stroke: 'rgba(0,0,0,0.45)', strokeWidth: 2 }}>
-                            {pl.piece.label} {Math.round(pl.lIn)}×{Math.round(pl.wIn)}
-                            {bmForJob && pl.pairId > 0 ? ' · بک میچ' : ''}
-                          </text>
+                          {wide && (
+                            <text x={cx} y={cy} textAnchor="middle" dominantBaseline="middle"
+                              fill="#ffffff" fontSize={Math.max(3, Math.min(6, pl.wIn / 5))} fontWeight="bold"
+                              style={{ paintOrder: 'stroke', stroke: 'rgba(0,0,0,0.45)', strokeWidth: 2 }}>
+                              {labelFull}
+                            </text>
+                          )}
+                          {tall && (
+                            <text x={cx} y={cy} textAnchor="middle" dominantBaseline="middle"
+                              fill="#ffffff" fontSize={3.2} fontWeight="bold"
+                              style={{ paintOrder: 'stroke', stroke: 'rgba(0,0,0,0.45)', strokeWidth: 2 }}
+                              transform={`rotate(-90 ${cx} ${cy})`}>
+                              {labelShort}
+                            </text>
+                          )}
                         </g>
                       );
                     })}
@@ -2095,6 +1926,268 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             </div>
           </div>
         </section>
+
+        <div className="min-w-0 space-y-3">
+        <section className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
+          {/* Job buttons — Stairs / Kitchen / Window Sill / Flooring / Vanity */}
+          <div ref={catRef} className="flex flex-wrap items-center gap-1.5">
+            <span className="text-base font-extrabold text-[#1c1e1c]">کیٹگری:</span>
+            {JOBS.map((j) => (
+              <button
+                key={j.id}
+                type="button"
+                onClick={() => pickJob(j.id)}
+                className={`rounded-[12px] border-[1.5px] px-3 py-2.5 text-sm font-extrabold ${
+                  job === j.id
+                    ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542] shadow'
+                    : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c] hover:bg-[#e9e6df]'
+                }`}
+              >
+                {j.icon} {j.ur}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => applyJobPreset(job)}
+              className="ms-auto rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-white px-3 py-2 text-xs font-bold text-[#5c6058] hover:bg-[#f7f5f0]"
+            >
+              پہلے والا نمونہ لگائیں
+            </button>
+          </div>
+        </section>
+
+          {/* Category smart form — ONLY these fields change per category */}
+          <section className="rounded-[14px] border border-[#d8d4c9] bg-white p-3 shadow-[0_1px_3px_rgba(28,30,28,0.10)]">
+            <div className="mb-2 text-base font-extrabold text-[#1c1e1c]">
+              ناپ لکھیں — {jobUr} <span className="text-xs font-bold text-[#5c6058]">Measurements</span>
+            </div>
+
+            {job === 'flooring' && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    کمرے کی لمبائی (فٹ):
+                    <input type="number" min={1} value={roomLenFt} onChange={(e) => setRoomLenFt(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    کمرے کی چوڑائی (فٹ):
+                    <input type="number" min={1} value={roomWidFt} onChange={(e) => setRoomWidFt(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                </div>
+                <div>
+                  <div className="text-[11px] font-bold text-[#5c6058]">ٹائل سائز:</div>
+                  <div className="mt-0.5 flex gap-1.5">
+                    {(['12x24', '24x24', 'custom'] as const).map((s) => (
+                      <button key={s} type="button" onClick={() => setTileSizeId(s)}
+                        className={`min-w-0 flex-1 rounded-[10px] border-[1.5px] px-2 py-2 text-xs font-extrabold ${
+                          tileSizeId === s ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
+                        }`}>
+                        {s === 'custom' ? 'اپنا سائز' : s}
+                      </button>
+                    ))}
+                  </div>
+                  {tileSizeId === 'custom' && (
+                    <div className="mt-1 flex gap-2">
+                      <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                        چوڑائی (انچ):
+                        <input type="number" min={2} value={tileW} onChange={(e) => setTileW(Math.max(2, Number(e.target.value) || 12))}
+                          className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
+                      </label>
+                      <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                        لمبائی (انچ):
+                        <input type="number" min={2} value={tileL} onChange={(e) => setTileL(Math.max(2, Number(e.target.value) || 24))}
+                          className="mt-0.5 h-10 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-1 text-center text-sm font-semibold text-[#1c1e1c]" />
+                      </label>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <div className="text-[11px] font-bold text-[#5c6058]">نمونہ / پیٹرن:</div>
+                  <div className="mt-0.5 flex flex-wrap gap-1.5">
+                    {FLOOR_PATTERNS.map((p) => (
+                      <button key={p.id} type="button" onClick={() => setPattern(p.id)}
+                        className={`rounded-[10px] border-[1.5px] px-2.5 py-2 text-xs font-extrabold ${
+                          pattern === p.id ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
+                        }`}>
+                        {p.ur}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {/* Rooms — room-wise marble selection */}
+                <div>
+                  <div className="text-[11px] font-bold text-[#5c6058]">کمرے — ہر کمرے کا اپنا ماربل:</div>
+                  <div className="mt-0.5 flex flex-wrap gap-1.5">
+                    {rooms.map((r) => (
+                      <button key={r.id} type="button" onClick={() => activateRoom(r)}
+                        className={`rounded-[10px] border-[1.5px] px-2.5 py-2 text-xs font-bold ${
+                          r.id === activeRoomId ? 'border-[#1c1e1c] bg-[#1c1e1c] text-[#f5c542]' : 'border-[#d8d4c9] bg-[#f7f5f0] text-[#1c1e1c]'
+                        }`}>
+                        {r.name} · {lotName(r.lotId)}
+                      </button>
+                    ))}
+                    <button type="button" onClick={addRoom}
+                      className="rounded-[10px] border-2 border-dashed border-[#b8860b] bg-transparent px-2.5 py-2 text-xs font-bold text-[#7a5a00] hover:bg-[#f6ead0]">
+                      + کمرہ
+                    </button>
+                  </div>
+                  <label className="mt-1 flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
+                    اس کمرے کا نام:
+                    <input type="text" value={activeRoom.name}
+                      onChange={(e) => setRooms((prev) => prev.map((r) => (r.id === activeRoomId ? { ...r, name: e.target.value } : r)))}
+                      className="h-10 min-w-0 flex-1 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-sm font-semibold text-[#1c1e1c]" />
+                  </label>
+                </div>
+                <div className="rounded-[10px] bg-[#f7f5f0] p-2 text-xs font-bold text-[#5c6058]">
+                  ٹائل خود بن گئیں: {floorPieces[0]?.qty ?? 0} ٹائل
+                  {floorPieces.length > 1 ? ` + ${floorPieces.slice(1).map((p) => `${p.label} ×${p.qty}`).join(' + ')}` : ''} — ڈایاگرام بیچ میں دیکھیں۔
+                </div>
+              </div>
+            )}
+
+            {(job === 'kitchen' || job === 'vanity') && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    لمبائی (انچ):
+                    <input type="number" min={1} value={kLen} onChange={(e) => setKLen(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    گہرائی (انچ):
+                    <input type="number" min={1} value={kDepth} onChange={(e) => setKDepth(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    بیک سپلیش (انچ):
+                    <input type="number" min={0} value={kBacksplash} onChange={(e) => setKBacksplash(Math.max(0, Number(e.target.value) || 0))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    ایپرن / ڈراپ ایج (انچ):
+                    <input type="number" min={0} value={kApron} onChange={(e) => setKApron(Math.max(0, Number(e.target.value) || 0))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs font-bold">
+                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
+                    <input type="checkbox" checked={kSink} onChange={(e) => setKSink(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
+                    سنک کٹ آؤٹ
+                  </label>
+                  {job === 'kitchen' && (
+                    <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
+                      <input type="checkbox" checked={kHob} onChange={(e) => setKHob(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
+                      ہوب کٹ آؤٹ
+                    </label>
+                  )}
+                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
+                    رگ کا رخ:
+                    <select value={kVein} onChange={(e) => setKVein(e.target.value as 'length' | 'width')}
+                      className="rounded-md border border-[#d8d4c9] bg-white px-1 py-0.5 text-xs font-bold">
+                      <option value="length">لمبائی کی طرف</option>
+                      <option value="width">چوڑائی کی طرف</option>
+                    </select>
+                  </label>
+                </div>
+                <button type="button" onClick={job === 'kitchen' ? buildKitchenPieces : buildVanityPieces}
+                  className="w-full rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
+                  پیس بنائیں — ڈایاگرام بیچ میں دیکھیں
+                </button>
+              </div>
+            )}
+
+            {job === 'stairs' && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    سیڑھیاں (تعداد):
+                    <input type="number" min={1} value={stSteps} onChange={(e) => setStSteps(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    سٹیپ لمبائی (انچ):
+                    <input type="number" min={1} value={stTreadLen} onChange={(e) => setStTreadLen(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    سٹیپ گہرائی (انچ):
+                    <input type="number" min={1} value={stTreadDepth} onChange={(e) => setStTreadDepth(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    رائزر اونچائی (انچ):
+                    <input type="number" min={1} value={stRiserH} onChange={(e) => setStRiserH(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    لٹک (انچ):
+                    <input type="number" min={1} value={stLatak} onChange={(e) => setStLatak(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs font-bold">
+                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
+                    <input type="checkbox" checked={stSkirting} onChange={(e) => setStSkirting(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
+                    اسکرٹنگ
+                  </label>
+                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
+                    <input type="checkbox" checked={stLanding} onChange={(e) => setStLanding(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
+                    لینڈنگ سلیب
+                  </label>
+                </div>
+                <div className="rounded-[10px] border border-[#b8860b]/60 bg-[#f6ead0] p-2 text-[11px] font-bold text-[#7a5a00]">
+                  رائزر اسی سلیب کی رگ سے ملے گا جس سے سٹیپ کٹے گا۔ لٹک ہمیشہ بک میچ ہوتا ہے۔
+                </div>
+                <button type="button" onClick={buildStairsPieces}
+                  className="w-full rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
+                  پیس بنائیں — ڈایاگرام بیچ میں دیکھیں
+                </button>
+              </div>
+            )}
+
+            {job === 'window_sill' && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    لمبائی (انچ):
+                    <input type="number" min={1} value={wLen} onChange={(e) => setWLen(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    چوڑائی (انچ):
+                    <input type="number" min={1} value={wWid} onChange={(e) => setWWid(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                  <label className="min-w-0 flex-1 text-[11px] font-bold text-[#5c6058]">
+                    تعداد:
+                    <input type="number" min={1} value={wQty} onChange={(e) => setWQty(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-0.5 h-11 w-full rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-center text-base font-semibold text-[#1c1e1c]" />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs font-bold">
+                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
+                    <input type="checkbox" checked={wBullnose} onChange={(e) => setWBullnose(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
+                    بل نوز ایج
+                  </label>
+                  <label className="flex items-center gap-1.5 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2.5 py-2">
+                    <input type="checkbox" checked={wPolish} onChange={(e) => setWPolish(e.target.checked)} className="h-4 w-4 accent-[#2e7d4f]" />
+                    پالش ایج
+                  </label>
+                </div>
+                <button type="button" onClick={buildWindowPieces}
+                  className="w-full rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]">
+                  پیس بنائیں — ڈایاگرام بیچ میں دیکھیں
+                </button>
+              </div>
+            )}
+          </section>
+
           {/* One-piece calculator + piece list (non-flooring jobs) */}
           {job !== 'flooring' && (
             <section className="rounded-[14px] border-[1.5px] border-[#2e7d4f]/40 bg-[#f7f5f0] p-3">
@@ -2201,7 +2294,7 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
             <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
               گاہک کا نام:
               <input type="text" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="مثلاً حاجی محمد طارق"
-                className="h-11 flex-1 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-base font-semibold text-[#1c1e1c]" />
+                className="h-11 min-w-0 flex-1 rounded-[10px] border-[1.5px] border-[#d8d4c9] bg-[#f7f5f0] px-2 text-base font-semibold text-[#1c1e1c]" />
             </label>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1 text-[11px] font-bold text-[#5c6058]">
@@ -2214,19 +2307,19 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               </span>
             </div>
             <div className="mt-2 space-y-1 text-xs">
-              <div className="flex justify-between border-b border-[#d8d4c9] pb-2">
-                <span className="text-[#5c6058]">
+              <div className="flex min-w-0 justify-between gap-2 border-b border-[#d8d4c9] pb-2">
+                <span className="min-w-0 flex-1 text-[#5c6058]">
                   مٹیریل — {billingMode === 'cutting' || isNoMarble ? 'ماربل نہیں (صرف کٹنگ)' : `${bill.slabsUsed} سلیب × ${Math.round(bill.slabAreaSqFt)} فٹ × ${selectedLot.ratePerSqFt} روپے`}
                 </span>
-                <span className="font-bold">{bill.materialCost.toLocaleString()} روپے</span>
+                <span className="shrink-0 font-bold">{bill.materialCost.toLocaleString()} روپے</span>
               </div>
-              <div className="flex justify-between border-b border-[#d8d4c9] pb-2">
-                <span className="text-[#5c6058]">کٹنگ — {Math.round(bill.cutRft)} فٹ × {rftRate} روپے</span>
-                <span className="font-bold">{bill.cuttingCost.toLocaleString()} روپے</span>
+              <div className="flex min-w-0 justify-between gap-2 border-b border-[#d8d4c9] pb-2">
+                <span className="min-w-0 flex-1 text-[#5c6058]">کٹنگ — {Math.round(bill.cutRft)} فٹ × {rftRate} روپے</span>
+                <span className="shrink-0 font-bold">{bill.cuttingCost.toLocaleString()} روپے</span>
               </div>
-              <div className="flex justify-between text-lg font-extrabold text-[#7a5a00]">
+              <div className="flex min-w-0 justify-between gap-2 text-lg font-extrabold text-[#7a5a00]">
                 <span>کل</span>
-                <span>{bill.grandTotal.toLocaleString()} روپے</span>
+                <span className="shrink-0">{bill.grandTotal.toLocaleString()} روپے</span>
               </div>
               <div className="text-[11px] text-[#5c6058]">
                 یہی کل آرڈر میں بھی جائے گا — بل اور آرڈر کا حساب ایک ہی ہے۔
@@ -2264,7 +2357,20 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
               </button>
             </div>
           </section>
+        </div>
 
+        {/* Way back — always visible at the bottom too */}
+        <div className="lg:col-span-3">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="rounded-[12px] bg-[#1c1e1c] px-4 py-2.5 text-sm font-extrabold text-[#f5c542] hover:bg-[#2a2d2a]"
+            >
+              ← واپس — مینوئل آرڈر (Back to Manual Orders)
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

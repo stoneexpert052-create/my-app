@@ -313,8 +313,9 @@ export default function RenovationPage() {
     <div className="min-h-screen bg-background text-foreground pb-20">
       <Header />
 
-      {/* HERO BANNER */}
-      <section className="relative overflow-hidden bg-slate-950 text-white py-14 px-4 sm:px-6 lg:px-8 border-b border-[#dfb96c]/20">
+      {/* HERO BANNER — top margin clears the fixed header, which used to
+          clip the big title (audit defect 22). Same offset as home. */}
+      <section className="relative overflow-hidden bg-slate-950 text-white py-14 px-4 sm:px-6 lg:px-8 border-b border-[#dfb96c]/20 mt-16 md:mt-28">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-[#dfb96c]/20 via-slate-950/80 to-slate-950 pointer-events-none" />
         <div className="max-w-7xl mx-auto relative z-10 text-center space-y-5">
           <Badge className="bg-[#dfb96c]/20 text-[#dfb96c] border-[#dfb96c]/40 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider">

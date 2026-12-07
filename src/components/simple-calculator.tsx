@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Save, RotateCcw } from 'lucide-react';
 import { useCalculation } from '@/context/calculation-context';
 import { useLanguage } from '@/context/language-context';
+import { quotePreview } from './stone-expert-bill';
 import Image from 'next/image';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Card, CardContent } from './ui/card';
@@ -31,7 +32,7 @@ export function SimpleCalculator({
   variant,
   onCancel,
 }: SimpleCalculatorProps) {
-  const { costs } = useCalculation();
+  const { costs, setLiveCalculation } = useCalculation();
   const { language } = useLanguage();
   const isUr = language === 'ur';
 
@@ -148,10 +149,11 @@ export function SimpleCalculator({
     if (area > 0) {
       wastage = area * (costs.wastagePercentage / 100);
       finalSqFt = area + wastage;
-      materialCost = finalSqFt * (selectedVariant.price ?? 0);
+      // Whole-PKR rounding: the total is the sum of the rounded lines.
+      materialCost = Math.round(finalSqFt * (selectedVariant.price ?? 0));
     }
 
-    const skirtingPolishCost = skirtingLength * 40;
+    const skirtingPolishCost = Math.round(skirtingLength * 40);
     const grandTotal = materialCost + skirtingPolishCost;
 
     return {
@@ -168,7 +170,35 @@ export function SimpleCalculator({
     };
   }, [totalArea, skirtingRft, skirtingHeight, selectedVariant.price, costs.wastagePercentage]);
 
+  // Live summary (defect 15): publish the running total so the header
+  // summary shows it before Save; cleared on unmount / on save.
+  useEffect(() => {
+    setLiveCalculation({ name: `Flooring — ${marble?.name ?? ''}`.trim(), total: Math.round(calculations.grandTotal) });
+    return () => setLiveCalculation(null);
+  }, [calculations.grandTotal, marble?.name, setLiveCalculation]);
+
+  // Itemised preview (defect 9): the same shared totals the bill charges
+  // — fixing labour and delivery, on top of the saved item total.
+  const preview = useMemo(
+    () =>
+      quotePreview('simple', {
+        netSqFt: calculations.totalArea,
+        grossSqFt: calculations.finalSqFt,
+        materialCost: calculations.materialCost,
+        edgeCost: 0,
+        extras: [
+          {
+            label: isUr ? 'اسکرٹنگ پالش' : 'Skirting polish',
+            amount: calculations.skirtingPolishCost,
+          },
+        ],
+        materialDetail: `${calculations.finalSqFt.toFixed(2)} sq.ft (gross, incl. ${calculations.wastagePercentage}% wastage) @ PKR ${(selectedVariant.price ?? 0).toLocaleString()}/sq.ft`,
+      }),
+    [calculations, isUr, selectedVariant.price]
+  );
+
   const handleSave = () => {
+    setLiveCalculation(null);
     onSave({
       total: calculations.grandTotal,
       details: {
@@ -404,6 +434,46 @@ export function SimpleCalculator({
                 PKR {Math.round(calculations.grandTotal).toLocaleString()}
               </span>
             </div>
+
+            {/* Fixing labour + delivery, from the same shared totals as the
+                bill (defect 9) — the item total above is what is saved;
+                the bill adds these two lines. */}
+            {preview.labourCost > 0 && (
+              <div className="flex justify-between text-xs sm:text-sm pt-2 border-t border-border/60 tabular-nums">
+                <span className="text-muted-foreground">
+                  {isUr ? 'فکسنگ لیبر' : 'Fixing labour'} — {preview.labourDetail}
+                </span>
+                <span className="font-bold">PKR {preview.labourCost.toLocaleString()}</span>
+              </div>
+            )}
+            {preview.deliveryCost > 0 && (
+              <div className="flex justify-between text-xs sm:text-sm pt-1 tabular-nums">
+                <span className="text-muted-foreground">
+                  {isUr
+                    ? 'ڈیلیوری (سوزوکی، راولپنڈی / اسلام آباد)'
+                    : 'Delivery (Suzuki, Rawalpindi / Islamabad)'}{' '}
+                  — {preview.deliveryDetail}
+                </span>
+                <span className="font-bold">PKR {preview.deliveryCost.toLocaleString()}</span>
+              </div>
+            )}
+            {(preview.labourCost > 0 || preview.deliveryCost > 0) && (
+              <div className="flex items-center justify-between pt-2 border-t border-primary/20">
+                <span className="text-sm sm:text-base font-extrabold text-foreground">
+                  {isUr
+                    ? 'بل کا مکمل ٹوٹل (لیبر + ڈیلیوری سمیت):'
+                    : 'Full bill total (incl. labour + delivery):'}
+                </span>
+                <span className="text-lg sm:text-xl font-black text-primary tabular-nums">
+                  PKR {preview.billTotal.toLocaleString()}
+                </span>
+              </div>
+            )}
+            <p className="text-[11px] text-muted-foreground tabular-nums">
+              {isUr
+                ? `رقبہ: ${calculations.totalArea.toFixed(2)} اسکوائر فٹ + ${calculations.wastagePercentage}% ویسٹیج ${calculations.wastage.toFixed(2)} = ${calculations.finalSqFt.toFixed(2)} اسکوائر فٹ۔`
+                : `Area: ${calculations.totalArea.toFixed(2)} sq.ft + ${calculations.wastagePercentage}% wastage ${calculations.wastage.toFixed(2)} = ${calculations.finalSqFt.toFixed(2)} sq.ft.`}
+            </p>
           </CardContent>
         </Card>
       )}

@@ -101,7 +101,7 @@ export const calculateCostForMarble = (
         let totalMaterialCost = 0;
         let totalEdgeCost = 0;
         let totalSinkCost = 0;
-        let totalLutakCost = 0;
+        let totalLatakCost = 0;
         let totalCuttingCost = 0;
 
         const updatedVanities = (details.vanities || []).map((vanity: any) => {
@@ -118,7 +118,7 @@ export const calculateCostForMarble = (
           totalMaterialCost += materialCost;
           totalEdgeCost += edgeCost;
           totalSinkCost += sinkCost;
-          totalLutakCost += lutakCost;
+          totalLatakCost += lutakCost;
           totalCuttingCost += cuttingCost;
 
           return {
@@ -139,7 +139,7 @@ export const calculateCostForMarble = (
         details.materialCost = totalMaterialCost;
         details.edgeProfileCost = totalEdgeCost;
         details.sinkCost = totalSinkCost;
-        details.lutakCost = totalLutakCost;
+        details.lutakCost = totalLatakCost;
         details.cuttingCost = totalCuttingCost;
         details.rate = newRate;
         break;
@@ -512,7 +512,7 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
                 )}
                 {details.lutakCost > 0 && (
                   <div className="flex justify-between items-center text-foreground">
-                    <span>Lutak/Apron Jointing ({details.lutakRft?.toFixed(2)} rft):</span>
+                    <span>Latak/Apron Jointing ({details.lutakRft?.toFixed(2)} rft):</span>
                     <span className="font-semibold text-foreground">PKR <span className="text-blue-600 font-bold">{details.lutakCost.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></span>
                   </div>
                 )}

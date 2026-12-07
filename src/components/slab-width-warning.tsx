@@ -12,6 +12,16 @@ import { formatInches } from '@/lib/slab-width';
  * When it does not fit, it says so plainly in Urdu and English, and says
  * what happens if they proceed: a cut piece will be joined at the back.
  */
+/**
+ * The warning state, as a plain boolean, for the order flow: the Save
+ * button in each calculator carries it as data-slab-width-warning so the
+ * order flow can gate Save on it (audit defect 14). Thresholds are
+ * unchanged — a piece wider than the slab does not fit in one piece.
+ */
+export function isSlabWidthExceeded(enteredWidthIn: number, slabWidthIn: number): boolean {
+  return !!enteredWidthIn && enteredWidthIn > slabWidthIn;
+}
+
 export function SlabWidthWarning({
   enteredWidthIn,
   slabWidthIn,

@@ -33,18 +33,75 @@ export default function TrackOrderPage() {
   const { toast } = useToast();
   const { t, language } = useLanguage();
 
+  // A stored order (Firestore or localStorage) can be missing fields, or
+  // carry a Firestore Timestamp as `date` — any of those used to throw
+  // inside the render below and trip the "Something went wrong" boundary,
+  // which "Try again" could never fix. Normalize first so a bad order can
+  // never crash the page; the order still shows, with 0 / "—" fallbacks.
+  const toOrderDate = (value: unknown): Date | null => {
+    if (!value) return null;
+    if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+    if (typeof value === 'object') {
+      const v = value as { toDate?: unknown; seconds?: unknown };
+      if (typeof v.toDate === 'function') {
+        try {
+          const d = (v.toDate as () => unknown)();
+          if (d instanceof Date && !isNaN(d.getTime())) return d;
+        } catch { /* fall through to the other shapes */ }
+      }
+      if (typeof v.seconds === 'number') {
+        const d = new Date(v.seconds * 1000);
+        return isNaN(d.getTime()) ? null : d;
+      }
+    }
+    const d = new Date(value as string | number);
+    return isNaN(d.getTime()) ? null : d;
+  };
+
+  const normalizeOrder = (raw: unknown): Order | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const o = raw as Partial<Order>;
+    if (!o.id) return null;
+    const date = toOrderDate(o.date);
+    const requirements = o.calculationDetails && Array.isArray(o.calculationDetails.requirements)
+      ? o.calculationDetails.requirements.filter(r => r && typeof r === 'object')
+      : [];
+    return {
+      ...o,
+      id: String(o.id),
+      totalPrice: typeof o.totalPrice === 'number' && isFinite(o.totalPrice) ? o.totalPrice : 0,
+      date: date ? date.toISOString() : '',
+      calculationDetails: o.calculationDetails
+        ? { ...o.calculationDetails, requirements }
+        : undefined,
+    } as Order;
+  };
+
+  const sortOrdersNewestFirst = (orders: Order[]) =>
+    [...orders].sort((a, b) => (toOrderDate(b.date)?.getTime() ?? 0) - (toOrderDate(a.date)?.getTime() ?? 0));
+
+  const parseStoredIds = (): string[] => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem('myOrderIds') || '[]');
+      return Array.isArray(parsed) ? parsed.filter(id => typeof id === 'string' && id.trim() !== '') : [];
+    } catch {
+      return [];
+    }
+  };
+
   const fetchOrders = async () => {
     let hadInstantOrders = false;
     if (typeof window !== 'undefined') {
       try {
-        const storedIds: string[] = JSON.parse(localStorage.getItem('myOrderIds') || '[]');
+        const storedIds: string[] = parseStoredIds();
         const instantOrders = getClientInstantOrders();
-        const matchingInstant = instantOrders.filter(o =>
+        const matchingInstant = (Array.isArray(instantOrders) ? instantOrders : []).filter(o =>
           storedIds.includes(o.id) || (user && o.userId === user.uid)
         );
         if (matchingInstant.length > 0) {
           hadInstantOrders = true;
-          setFoundOrders(matchingInstant.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
+          setFoundOrders(sortOrdersNewestFirst(matchingInstant.map(normalizeOrder).filter((o): o is Order => o !== null)));
           setIsLoading(false);
         }
       } catch (e) {}
@@ -61,7 +118,7 @@ export default function TrackOrderPage() {
       }
       
       // 2. Also check localStorage for anonymous orders placed on this device
-      const storedIds = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('myOrderIds') || '[]') : [];
+      const storedIds = parseStoredIds();
       if (storedIds.length > 0) {
         const localOrders = await getOrdersByIds(storedIds);
         // Merge and remove duplicates by ID
@@ -78,9 +135,9 @@ export default function TrackOrderPage() {
           if (qrOrder.length > 0) {
             const allOrders = [...qrOrder, ...orders];
             orders = Array.from(new Map(allOrders.map(o => [o.id, o])).values());
-            
+
             // Also store it locally so they don't lose it from their device
-            const storedIdsList = JSON.parse(localStorage.getItem('myOrderIds') || '[]');
+            const storedIdsList = parseStoredIds();
             if (!storedIdsList.includes(urlOrderId)) {
               storedIdsList.push(urlOrderId);
               localStorage.setItem('myOrderIds', JSON.stringify(storedIdsList));
@@ -97,8 +154,9 @@ export default function TrackOrderPage() {
         }
       }
 
-      // Sort by date newest first
-      setFoundOrders(orders.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
+      // Sort by date newest first (normalized: a bad date can never crash
+      // the sort or the render — it just sorts as oldest).
+      setFoundOrders(sortOrdersNewestFirst(orders.map(normalizeOrder).filter((o): o is Order => o !== null)));
     } catch (e) {
       console.error("Error loading order history", e);
     } finally {
@@ -162,8 +220,8 @@ export default function TrackOrderPage() {
     }
 
     const message = language === 'ur' 
-      ? `*السلام علیکم!*\n\nمیں اپنے آرڈر کے بارے میں یاد دہانی (Reminder) بھیجنا چاہتا ہوں۔\n\n*آرڈر آئی ڈی:* ${order.id}\n*نام:* ${order.customerName}\n*ٹوٹل رقم:* PKR ${order.totalPrice.toLocaleString()}\n\nبراہ کرم اس آرڈر کی اپڈیٹ فراہم کریں۔ شکریہ!`
-      : `*Asalam-o-Alaikum!*\n\nI want to send a reminder for my order.\n\n*Order ID:* ${order.id}\n*Customer:* ${order.customerName}\n*Total Amount:* PKR ${order.totalPrice.toLocaleString()}\n\nKindly provide an update. Thank you!`;
+      ? `*السلام علیکم!*\n\nمیں اپنے آرڈر کے بارے میں یاد دہانی (Reminder) بھیجنا چاہتا ہوں۔\n\n*آرڈر آئی ڈی:* ${order.id}\n*نام:* ${order.customerName || ''}\n*ٹوٹل رقم:* PKR ${(order.totalPrice ?? 0).toLocaleString()}\n\nبراہ کرم اس آرڈر کی اپڈیٹ فراہم کریں۔ شکریہ!`
+      : `*Asalam-o-Alaikum!*\n\nI want to send a reminder for my order.\n\n*Order ID:* ${order.id}\n*Customer:* ${order.customerName || ''}\n*Total Amount:* PKR ${(order.totalPrice ?? 0).toLocaleString()}\n\nKindly provide an update. Thank you!`;
 
     const whatsappUrl = `https://wa.me/${businessPhone}?text=${encodeURIComponent(message)}`;
     window.open(whatsappUrl, '_blank');
@@ -241,7 +299,7 @@ export default function TrackOrderPage() {
                         <div>
                           <CardTitle className="text-xl">Order #{order.id}</CardTitle>
                           <CardDescription>
-                            Placed on {new Date(order.date).toLocaleDateString('en-GB')}
+                            {order.date ? `Placed on ${new Date(order.date).toLocaleDateString('en-GB')}` : (language === 'ur' ? 'تاریخ معلوم نہیں' : 'Date unknown')}
                           </CardDescription>
                         </div>
                         <Badge variant={getBadgeVariant(order.status)} className="text-sm px-3 py-1">
@@ -254,7 +312,7 @@ export default function TrackOrderPage() {
                         <div>
                           <p className="text-sm text-muted-foreground uppercase font-semibold tracking-wider">Total Amount</p>
                           <p className="text-2xl font-bold text-primary">
-                            PKR {order.totalPrice.toLocaleString()}
+                            PKR {(order.totalPrice ?? 0).toLocaleString()}
                           </p>
                         </div>
                         <Button 
@@ -266,7 +324,7 @@ export default function TrackOrderPage() {
                         </Button>
                       </div>
 
-                      {order.calculationDetails && (
+                      {order.calculationDetails && Array.isArray(order.calculationDetails.requirements) && order.calculationDetails.requirements.length > 0 && (
                         <div>
                           <h4 className="font-semibold mb-3 flex items-center gap-2">
                             <MessageSquare className="h-4 w-4 text-primary" />
@@ -289,13 +347,13 @@ export default function TrackOrderPage() {
                                     </div>
                                   )}
                                   <div className="flex-1">
-                                    <p className="font-bold leading-tight">{req.name}</p>
+                                    <p className="font-bold leading-tight">{req.name || 'Item'}</p>
                                     {req.marble && req.name !== req.marble.name && (
                                       <p className="text-xs text-muted-foreground">{req.marble.name}</p>
                                     )}
                                   </div>
                                   <p className="font-bold text-primary">
-                                    PKR {req.total.toLocaleString()}
+                                    PKR {(req.total ?? 0).toLocaleString()}
                                   </p>
                                 </div>
                               );

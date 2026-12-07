@@ -129,7 +129,7 @@ export function Header() {
   const [material, setMaterial] = useState(searchParams.get('material') || 'All');
   const { language, setLanguage, t, hydrated: languageHydrated } = useLanguage();
   const { theme, toggleTheme, hydrated: themeHydrated } = useTheme();
-  const { requirements, customerInfo, clearRequirements } = useCalculation();
+  const { requirements, customerInfo, clearRequirements, liveCalculation } = useCalculation();
   const { user } = useUser();
   const auth = useAuth();
   const { toast } = useToast();
@@ -518,7 +518,11 @@ export function Header() {
   };
 
   
-  const hasCalculations = grandTotal > 0;
+  // Live (unsaved) calculation counts too — the summary must show the
+  // running total while a calculator is open, not "No calculations made yet".
+  const liveTotal = liveCalculation !== null && liveCalculation.total > 0 ? liveCalculation.total : 0;
+  const hasCalculations = grandTotal > 0 || liveTotal > 0;
+  const displayTotal = grandTotal + liveTotal;
 
   return (
     <header 
@@ -806,7 +810,7 @@ export function Header() {
                 {hasCalculations ? (
                   <>
                   <div className="p-2 text-sm space-y-2">
-                     {requirements.map(req => {
+                     {requirements.filter(req => !(liveCalculation !== null && (req.total || 0) <= 0)).map(req => {
                         const Icon = requirementConfig[req.type]?.icon;
                         return (
                              <div key={req.id} className="flex justify-between items-center">
@@ -818,10 +822,18 @@ export function Header() {
                             </div>
                         )
                      })}
+                    {liveTotal > 0 && liveCalculation && (
+                        <div className="flex justify-between items-center">
+                            <span className="flex items-center gap-2 text-muted-foreground">
+                                {liveCalculation.name} <span className="text-xs">(not saved yet)</span>
+                            </span>
+                            <span className="font-semibold">PKR {liveTotal.toLocaleString(undefined, {maximumFractionDigits: 0})}</span>
+                        </div>
+                    )}
                     <DropdownMenuSeparator />
                      <div className="flex justify-between font-bold text-base text-primary pt-1">
                         <span>Grand Total:</span>
-                        <span>PKR {grandTotal.toLocaleString(undefined, {maximumFractionDigits: 0})}</span>
+                        <span>PKR {displayTotal.toLocaleString(undefined, {maximumFractionDigits: 0})}</span>
                     </div>
                   </div>
                   </>

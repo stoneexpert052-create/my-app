@@ -32,7 +32,8 @@ import { edgeProfiles, type ProfileType } from './order-form';
 import { useLanguage } from '@/context/language-context';
 import { cn } from '@/lib/utils';
 import { getSlabWidthInches } from '@/lib/slab-width';
-import { SlabWidthWarning } from '@/components/slab-width-warning';
+import { SlabWidthWarning, isSlabWidthExceeded } from '@/components/slab-width-warning';
+import { QuoteBreakdown, quotePreview } from './stone-expert-bill';
 import {
   Dialog,
   DialogContent,
@@ -177,7 +178,7 @@ export function VanityDesigner({
   variant,
   onCancel,
 }: VanityDesignerProps) {
-  const { costs } = useCalculation();
+  const { costs, setLiveCalculation } = useCalculation();
   const { language } = useLanguage();
   const isUr = language === 'ur';
 
@@ -382,13 +383,13 @@ export function VanityDesigner({
     }));
   };
 
-  const handleLutakChange = (
+  const handleLatakChange = (
     vanityId: number,
     side: 'front' | 'left' | 'right',
     value: boolean
   ) => {
     updateVanity(vanityId, (prevVanity) => {
-      const newLutak = { ...prevVanity.lutak, [side]: value };
+      const newLatak = { ...prevVanity.lutak, [side]: value };
       const newSelectedEdges = { ...prevVanity.selectedEdges };
 
       if (side === 'front') {
@@ -411,7 +412,7 @@ export function VanityDesigner({
         if (prevVanity.layout === 'cut-corner') newSelectedEdges['cut_corner_top_right'] = value;
       }
 
-      return { lutak: newLutak, selectedEdges: newSelectedEdges };
+      return { lutak: newLatak, selectedEdges: newSelectedEdges };
     });
   };
 
@@ -598,13 +599,19 @@ export function VanityDesigner({
       const materialCost = isPerPieceMarble
         ? (selectedVariant.price ?? 0)
         : finalSqFt * (selectedVariant.price ?? 0);
-      const edgeCost = (edgeLengthIn / 12) * profile.price;
+      const edgeCost = Math.round((edgeLengthIn / 12) * profile.price);
       const sinkCost = sinks.length * (costs.sinkCutCost || 3000);
       const jointProfile = edgeProfiles[jointType];
-      const lutakCost = (lutakLengthIn / 12) * (jointProfile?.price || 0);
-      const cuttingCost = (cuttingRft / 12) * 30;
+      const lutakCost = Math.round((lutakLengthIn / 12) * (jointProfile?.price || 0));
+      // Cutting is charged per RFT at the inner-cut rate from costs
+      // (PKR 30/RFT in costs.json) — never a bare literal in the maths.
+      const cuttingCost = Math.round((cuttingRft / 12) * ((costs as any).innerCutRft ?? 30));
 
-      const totalCost = materialCost + edgeCost + sinkCost + lutakCost + cuttingCost;
+      // Whole-PKR rounding: the total is the sum of the rounded lines, so
+      // the shown lines always add up to the shown total (defect 11 class).
+      const materialCostRounded = Math.round(materialCost);
+      const totalCost =
+        materialCostRounded + edgeCost + sinkCost + lutakCost + cuttingCost;
       grandTotal += totalCost;
       totalFinalSqFt += finalSqFt;
 
@@ -612,13 +619,21 @@ export function VanityDesigner({
         ...v,
         calculations: {
           totalArea: totalSqFt,
+          // Area working (defect 8): net = top + backsplash + lutak − sink
+          // cut-out; gross = net + wastage. The shown 10.4 sq.ft for the
+          // 48"×22" default is 7.33 (top) + 1.33 (front lutak 48"×4") =
+          // 8.67 net + 20% wastage 1.73 = 10.40 gross.
+          mainSqFt: mainAreaIn / 144,
+          backsplashSqFt: backsplashAreaIn / 144,
+          lutakSqFt: lutakAreaIn / 144,
+          sinkSqFt: sinkAreaIn / 144,
           edgeRft: edgeLengthIn / 12,
           lutakRft: lutakLengthIn / 12,
           cuttingRft: cuttingRft / 12,
           wastage,
           wastagePercentage: vanityWastagePct,
           finalSqFt,
-          materialCost,
+          materialCost: materialCostRounded,
           edgeCost,
           sinkCost,
           lutakCost,
@@ -643,6 +658,73 @@ export function VanityDesigner({
     getInches,
     isPerPieceMarble,
   ]);
+
+  // Live summary (defect 15): publish the running total so the header
+  // summary shows it before Save; cleared on unmount / on save.
+  useEffect(() => {
+    setLiveCalculation({ name: `Vanity — ${marble?.name ?? ''}`.trim(), total: Math.round(calculations.grandTotal) });
+    return () => setLiveCalculation(null);
+  }, [calculations.grandTotal, marble?.name, setLiveCalculation]);
+
+  // Itemised preview (defects 8 + 9): the same shared totals the bill
+  // charges — material + edge + lutak + sink + cutting, then fixing labour
+  // and delivery from quotePreview. The saved total stays the item
+  // subtotal; labour/delivery are added by the bill and shown here.
+  const preview = useMemo(() => {
+    const cs = calculations.vanityCalculations.map((v: any) => v.calculations);
+    const net = cs.reduce((a: number, c: any) => a + (c?.totalArea || 0), 0);
+    const gross = cs.reduce((a: number, c: any) => a + (c?.finalSqFt || 0), 0);
+    const material = cs.reduce((a: number, c: any) => a + (c?.materialCost || 0), 0);
+    const edge = cs.reduce((a: number, c: any) => a + (c?.edgeCost || 0) + (c?.lutakCost || 0), 0);
+    const sink = cs.reduce((a: number, c: any) => a + (c?.sinkCost || 0), 0);
+    const cutting = cs.reduce((a: number, c: any) => a + (c?.cuttingCost || 0), 0);
+    const edgeRft = cs.reduce((a: number, c: any) => a + (c?.edgeRft || 0) + (c?.lutakRft || 0), 0);
+    return quotePreview('vanity', {
+      netSqFt: net,
+      grossSqFt: gross,
+      materialCost: material,
+      edgeCost: edge,
+      extras: [
+        { label: isUr ? 'سنک کٹ آؤٹ' : 'Sink cutout', amount: sink },
+        { label: isUr ? 'کٹنگ' : 'Cutting', amount: cutting },
+      ],
+      isFixedPrice: isPerPieceMarble,
+      materialDetail: `${gross.toFixed(2)} sq.ft (gross, incl. wastage) @ PKR ${(selectedVariant.price ?? 0).toLocaleString()}/sq.ft`,
+      edgeDetail: `${edgeRft.toFixed(2)} RFT ${(edgeProfiles[(calculations.vanityCalculations[0] as any)?.profileType as ProfileType]?.name || '') + (calculations.vanityCalculations.length > 0 ? ` + lutak ${edgeProfiles[(calculations.vanityCalculations[0] as any)?.jointType as ProfileType]?.name || ''}` : '')}`,
+    });
+  }, [calculations, isPerPieceMarble, isUr, selectedVariant.price]);
+
+  // Area working for the vanity being edited (defect 8).
+  const areaWorking = useMemo(() => {
+    const active = calculations.vanityCalculations.find(
+      (v: any) => v.id === activeVanityId
+    ) || calculations.vanityCalculations[0];
+    const c: any = active?.calculations;
+    if (!c) return null;
+    const line = (label: string, v: number) => (
+      <span key={label} className="whitespace-nowrap">
+        {label} {v.toFixed(2)}
+      </span>
+    );
+    return (
+      <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
+        {isUr ? 'رقبہ: ' : 'Area: '}
+        {line(isUr ? 'ٹاپ' : 'Top', c.mainSqFt)}
+        {' + '}
+        {line(isUr ? 'بیک اسپلش' : 'Backsplash', c.backsplashSqFt)}
+        {' + '}
+        {line(isUr ? 'لٹک' : 'Latak', c.lutakSqFt)}
+        {' − '}
+        {line(isUr ? 'سنک' : 'Sink', c.sinkSqFt)}
+        {' = '}
+        <strong>{c.totalArea.toFixed(2)} sq.ft</strong>
+        {' + '}
+        {c.wastagePercentage}% {isUr ? 'ویسٹیج' : 'wastage'} {c.wastage.toFixed(2)}
+        {' = '}
+        <strong>{c.finalSqFt.toFixed(2)} sq.ft</strong>
+      </p>
+    );
+  }, [calculations, activeVanityId, isUr]);
 
   // VOICE FILL: when the voice assistant fills a size / sides / backsplash into
   // this calculator (via fill_calculator), apply it to the first vanity row so
@@ -710,6 +792,7 @@ export function VanityDesigner({
   }, [initialState, selectedUnit, convertUnitValue]);
 
   const handleSave = () => {
+    setLiveCalculation(null);
     const vanitiesWithCalculations = calculations.vanityCalculations.map((vc) => ({ ...vc }));
     onSave({
       total: calculations.grandTotal,
@@ -954,7 +1037,7 @@ export function VanityDesigner({
             )}
           </div>
 
-          {/* LEFT INSIDE DOCK: Edge Polish + Backsplash + Lutak (3 compact buttons) */}
+          {/* LEFT INSIDE DOCK: Edge Polish + Backsplash + Latak (3 compact buttons) */}
           {activeVanity && (
             <div className="absolute left-1.5 sm:left-2.5 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1.5 w-[74px] sm:w-[96px]">
               {/* Edge Polish Picker */}
@@ -1019,7 +1102,7 @@ export function VanityDesigner({
                 </span>
               </button>
 
-              {/* Lutak (Front/Side Apron) Toggle */}
+              {/* Latak (Front/Side Apron) Toggle */}
               <button
                 data-voice-field="sides"
                 type="button"
@@ -1037,7 +1120,7 @@ export function VanityDesigner({
               >
                 <span className="flex items-center gap-1 text-[10px] font-bold leading-tight whitespace-nowrap">
                   <PanelBottom className="h-2.5 w-2.5 shrink-0" />
-                  {isUr ? 'لٹک' : 'Lutak'}
+                  {isUr ? 'لٹک' : 'Latak'}
                 </span>
                 <span
                   className={cn(
@@ -1191,7 +1274,7 @@ export function VanityDesigner({
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[11px] font-extrabold text-amber-800 whitespace-nowrap">
                   <PanelBottom className="h-3.5 w-3.5 text-amber-600" />
-                  {isUr ? 'لٹک / ایپرن (Lutak Apron)' : 'Lutak (Apron) Sides & Height'}
+                  {isUr ? 'لٹک / ایپرن (Latak Apron)' : 'Latak (Apron) Sides & Height'}
                 </span>
                 <button
                   type="button"
@@ -1221,7 +1304,7 @@ export function VanityDesigner({
                     <button
                       key={side}
                       type="button"
-                      onClick={() => handleLutakChange(activeVanity.id, side, !checked)}
+                      onClick={() => handleLatakChange(activeVanity.id, side, !checked)}
                       className={cn(
                         'flex-1 h-7 rounded-md border text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap',
                         checked
@@ -1661,11 +1744,30 @@ export function VanityDesigner({
               type="button"
               size="sm"
               onClick={handleSave}
-              disabled={vanities.length === 0 || calculations.grandTotal <= 0}
+              disabled={
+                vanities.length === 0 ||
+                calculations.grandTotal <= 0 ||
+                (activeVanity
+                  ? isSlabWidthExceeded(
+                      getInches(activeVanity.width, selectedUnit),
+                      getSlabWidthInches(selectedVariant).slabWidthIn
+                    )
+                  : false)
+              }
+              data-slab-width-warning={
+                activeVanity
+                  ? String(
+                      isSlabWidthExceeded(
+                        getInches(activeVanity.width, selectedUnit),
+                        getSlabWidthInches(selectedVariant).slabWidthIn
+                      )
+                    )
+                  : 'false'
+              }
               className="h-8 px-3 text-xs font-extrabold gap-1.5 whitespace-nowrap shrink-0"
             >
               <Save className="h-3.5 w-3.5" />
-              <span>{isUr ? 'محفوظ کریں' : 'Save'}</span>
+              <span>{isUr ? 'کوٹیشن میں محفوظ کریں' : 'Save to Quotation'}</span>
             </Button>
           </div>
         </div>
@@ -1680,6 +1782,13 @@ export function VanityDesigner({
               {...getSlabWidthInches(selectedVariant)}
               pieceLabel={activeVanity.name}
             />
+          </div>
+        )}
+
+        {/* Itemised price breakdown — every rupee shown (defects 8 + 9). */}
+        {calculations.grandTotal > 0 && (
+          <div className="px-2.5 pb-2.5">
+            <QuoteBreakdown preview={preview} isUr={isUr} areaWorking={areaWorking} />
           </div>
         )}
       </div>

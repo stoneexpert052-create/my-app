@@ -54,6 +54,11 @@ interface CalculationContextType {
   calculatorOpenRequest: { type: RequirementType; marbleId: string; at: number } | null;
   requestOpenCalculator: (type: RequirementType, marbleId: string) => void;
   clearCalculatorOpenRequest: () => void;
+  // Live (unsaved) calculation total from the calculator currently open on
+  // screen — so the header summary shows the running total instead of
+  // "No calculations made yet" before the user presses Save.
+  liveCalculation: { name: string; total: number } | null;
+  setLiveCalculation: (c: { name: string; total: number } | null) => void;
   
   customerInfo: CustomerInfo;
   setCustomerInfo: (newInfo: Partial<CustomerInfo>) => void;
@@ -270,6 +275,9 @@ export const CalculationProvider = ({ children }: { children: ReactNode }) => {
   }, []);
   const clearCalculatorOpenRequest = useCallback(() => setCalculatorOpenRequest(null), []);
 
+  // Live (unsaved) calculation total from the calculator currently open.
+  const [liveCalculation, setLiveCalculation] = useState<{ name: string; total: number } | null>(null);
+
   const value = {
     requirements,
     setRequirements,
@@ -282,6 +290,8 @@ export const CalculationProvider = ({ children }: { children: ReactNode }) => {
     calculatorOpenRequest,
     requestOpenCalculator,
     clearCalculatorOpenRequest,
+    liveCalculation,
+    setLiveCalculation,
     customerInfo,
     setCustomerInfo,
     selectedMarble,

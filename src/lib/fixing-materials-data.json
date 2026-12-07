@@ -97,5 +97,37 @@
     "stockStatus": "in_stock",
     "inStock": true,
     "updatedAt": "2026-12-02T05:41:07.183Z"
+  },
+  {
+    "id": "60hItf0xErgiplw01moo",
+    "name": "STONETECH Heavy Duty Grout Sealer",
+    "description": "STONETECH Heavy Duty Grout Sealer — Gallon (3.8 L). Heavy duty sealer for grout lines on marble, granite and tile.",
+    "imageUrl": "",
+    "price": 32000,
+    "unit": "Gallon (3.8 L)",
+    "category": "Marble Chemical",
+    "gallery": [],
+    "isFeatured": false,
+    "isHidden": false,
+    "isComingSoon": false,
+    "stockStatus": "in_stock",
+    "inStock": true,
+    "updatedAt": "2026-12-07T04:45:00.000Z"
+  },
+  {
+    "id": "89ZhQl8nB11EjRKvhHbb",
+    "name": "STONETECH Heavy Duty Grout Sealer",
+    "description": "STONETECH Heavy Duty Grout Sealer — Quart (946 mL). Heavy duty sealer for grout lines on marble, granite and tile.",
+    "imageUrl": "",
+    "price": 8500,
+    "unit": "Quart (946 mL)",
+    "category": "Marble Chemical",
+    "gallery": [],
+    "isFeatured": false,
+    "isHidden": false,
+    "isComingSoon": false,
+    "stockStatus": "in_stock",
+    "inStock": true,
+    "updatedAt": "2026-12-07T04:45:00.000Z"
   }
 ]

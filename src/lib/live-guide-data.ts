@@ -66,7 +66,7 @@ export function getPortalGuide(topic: string): PortalGuidePayload {
       stepsUr: [
         '1. وینٹی کی شکل (Straight، L-Shape یا Cut Corner) منتخب کریں۔',
         '2. لمبائی اور گہرائی انچ میں درج کریں (عموماً 36×20 انچ)۔',
-        '3. بیسن کٹ آؤٹ، دیوار پٹی (Backsplash) اور سامنے/سائیڈ کی لٹک (Lutak) سیٹ کریں۔',
+        '3. بیسن کٹ آؤٹ، دیوار پٹی (Backsplash) اور سامنے/سائیڈ کی لٹک (Latak) سیٹ کریں۔',
         '4. Save کر کے مختلف ماربل و گرینائٹ میں قیمت موازنہ کریں۔',
       ],
       stepsEn: [

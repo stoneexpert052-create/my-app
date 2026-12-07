@@ -2,7 +2,7 @@
 
 import { Header } from '@/components/header';
 import { motion } from 'framer-motion';
-import { MarbleCard } from '@/components/marble-card';
+import { MarbleCard, matchesProductSearch, getProductDetailHref, formatVariantLabel } from '@/components/marble-card';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import Image from 'next/image';
-import { LoadingSpinner } from '@/components/loading-spinner';
+import { LoadingSpinner, isImageAlreadyLoaded, markImageLoaded } from '@/components/loading-spinner';
 import type { Marble, FixingMaterial, ServiceProvider } from '@/lib/types';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { fixingMaterialCategories, FIXING_SECTION_CATEGORIES, isSameCategory } from '@/lib/data';
@@ -34,7 +34,7 @@ import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Icons } from '@/components/icons';
-import { Lightbulb, X, Search, Gem, Truck, Globe, Box, Mountain, FileText, Phone, Mail, MapPin, Paintbrush, SprayCan, Layers, Users, Wrench, Bath, ChevronRight, LayoutGrid, Eye, Calculator, Star, Facebook, Instagram, TrendingUp, ArrowDownRight, ArrowUpRight, Sparkles, CheckCircle2, Info, Calendar, Ruler, ChefHat, Wind, DraftingCompass, ImageIcon, Maximize, Power, ArrowRight, Building2, Handshake, ExternalLink, Flame, Percent, Tag, Scissors, Droplets } from 'lucide-react';
+import { Lightbulb, X, Search, Gem, Truck, Globe, Box, Mountain, FileText, Phone, Mail, MapPin, Paintbrush, SprayCan, Layers, Users, Wrench, Bath, ChevronRight, ChevronLeft, LayoutGrid, Eye, Calculator, Star, Facebook, Instagram, TrendingUp, ArrowDownRight, ArrowUpRight, Sparkles, CheckCircle2, Info, Calendar, Ruler, ChefHat, Wind, DraftingCompass, ImageIcon, Maximize, Power, ArrowRight, Building2, Handshake, ExternalLink, Flame, Percent, Tag, Scissors, Droplets } from 'lucide-react';
 import { FixingMaterialCard } from '@/components/fixing-material-card';
 import { ComingSoonFixingCard } from '@/components/coming-soon-fixing-card';
 import { cn, formatSaleBadgeText } from '@/lib/utils';
@@ -637,14 +637,19 @@ export default function Home() {
     return counts;
   }, [cleanCategories, marbles, fixingMaterials, resolveMarbleCategory, resolveFixingCategory, isSaleCategoryName]);
 
-  // "All Categories" total: the same visible, categorised set as the pills
-  // (sale items excluded — they are already counted in their own category).
+  // "All Categories" total: ONE definition, counted straight from the
+  // visible items — every non-hidden stone + every non-hidden fixing
+  // material. The old total summed the per-category pills, which silently
+  // dropped any item whose category resolved to nothing (audit: home
+  // showed 125 while /products showed 111 stones + 15 tools = 126).
+  // The pills still count per category; the total counts everything, so
+  // the two pages can never disagree again.
   const totalVisibleCount = useMemo(() => {
-    return cleanCategories.reduce((sum, cat) => {
-      if (isSaleCategoryName(cat)) return sum;
-      return sum + (categoryCounts[cat] ?? 0);
-    }, 0);
-  }, [cleanCategories, categoryCounts]);
+    return (
+      marbles.filter(m => !m.isHidden).length +
+      fixingMaterials.filter(f => !f.isHidden).length
+    );
+  }, [marbles, fixingMaterials]);
 
   const filteredAndGroupedMarbles = useMemo(() => {
     let results = marbles.filter(m => !m.isHidden);
@@ -683,8 +688,15 @@ export default function Home() {
     }
 
     if (searchQuery) {
+      // Alias-aware search (audit defects 3, 4): "Ziarat White" also finds
+      // the slab spelled "Ziarat Whait", and "Indian Red Ruby" finds the
+      // stone sold as "Red Ruby New" — the old name-only substring check
+      // found neither.
       results = results.filter(marble =>
-        (marble.name || '').toLowerCase().includes(searchQuery.toLowerCase())
+        matchesProductSearch(
+          [marble.name, marble.materialType, marble.origin, marble.id, marble.description],
+          searchQuery
+        )
       );
     }
     
@@ -741,7 +753,9 @@ export default function Home() {
     }
     
     if (searchQuery) {
-      items = items.filter(m => (m.name || '').toLowerCase().includes(searchQuery.toLowerCase()));
+      items = items.filter(m =>
+        matchesProductSearch([m.name, m.category, (m as any).description], searchQuery)
+      );
     }
 
     if (searchQuery || (materialQuery && materialQuery !== 'All')) {
@@ -858,6 +872,10 @@ export default function Home() {
       .map(m => {
         const prices = m.variants?.map(v => v.price).filter((p): p is number => typeof p === 'number' && p > 0) || [];
         const basePrice = prices.length > 0 ? Math.min(...prices) : 0;
+        // Size label travels with the price (audit defect 24): the hero
+        // used to show a bare PKR number for featured stones.
+        const minVariant = (m.variants || []).filter(v => typeof v.price === 'number' && v.price > 0)
+          .sort((a, b) => a.price - b.price)[0];
         return {
           id: m.id,
           name: m.name,
@@ -872,6 +890,7 @@ export default function Home() {
           discountType: undefined as 'percentage' | 'fixed' | undefined,
           saleBadgeText: undefined as string | undefined,
           unit: m.unit || 'Sq. Ft',
+          sizeLabel: formatVariantLabel(minVariant),
           isFixing: false,
           heroHighlightOnSale: false,
           marbleObj: m as Marble | undefined,
@@ -884,6 +903,8 @@ export default function Home() {
       combined = marbles.filter(m => !m.isHidden).slice(0, 5).map(m => {
         const prices = m.variants?.map(v => v.price).filter((p): p is number => typeof p === 'number' && p > 0) || [];
         const basePrice = prices.length > 0 ? Math.min(...prices) : 0;
+        const minVariant = (m.variants || []).filter(v => typeof v.price === 'number' && v.price > 0)
+          .sort((a, b) => a.price - b.price)[0];
         return {
           id: m.id,
           name: m.name,
@@ -898,6 +919,7 @@ export default function Home() {
           discountType: undefined as 'percentage' | 'fixed' | undefined,
           saleBadgeText: undefined as string | undefined,
           unit: m.unit || 'Sq. Ft',
+          sizeLabel: formatVariantLabel(minVariant),
           isFixing: false,
           heroHighlightOnSale: false,
           marbleObj: m as Marble | undefined,
@@ -910,9 +932,46 @@ export default function Home() {
   }, [allSaleProducts, marbles]);
 
   const carouselMarbles = carouselItems;
+
+  // Hero spinner lifecycle (audit defect 7): the old code never reset
+  // heroImgLoaded when the first slide changed (seed copy -> live copy)
+  // and never timed out, so when the live catalog was slow the Light
+  // Green Onyx hero sat on the spinner forever. Now: reset per first
+  // slide, skip the spinner for a picture already loaded this session,
+  // and clear it after 8s no matter what. (Declared here, after
+  // carouselMarbles, so the effect can read it — see the cleanCategories
+  // note above about declaration order in this file.)
+  const firstHeroSlide = carouselMarbles[0];
+  useEffect(() => {
+    setHeroImgLoaded(isImageAlreadyLoaded(firstHeroSlide?.imageUrl));
+    const timer = setTimeout(() => setHeroImgLoaded(true), 8000);
+    return () => clearTimeout(timer);
+  }, [firstHeroSlide?.id, firstHeroSlide?.imageUrl]);
+
+  // Category pills strip scroll state (audit defect 20): the row used to
+  // end mid-pill ("Artificial Stor…") with no visible way to see the
+  // rest. The strip is scrollable; the fade + arrow buttons make that
+  // obvious and give a way to move it.
+  const catStripRef = useRef<HTMLDivElement>(null);
+  const [catStripAtStart, setCatStripAtStart] = useState(true);
+  const [catStripAtEnd, setCatStripAtEnd] = useState(false);
+  const updateCatStripScroll = useCallback(() => {
+    const el = catStripRef.current;
+    if (!el) return;
+    setCatStripAtStart(el.scrollLeft <= 4);
+    setCatStripAtEnd(el.scrollLeft + el.clientWidth >= el.scrollWidth - 4);
+  }, []);
+  useEffect(() => {
+    updateCatStripScroll();
+    window.addEventListener('resize', updateCatStripScroll);
+    return () => window.removeEventListener('resize', updateCatStripScroll);
+  }, [updateCatStripScroll, cleanCategories]);
+  const scrollCatStrip = (dir: 1 | -1) => {
+    catStripRef.current?.scrollBy({ left: dir * 320, behavior: 'smooth' });
+  };
   
   const handleImageClick = (marble: Marble) => {
-    router.push(`/product-detail/${marble.id}`);
+    router.push(getProductDetailHref(marble.id));
   };
 
   const handleFixingMaterialClick = (material: FixingMaterial) => {
@@ -1207,10 +1266,18 @@ export default function Home() {
                              {/* The seed copy uses a generic house photo for
                                  many products: while the live catalog is still
                                  loading, show the spinner here instead of
-                                 that house photo. */}
+                                 that house photo. Once live data has settled,
+                                 a product whose real picture is still that
+                                 house photo shows Coming Soon — the house
+                                 photo must never appear (audit defect 7). */}
                              {isSeedPlaceholderImageUrl(item.imageUrl) && !liveReady ? (
                                <div className="absolute inset-0 flex items-center justify-center bg-slate-950">
                                  <LoadingSpinner size="lg" label="تصویر لوڈ ہو رہی ہے…" labelClassName="text-white/85" />
+                               </div>
+                             ) : isSeedPlaceholderImageUrl(item.imageUrl) ? (
+                               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950 text-center p-6">
+                                 <p className="text-lg font-black uppercase tracking-wider text-amber-300">Coming Soon</p>
+                                 <p className="text-sm font-bold text-amber-100/90" dir="rtl">کمنگ سون</p>
                                </div>
                              ) : (
                                <Image
@@ -1223,6 +1290,7 @@ export default function Home() {
                                  loading={idx === 0 ? 'eager' : 'lazy'}
                                  decoding="async"
                                  onLoad={() => {
+                                   markImageLoaded(item.imageUrl);
                                    if (idx === 0) setHeroImgLoaded(true);
                                  }}
                                  onError={() => {
@@ -1230,7 +1298,7 @@ export default function Home() {
                                  }}
                                />
                              )}
-                             {idx === 0 && !heroImgLoaded && (
+                             {idx === 0 && !heroImgLoaded && !isSeedPlaceholderImageUrl(item.imageUrl) && (
                                <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-950/60 pointer-events-none">
                                  <LoadingSpinner size="lg" label="تصویر لوڈ ہو رہی ہے…" labelClassName="text-white/85" />
                                </div>
@@ -1357,9 +1425,18 @@ export default function Home() {
                   )}
                 </div>
 
-                {/* Category Pills Strip */}
-                <ScrollArea className="w-full pb-2">
-                  <div className="flex items-center gap-2.5 min-w-max py-1">
+                {/* Category Pills Strip — horizontally scrollable, with a
+                    fade + arrow buttons so it is obvious there is more to
+                    see (audit defect 20: it used to end mid-pill,
+                    "Artificial Stor…", with no way to reach the rest). */}
+                <div className="relative w-full">
+                  <div
+                    ref={catStripRef}
+                    onScroll={updateCatStripScroll}
+                    className="flex items-center gap-2.5 py-1 pb-2 pr-10 overflow-x-auto no-scrollbar scroll-smooth [&>*]:shrink-0"
+                    role="region"
+                    aria-label="Product categories — scroll for more"
+                  >
                     {/* All Categories Button */}
                     <button
                       type="button"
@@ -1442,8 +1519,35 @@ export default function Home() {
                       );
                     })}
                   </div>
-                  <ScrollBar orientation="horizontal" className="h-1.5" />
-                </ScrollArea>
+                  {/* Right fade: shows there are more categories off-screen. */}
+                  {!catStripAtEnd && (
+                    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-10 w-12 bg-gradient-to-l from-background via-background/80 to-transparent" />
+                  )}
+                  {/* Left fade, once scrolled away from the start. */}
+                  {!catStripAtStart && (
+                    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-background via-background/80 to-transparent" />
+                  )}
+                  {!catStripAtStart && (
+                    <button
+                      type="button"
+                      onClick={() => scrollCatStrip(-1)}
+                      aria-label={language === 'ur' ? 'پچھلی کیٹیگریز' : 'Previous categories'}
+                      className="absolute left-0 top-1/2 -translate-y-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-border/70 bg-card shadow-md text-foreground hover:bg-accent cursor-pointer"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                  )}
+                  {!catStripAtEnd && (
+                    <button
+                      type="button"
+                      onClick={() => scrollCatStrip(1)}
+                      aria-label={language === 'ur' ? 'اگلی کیٹیگریز دیکھیں' : 'See more categories'}
+                      className="absolute right-0 top-1/2 -translate-y-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-primary/40 bg-primary text-primary-foreground shadow-md hover:bg-primary/90 cursor-pointer"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {liveReady && catalogStale && (
@@ -1532,7 +1636,7 @@ export default function Home() {
                                         catalogReady={liveReady}
                                         onImageClick={handleImageClick}
                                         onDesignClick={(id) => {
-                                          router.push(`/product-detail/${id}#product-calculators`);
+                                          router.push(`${getProductDetailHref(id)}#product-calculators`);
                                         }}
                                         itemNumber={index + 1}
                                       />
@@ -1559,7 +1663,7 @@ export default function Home() {
                                                         catalogReady={liveReady}
                                                         onImageClick={handleImageClick}
                                                         onDesignClick={(id) => {
-                                                            router.push(`/product-detail/${id}#product-calculators`);
+                                                            router.push(`${getProductDetailHref(id)}#product-calculators`);
                                                         }}
                                                         itemNumber={index + 1}
                                                     />
@@ -1967,22 +2071,35 @@ export default function Home() {
                                         className="group relative rounded-xl overflow-hidden border bg-card hover:ring-4 hover:ring-primary/50 transition-all shadow-md hover:shadow-2xl"
                                     >
                                         <div className="relative aspect-square">
-                                            <Image src={marble.imageUrl || `https://placehold.co/400x400?text=${encodeURIComponent(marble.name)}`} alt={marble.name} fill className="object-cover transition-transform duration-500 group-hover:scale-110" />
+                                            {isSeedPlaceholderImageUrl(marble.imageUrl) ? (
+                                                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-gradient-to-br from-slate-900 via-zinc-900 to-slate-950 text-center p-4">
+                                                    <p className="text-base font-black uppercase tracking-wider text-amber-300">Coming Soon</p>
+                                                    <p className="text-xs font-bold text-amber-100/90" dir="rtl">کمنگ سون</p>
+                                                </div>
+                                            ) : (
+                                                <Image src={marble.imageUrl || `https://placehold.co/400x400?text=${encodeURIComponent(marble.name)}`} alt={marble.name} fill className="object-cover transition-transform duration-500 group-hover:scale-110" />
+                                            )}
                                             <div className="absolute inset-0 bg-black/20 group-hover:bg-black/40 transition-colors" />
                                             
                                             {/* Dual Button Overlay */}
                                             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                {((marble.variants || []).some(v => typeof v.price === 'number' && v.price > 0) && !marble.isComingSoon) ? (
                                                 <Button 
                                                     className="bg-primary text-primary-foreground font-bold shadow-lg w-36"
                                                     size="sm"
                                                     onClick={() => {
                                                         setViewAllCategory(null);
-                                                        router.push(`/product-detail/${marble.id}#product-calculators`);
+                                                        router.push(`${getProductDetailHref(marble.id)}#product-calculators`);
                                                     }}
                                                 >
                                                     <Calculator className="mr-2 h-4 w-4" />
                                                     Details &amp; Calc
                                                 </Button>
+                                                ) : (
+                                                <span className="bg-amber-500/90 text-slate-950 font-bold shadow-lg w-36 text-center text-sm py-2 rounded-md">
+                                                    Coming Soon
+                                                </span>
+                                                )}
                                                 <Button 
                                                     variant="secondary"
                                                     className="font-bold shadow-lg w-36"
@@ -2001,7 +2118,7 @@ export default function Home() {
                                             <div className="flex items-start justify-between gap-1 flex-col">
                                                 <p className="text-sm font-bold truncate w-full leading-tight">{marble.name}</p>
                                                 <p className="text-xs font-bold text-primary">
-                                                    {(() => { const vs = (marble.variants || []).filter(v => typeof v.price === 'number' && v.price > 0).sort((a, b) => a.price - b.price); const mv = vs[0]; if (!mv) return ''; const label = `${(mv.size || '').split('(')[0].trim()}${mv.thickness ? ` ${mv.thickness}` : ''}`.trim(); return `PKR ${mv.price.toLocaleString()}/sqft${label ? ` · ${label}` : ''}`; })()}
+                                                    {(() => { const vs = (marble.variants || []).filter(v => typeof v.price === 'number' && v.price > 0).sort((a, b) => a.price - b.price); const mv = vs[0]; if (!mv) return 'Coming Soon'; const label = `${(mv.size || '').split('(')[0].trim()}${mv.thickness ? ` ${mv.thickness}` : ''}`.trim(); const unit = ['Vanity', 'Inlay', 'Antique'].includes(marble.materialType) ? '/pc' : '/sqft'; return `PKR ${mv.price.toLocaleString()}${unit}${label ? ` · ${label}` : ''}`; })()}
                                                 </p>
                                             </div>
                                         </div>

@@ -33,7 +33,8 @@ import { useLanguage } from '@/context/language-context';
 import { Slider } from './ui/slider';
 import { cn } from '@/lib/utils';
 import { getSlabWidthInches } from '@/lib/slab-width';
-import { SlabWidthWarning } from '@/components/slab-width-warning';
+import { SlabWidthWarning, isSlabWidthExceeded } from '@/components/slab-width-warning';
+import { QuoteBreakdown, quotePreview } from './stone-expert-bill';
 
 export type LayoutType = 'straight' | 'l-shape-right' | 'l-shape-left' | 'u-shape';
 
@@ -82,7 +83,7 @@ export function KitchenDesigner({
   initialState,
   onCancel,
 }: KitchenDesignerProps) {
-  const { costs } = useCalculation();
+  const { costs, setLiveCalculation } = useCalculation();
   const { language } = useLanguage();
   const isUr = language === 'ur';
 
@@ -92,6 +93,7 @@ export function KitchenDesigner({
   const [selectedEdges, setSelectedEdges] = useState<Record<string, boolean>>(
     initialState?.selectedEdges || {
       top_front: true,
+      top_back: false,
       top_left: false,
       top_right: false,
       left_front: true,
@@ -390,17 +392,31 @@ export function KitchenDesigner({
 
     islands.forEach((i) => (areaIn += getArea(i)));
 
-    const sqFt = areaIn / 144;
-    const finalSqFt = sqFt * (1 + (costs.wastagePercentage || 15) / 100);
-    const matCost = finalSqFt * rate;
-
     const activePieces: Array<Piece | Island> = [topPiece, ...islands];
     if (layout === 'l-shape-left' || layout === 'u-shape') activePieces.push(leftPiece);
     if (layout === 'l-shape-right' || layout === 'u-shape') activePieces.push(rightPiece);
 
+    // Sink / stove cut-outs are holes: their area is NOT marble — deduct
+    // it before the sq.ft is worked out (audit defect 13).
     const cutouts = activePieces.flatMap((p) => p.cutouts);
-    const sinkCost = cutouts.filter((c) => c.type === 'sink').length * (costs.sinkCutCost || 3000);
-    const stoveCost = cutouts.filter((c) => c.type === 'stove').length * (costs.stoveCutCost || 3000);
+    const cutoutAreaIn = cutouts.reduce(
+      (acc, c) =>
+        acc +
+        getInches(String(c.width || 0), selectedUnit) *
+          getInches(String(c.depth || 0), selectedUnit),
+      0
+    );
+    areaIn = Math.max(0, areaIn - cutoutAreaIn);
+
+    const sqFt = areaIn / 144;
+    const cutoutSqFt = cutoutAreaIn / 144;
+    const finalSqFt = sqFt * (1 + (costs.wastagePercentage || 15) / 100);
+    const matCost = Math.round(finalSqFt * rate);
+
+    const sinkCount = cutouts.filter((c) => c.type === 'sink').length;
+    const stoveCount = cutouts.filter((c) => c.type === 'stove').length;
+    const sinkCost = sinkCount * (costs.sinkCutCost || 3000);
+    const stoveCost = stoveCount * (costs.stoveCutCost || 3000);
 
     let totalEdgeInches = 0;
     const profile = edgeProfiles[profileType];
@@ -427,6 +443,11 @@ export function KitchenDesigner({
                   : layout === 'l-shape-right'
                     ? tL - rW
                     : tL - lW - rW;
+          // Back (wall-side) edge — the full top length in every layout:
+          // the wings join at the front, so the back is fully exposed.
+          // It had no edge at all before, so toggling it changed nothing
+          // (audit defect 12).
+          if (edgeId === 'top_back') totalEdgesInConfiguredUnit += tL;
           if (edgeId === 'top_left' && (layout === 'straight' || layout === 'l-shape-right'))
             totalEdgesInConfiguredUnit += tW;
           if (edgeId === 'top_right' && (layout === 'straight' || layout === 'l-shape-left'))
@@ -448,18 +469,26 @@ export function KitchenDesigner({
       totalEdgeInches = getInches(totalEdgesInConfiguredUnit.toString(), selectedUnit);
     }
 
-    const edgeProfileCost = (totalEdgeInches / 12) * profile.price;
+    const edgeProfileCost = Math.round((totalEdgeInches / 12) * profile.price);
+    const edgeRft = totalEdgeInches / 12;
+
+    // Whole-PKR rounding: the total is the sum of the rounded lines.
+    const total = matCost + sinkCost + stoveCost + edgeProfileCost;
 
     return {
       finalSqFt,
       materialCost: matCost,
       sinkCost,
       stoveCost,
-      total: matCost + sinkCost + stoveCost + edgeProfileCost,
+      sinkCount,
+      stoveCount,
+      cutoutSqFt,
+      total,
       rate,
       totalSqFt: sqFt,
       wastagePercentage: costs.wastagePercentage || 15,
       edgeProfileCost,
+      edgeRft,
     };
   }, [
     layout,
@@ -477,7 +506,92 @@ export function KitchenDesigner({
     getInches,
   ]);
 
+  // Live summary (defect 15): publish the running total so the header
+  // summary shows it before Save; cleared on unmount / on save.
+  useEffect(() => {
+    setLiveCalculation({ name: `Kitchen — ${marble?.name ?? ''}`.trim(), total: Math.round(calculations.total) });
+    return () => setLiveCalculation(null);
+  }, [calculations.total, marble?.name, setLiveCalculation]);
+
+  // Itemised preview (defect 9): the same shared totals the bill charges.
+  const preview = useMemo(
+    () =>
+      quotePreview('kitchen', {
+        netSqFt: calculations.totalSqFt,
+        grossSqFt: calculations.finalSqFt,
+        materialCost: calculations.materialCost,
+        edgeCost: calculations.edgeProfileCost,
+        extras: [
+          {
+            label: isUr
+              ? `سنک کٹ آؤٹ (${calculations.sinkCount})`
+              : `Sink cutout (${calculations.sinkCount})`,
+            amount: calculations.sinkCost,
+          },
+          {
+            label: isUr
+              ? `چولہا کٹ آؤٹ (${calculations.stoveCount})`
+              : `Stove cutout (${calculations.stoveCount})`,
+            amount: calculations.stoveCost,
+          },
+        ],
+        materialDetail: `${calculations.finalSqFt.toFixed(2)} sq.ft (gross, incl. ${calculations.wastagePercentage}% wastage) @ PKR ${(selectedVariant?.price ?? 0).toLocaleString()}/sq.ft`,
+        edgeDetail: `${calculations.edgeRft.toFixed(2)} RFT ${edgeProfiles[profileType]?.name || ''} @ PKR ${(edgeProfiles[profileType]?.price ?? 0).toLocaleString()}/RFT`,
+      }),
+    [calculations, isUr, profileType, selectedVariant?.price]
+  );
+
+  // Area working (defect 13): cut-out area is deducted from the marble.
+  const areaWorking = useMemo(
+    () => (
+      <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
+        {isUr ? 'رقبہ: ' : 'Area: '}
+        {(calculations.totalSqFt + calculations.cutoutSqFt).toFixed(2)} sq.ft
+        {calculations.cutoutSqFt > 0 && (
+          <>
+            {' − '}
+            {isUr ? 'کٹ آؤٹ' : 'cut-outs'} {calculations.cutoutSqFt.toFixed(2)}
+          </>
+        )}
+        {' = '}
+        <strong>{calculations.totalSqFt.toFixed(2)} sq.ft</strong>
+        {' + '}
+        {calculations.wastagePercentage}% {isUr ? 'ویسٹیج' : 'wastage'}
+        {' = '}
+        <strong>{calculations.finalSqFt.toFixed(2)} sq.ft</strong>
+      </p>
+    ),
+    [calculations, isUr]
+  );
+
+  // Which edges are polished, in words (defect 12): the red wavy line on
+  // the diagram is the polished edge — front (سامنے) is the long edge
+  // facing the room, back (پیچھے) is the wall-side edge.
+  const polishedEdgeSummary = useMemo(() => {
+    const names: Record<string, string> = {
+      top_front: isUr ? 'سامنے' : 'Front',
+      top_back: isUr ? 'پیچھے (دیوار والی)' : 'Back (wall side)',
+      top_left: isUr ? 'بائیں' : 'Left',
+      top_right: isUr ? 'دائیں' : 'Right',
+      left_front: isUr ? 'بائیں ونگ سامنے' : 'Left wing front',
+      left_end: isUr ? 'بائیں ونگ سرا' : 'Left wing end',
+      left_left: isUr ? 'بائیں ونگ باہر' : 'Left wing outer',
+      right_front: isUr ? 'دائیں ونگ سامنے' : 'Right wing front',
+      right_end: isUr ? 'دائیں ونگ سرا' : 'Right wing end',
+      right_right: isUr ? 'دائیں ونگ باہر' : 'Right wing outer',
+    };
+    const picked = Object.entries(selectedEdges)
+      .filter(([, on]) => on)
+      .map(([id]) => names[id] || id.replace(/^island_\d+_/, isUr ? 'آئی لینڈ ' : 'Island '));
+    return picked.length > 0
+      ? picked.join(' · ')
+      : isUr
+        ? 'کوئی کنارہ پالش نہیں'
+        : 'No edge polished';
+  }, [selectedEdges, isUr]);
+
   const handleSave = useCallback(() => {
+    setLiveCalculation(null);
     onSave({
       total: calculations.total,
       details: {
@@ -505,6 +619,7 @@ export function KitchenDesigner({
     selectedVariant,
     selectedUnit,
     onSave,
+    setLiveCalculation,
   ]);
 
   const unitShort =
@@ -755,6 +870,11 @@ export function KitchenDesigner({
             <button
               type="button"
               onClick={(e) => addCutout(e, 'sink')}
+              title={
+                isUr
+                  ? `سنک کٹ آؤٹ — PKR ${(costs.sinkCutCost || 3000).toLocaleString()} (دبانے سے پہلے قیمت)`
+                  : `Sink cutout — PKR ${(costs.sinkCutCost || 3000).toLocaleString()} (price shown before adding)`
+              }
               className="flex items-center justify-center gap-1 h-8 px-1.5 rounded-lg border border-blue-200 dark:border-blue-800/80 bg-white/95 dark:bg-slate-900/95 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/60 text-[10px] sm:text-[11px] font-bold whitespace-nowrap shadow-sm transition-colors cursor-pointer"
             >
               <Droplets className="h-3 w-3 shrink-0" />
@@ -764,11 +884,23 @@ export function KitchenDesigner({
             <button
               type="button"
               onClick={(e) => addCutout(e, 'stove')}
+              title={
+                isUr
+                  ? `چولہا کٹ آؤٹ — PKR ${(costs.stoveCutCost || 3000).toLocaleString()} (دبانے سے پہلے قیمت)`
+                  : `Stove cutout — PKR ${(costs.stoveCutCost || 3000).toLocaleString()} (price shown before adding)`
+              }
               className="flex items-center justify-center gap-1 h-8 px-1.5 rounded-lg border border-orange-200 dark:border-orange-800/80 bg-white/95 dark:bg-slate-900/95 text-orange-700 dark:text-orange-300 hover:bg-orange-50 dark:hover:bg-orange-950/60 text-[10px] sm:text-[11px] font-bold whitespace-nowrap shadow-sm transition-colors cursor-pointer"
             >
               <Flame className="h-3 w-3 shrink-0" />
               <span>{isUr ? '+ چولہا' : '+ Stove'}</span>
             </button>
+
+            {/* Cutout price, shown BEFORE adding (defect 13). */}
+            <p className="text-center text-[9px] leading-tight font-semibold text-slate-500 dark:text-slate-400 px-0.5">
+              {isUr
+                ? `سنک PKR ${(costs.sinkCutCost || 3000).toLocaleString()} · چولہا PKR ${(costs.stoveCutCost || 3000).toLocaleString()}`
+                : `Sink PKR ${(costs.sinkCutCost || 3000).toLocaleString()} · Stove PKR ${(costs.stoveCutCost || 3000).toLocaleString()}`}
+            </p>
 
             <button
               type="button"
@@ -1064,11 +1196,29 @@ export function KitchenDesigner({
               type="button"
               size="sm"
               onClick={handleSave}
-              disabled={calculations.total <= 0}
+              disabled={
+                calculations.total <= 0 ||
+                (activePiece
+                  ? isSlabWidthExceeded(
+                      getInches(activePiece.width, selectedUnit),
+                      getSlabWidthInches(selectedVariant).slabWidthIn
+                    )
+                  : false)
+              }
+              data-slab-width-warning={
+                activePiece
+                  ? String(
+                      isSlabWidthExceeded(
+                        getInches(activePiece.width, selectedUnit),
+                        getSlabWidthInches(selectedVariant).slabWidthIn
+                      )
+                    )
+                  : 'false'
+              }
               className="h-8 px-3 text-xs font-extrabold gap-1.5 whitespace-nowrap shrink-0"
             >
               <Save className="h-3.5 w-3.5" />
-              <span>{isUr ? 'محفوظ کریں' : 'Save'}</span>
+              <span>{isUr ? 'کوٹیشن میں محفوظ کریں' : 'Save to Quotation'}</span>
             </Button>
           </div>
         </div>
@@ -1083,6 +1233,24 @@ export function KitchenDesigner({
               {...getSlabWidthInches(selectedVariant)}
               pieceLabel={activePieceLabel}
             />
+          </div>
+        )}
+
+        {/* Polished edges, in words (defect 12) + itemised breakdown (defect 9). */}
+        {calculations.total > 0 && (
+          <div className="px-2.5 pb-2.5 space-y-2">
+            <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              <span className="font-bold text-slate-800 dark:text-slate-100">
+                {isUr ? 'پالش والے کنارے (سرخ لکیر): ' : 'Polished edges (red wavy line): '}
+              </span>
+              {polishedEdgeSummary}
+              <span className="block text-slate-500 dark:text-slate-400">
+                {isUr
+                  ? 'سامنے = کمرے کی طرف والا لمبا کنارہ، پیچھے = دیوار والا کنارہ۔'
+                  : 'Front = the long edge facing the room, back = the wall-side edge.'}
+              </span>
+            </p>
+            <QuoteBreakdown preview={preview} isUr={isUr} areaWorking={areaWorking} />
           </div>
         )}
       </div>

@@ -59,7 +59,11 @@ export default function BuildYourHomePage() {
   const { toast } = useToast();
 
   // Active Top Tab: 'maintenance' | 'new-projects' | 'interior-system'
-  const [activeTab, setActiveTab] = useState<'maintenance' | 'new-projects' | 'interior-system'>('maintenance');
+  // Default is new-projects: this page IS the Build Your Home tool, and
+  // opening on the Maintenance tab made it look like the page was "under
+  // maintenance" with no tool (audit defect 2). The maintenance
+  // calculator is still one tap away on its own tab.
+  const [activeTab, setActiveTab] = useState<'maintenance' | 'new-projects' | 'interior-system'>('new-projects');
 
   // Dynamic Rates Configuration from Admin Settings
   const [rates, setRates] = useState<BuildYourHomeRates>(defaultBuildYourHomeRates);
@@ -506,8 +510,9 @@ export default function BuildYourHomePage() {
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <Header />
 
-      {/* Hero Header */}
-      <div className="relative bg-gradient-to-b from-slate-950 via-slate-900 to-background text-white border-b border-slate-800 overflow-hidden py-12 md:py-16">
+      {/* Hero Header — top margin clears the fixed header (same clip as
+          the renovation page: the title sat under the header). */}
+      <div className="relative bg-gradient-to-b from-slate-950 via-slate-900 to-background text-white border-b border-slate-800 overflow-hidden py-12 md:py-16 mt-16 md:mt-28">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-amber-500/15 via-transparent to-transparent pointer-events-none" />
         
         <div className="container px-4 md:px-6 relative z-10 mx-auto text-center space-y-4 max-w-4xl">

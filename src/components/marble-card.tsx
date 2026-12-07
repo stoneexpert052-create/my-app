@@ -17,8 +17,128 @@ import { formatSaleBadgeText } from '@/lib/utils';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { getSeoImageUrl, getSeoImageAlt } from '@/lib/seo';
 import { isSeedPlaceholderImageUrl } from '@/lib/instant-catalog';
-import { LoadingSpinner } from '@/components/loading-spinner';
+import { LoadingSpinner, isImageAlreadyLoaded, markImageLoaded } from '@/components/loading-spinner';
 import React, { useState, useEffect } from 'react';
+
+// --- Shared product search / link helpers (audit defects 3, 4, 5, 6) ---
+// Kept here (imported by home + products pages) so the same matching rules
+// run everywhere instead of three different substring checks drifting apart.
+
+/** Live Firestore document ids keep their (misspelled) spelling — the
+ *  record itself is admin data and must not be renamed from code. These
+ *  aliases let the correctly-spelled public link resolve to the real record.
+ *  e.g. /product-detail/red-ruby-new opens the Red Ruby New record whose
+ *  document id is still `red-rubby-new`. A true 301 needs the doc renamed
+ *  in Firestore (admin), which code cannot do. */
+export const PRODUCT_ID_ALIASES: Record<string, string> = {
+  'red-ruby-new': 'red-rubby-new',
+  'indian-red-ruby': 'red-rubby-new',
+};
+
+export function resolveProductId(id: string | undefined | null): string {
+  const raw = (id || '').trim();
+  return PRODUCT_ID_ALIASES[raw.toLowerCase()] || raw;
+}
+
+/** Canonical public link for a product: correctly-spelled alias when one
+ *  exists, otherwise the record id itself. */
+export function getProductDetailHref(id: string): string {
+  const alias = Object.keys(PRODUCT_ID_ALIASES).find(
+    (key) => PRODUCT_ID_ALIASES[key] === id
+  );
+  return `/product-detail/${alias || id}`;
+}
+
+/** Normalise a search string so common misspellings still find the stone:
+ *  "Ziarat White" must find "Ziarat Whait", "red ruby" must find the
+ *  record spelled "red-rubby-new". */
+export function normalizeSearchText(value: string | undefined | null): string {
+  return (value || '')
+    .toLowerCase()
+    .replace(/whait/g, 'white')
+    .replace(/rubby/g, 'ruby')
+    .replace(/[^a-z0-9\u0600-\u06FF]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Extra names a query may mean. Key and values are matched after
+ *  normalisation. "Indian Red Ruby" is the stone sold as "Red Ruby New"
+ *  (36" granite, app rate 1,725) — there is no separate live record. */
+const SEARCH_ALIASES: Record<string, string[]> = {
+  'indian red ruby': ['red ruby new', 'red-rubby-new'],
+  'red ruby': ['red ruby new'],
+};
+
+/** True when any of the given texts matches the query, after normalising
+ *  both sides and expanding known aliases. */
+export function matchesProductSearch(
+  haystacks: Array<string | undefined | null>,
+  query: string | undefined | null
+): boolean {
+  const q = normalizeSearchText(query);
+  if (!q) return true;
+  const hay = haystacks.map((h) => normalizeSearchText(h)).join(' | ');
+  if (hay.includes(q)) return true;
+  const aliases = SEARCH_ALIASES[q] || [];
+  return aliases.some((a) => hay.includes(normalizeSearchText(a)));
+}
+
+/** A description that is really a supplier-portal stub ("Quick portal
+ *  submission by …", written by the portal at submit time) is not a
+ *  description at all — display code must treat it as missing. */
+export function isPlaceholderDescription(description: string | undefined | null): boolean {
+  const text = (description || '').trim();
+  return text === '' || /quick portal submission/i.test(text);
+}
+
+/** One-line size label for a variant, e.g. "Counter 2CM" / "Gangsaw 2 CM".
+ *  Sir's rule: a price is never shown bare — its size travels with it. */
+export function formatVariantLabel(variant: { size?: string; thickness?: string } | null | undefined): string {
+  if (!variant) return '';
+  return `${(variant.size || '').split('(')[0].trim()}${variant.thickness ? ` ${variant.thickness}` : ''}`.trim();
+}
+
+/** Cheapest priced variant — the one the card advertises as "Starting
+ *  Price", so the card price and the calculator's default rate agree. */
+export function cheapestPricedVariant(marble: Marble) {
+  return (marble.variants || [])
+    .filter((v) => typeof v.price === 'number' && v.price > 0)
+    .sort((a, b) => a.price - b.price)[0] || null;
+}
+
+export function hasPricedVariant(marble: Marble): boolean {
+  return cheapestPricedVariant(marble) !== null;
+}
+
+/** Proper description built from the product's own data, used when the
+ *  stored description is empty or a portal stub (audit defect 6). Never
+ *  invents a rate: every price shown comes from the product's variants. */
+export function buildProductDescription(marble: Marble): string {
+  const type = marble.materialType || 'stone';
+  const origin = marble.origin === 'Imported' ? 'imported' : 'local';
+  const priced = (marble.variants || []).filter(
+    (v) => typeof v.price === 'number' && v.price > 0
+  );
+  const unit = ['Vanity', 'Inlay', 'Antique'].includes(marble.materialType) ? 'pc' : 'sqft';
+  const formats =
+    priced.length > 0
+      ? ` Available in ${priced
+          .map(
+            (v) =>
+              `${formatVariantLabel(v) || 'Standard'} at PKR ${v.price.toLocaleString()}/${unit}`
+          )
+          .join('; ')}.`
+      : ' Rates are being updated — please ask on WhatsApp for the live rate.';
+  const uses = marble.uses ? ` Best for ${marble.uses}.` : '';
+  return `${marble.name} — ${origin} ${type} from Stone Expert, Islamabad.${formats}${uses}`;
+}
+
+export function getDisplayDescription(marble: Marble): string {
+  return isPlaceholderDescription(marble.description)
+    ? buildProductDescription(marble)
+    : (marble.description as string);
+}
 
 interface MarbleCardProps {
   marble: Marble;
@@ -58,10 +178,12 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
   // While the picture is still downloading, show a round spinner + a short
   // line instead of a stuck building/house photo, so the customer knows
   // the picture is still loading. On failure show a plain empty state.
-  const [imgLoading, setImgLoading] = useState(true);
+  // An image that already loaded once this session (hero, another card)
+  // never shows the spinner again — it is cached, not loading.
+  const [imgLoading, setImgLoading] = useState(() => !isImageAlreadyLoaded(imageUrl));
   const [imgError, setImgError] = useState(false);
   useEffect(() => {
-    setImgLoading(true);
+    setImgLoading(!isImageAlreadyLoaded(imageUrl));
     setImgError(false);
   }, [imageUrl]);
 
@@ -75,6 +197,11 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
     ? `${(minVariant.size || '').split('(')[0].trim()}${minVariant.thickness ? ` ${minVariant.thickness}` : ''}`.trim()
     : '';
   const isComingSoonCard = !hasRealImage && !minPrice;
+  // A stone with no priced variant (price 0 / Coming Soon) must never
+  // enter an order: its card offers no calculator or quotation button,
+  // only a disabled Coming Soon button (audit defect 21).
+  const isBuyable = minPrice !== null && !marble.isComingSoon;
+  const detailHref = getProductDetailHref(marble.id);
 
   return (
     <>
@@ -82,7 +209,7 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
         
         {/* Material Image or Coming Soon Visual */}
         <Link 
-          href={`/product-detail/${marble.id}`}
+          href={detailHref}
           prefetch={false}
           className="aspect-square w-full overflow-hidden relative block bg-slate-950"
         >
@@ -104,7 +231,10 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
                 unoptimized={imageUrl.startsWith('data:') || imageUrl.startsWith('/api/stone-image/')}
-                onLoad={() => setImgLoading(false)}
+                onLoad={() => {
+                  markImageLoaded(imageUrl);
+                  setImgLoading(false);
+                }}
                 onError={() => {
                   setImgLoading(false);
                   setImgError(true);
@@ -268,7 +398,15 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
         </CardContent>
 
         <CardFooter className="p-4 pt-0">
-          {onDesignClick ? (
+          {!isBuyable ? (
+            <Button
+              disabled
+              className="w-full font-bold text-sm h-11 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/15"
+            >
+              <Clock className="mr-2 h-4 w-4" />
+              Coming Soon • کمنگ سون
+            </Button>
+          ) : onDesignClick ? (
             <Button 
               className="w-full font-bold text-sm h-11 group-hover:bg-primary group-hover:text-primary-foreground transition-all flex items-center justify-center cursor-pointer rounded-xl"
               onClick={() => onDesignClick(marble.id)}
@@ -278,7 +416,7 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
             </Button>
           ) : (
             <Button asChild className="w-full font-bold text-sm h-11 group-hover:bg-primary group-hover:text-primary-foreground transition-all rounded-xl">
-              <Link href={`/product-detail/${marble.id}#product-calculators`} prefetch={false} className="flex items-center justify-center">
+              <Link href={`${detailHref}#product-calculators`} prefetch={false} className="flex items-center justify-center">
                 {isPerPiece ? <ShoppingCart className="mr-2 h-4 w-4" /> : <Calculator className="mr-2 h-4 w-4" />}
                 {isPerPiece ? 'Add to Quotation' : 'Details & Calculators'}
               </Link>
