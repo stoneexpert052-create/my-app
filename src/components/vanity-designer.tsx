@@ -946,26 +946,20 @@ export function VanityDesigner({
                 type="button"
                 aria-label="Zoom out"
                 onClick={() => setZoomLevel((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
-                className="h-7 w-7 flex items-center justify-center rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </button>
+                className="h-7 px-1.5 flex items-center justify-center gap-0.5 rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer text-[10px] font-bold"
+              ><ZoomOut className="h-3 w-3 shrink-0" /><span>{isUr ? 'چھوٹا' : 'Out'}</span></button>
               <button
                 type="button"
                 aria-label="Reset zoom"
                 onClick={() => setZoomLevel(1)}
-                className="h-7 w-7 flex items-center justify-center rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer"
-              >
-                <RotateCw className="h-3 w-3" />
-              </button>
+                className="h-7 px-1.5 flex items-center justify-center gap-0.5 rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer text-[10px] font-bold"
+              ><RotateCw className="h-3 w-3 shrink-0" /><span>{isUr ? 'اصل' : '1:1'}</span></button>
               <button
                 type="button"
                 aria-label="Zoom in"
                 onClick={() => setZoomLevel((z) => Math.min(1.6, Number((z + 0.1).toFixed(2))))}
-                className="h-7 w-7 flex items-center justify-center rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer"
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-              </button>
+                className="h-7 px-1.5 flex items-center justify-center gap-0.5 rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer text-[10px] font-bold"
+              ><ZoomIn className="h-3 w-3 shrink-0" /><span>{isUr ? 'بڑا' : 'In'}</span></button>
             </div>
           </div>
         </div>
@@ -1209,10 +1203,8 @@ export function VanityDesigner({
                   type="button"
                   aria-label="Close backsplash editor"
                   onClick={() => setActivePanel(null)}
-                  className="h-6 w-6 flex items-center justify-center rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                  className="h-6 px-1.5 flex items-center justify-center gap-0.5 rounded text-slate-500 hover:bg-slate-100 cursor-pointer text-[10px] font-bold"
+                ><X className="h-3 w-3 shrink-0" /><span>{isUr ? 'بند' : 'Close'}</span></button>
               </div>
               <div className="flex items-center gap-1.5">
                 {(['back', 'left', 'right'] as const).map((side) => {
@@ -1280,10 +1272,8 @@ export function VanityDesigner({
                   type="button"
                   aria-label="Close lutak editor"
                   onClick={() => setActivePanel(null)}
-                  className="h-6 w-6 flex items-center justify-center rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                  className="h-6 px-1.5 flex items-center justify-center gap-0.5 rounded text-slate-500 hover:bg-slate-100 cursor-pointer text-[10px] font-bold"
+                ><X className="h-3 w-3 shrink-0" /><span>{isUr ? 'بند' : 'Close'}</span></button>
               </div>
               <div className="flex items-center gap-1.5">
                 {(['front', 'left', 'right'] as const).map((side) => {
@@ -1352,10 +1342,8 @@ export function VanityDesigner({
                     type="button"
                     aria-label="Delete basin"
                     onClick={() => removeSink(activeVanity.id, activeSink.id)}
-                    className="h-6 w-6 flex items-center justify-center rounded text-rose-600 hover:bg-rose-50 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                    className="h-6 px-1.5 flex items-center justify-center gap-0.5 rounded text-rose-600 hover:bg-rose-50 cursor-pointer text-[10px] font-bold"
+                  ><Trash2 className="h-3 w-3 shrink-0" /><span>{isUr ? 'حذف' : 'Delete'}</span></button>
                   <button
                     type="button"
                     aria-label="Close basin editor"
@@ -1363,10 +1351,8 @@ export function VanityDesigner({
                       setActivePanel(null);
                       setActiveSinkId(null);
                     }}
-                    className="h-6 w-6 flex items-center justify-center rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                    className="h-6 px-1.5 flex items-center justify-center gap-0.5 rounded text-slate-500 hover:bg-slate-100 cursor-pointer text-[10px] font-bold"
+                  ><X className="h-3 w-3 shrink-0" /><span>{isUr ? 'بند' : 'Close'}</span></button>
                 </div>
               </div>
 

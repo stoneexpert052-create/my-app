@@ -16,6 +16,7 @@ import { Toaster } from '@/components/ui/toaster';
 import { SharedDomainRedirect } from '@/components/shared-domain-redirect';
 import { AppPreloader } from '@/components/app-preloader';
 import { VisitTracker } from '@/components/visit-tracker';
+import { ScreenWakeLock } from '@/components/screen-wake-lock';
 import {
   ChunkErrorBoundary,
   ChunkRecoveryListener,
@@ -61,6 +62,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
                     {/* Anonymous visit counter — fire-and-forget, never
                         blocks the page; counts only in the admin panel. */}
                     <VisitTracker />
+                    {/* App-wide screen wake lock: keeps the phone screen on
+                        while the app is open (voice assistant included). */}
+                    <ScreenWakeLock />
                     <Toaster />
                   </FullscreenImageProvider>
                 </CalculationProvider>

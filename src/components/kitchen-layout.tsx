@@ -280,6 +280,34 @@ export function KitchenLayout({
                   className="cursor-pointer transition-all"
                   onClick={(e) => { e.stopPropagation(); if (setActiveCutout) setActiveCutout(c); }}
               />
+              {/* Pictogram so the cut-out looks like what it is — a sink
+                  with a tap and a drain, a hob with four burners. */}
+              {c.type === 'sink' && rectW >= 28 && rectH >= 18 && (
+                <g className="pointer-events-none" stroke="#0066cc" fill="none">
+                  {/* tap on the back edge of the sink */}
+                  <circle cx={rectX + rectW / 2 - 5} cy={rectY} r="1.4" fill="#0066cc" stroke="none" />
+                  <circle cx={rectX + rectW / 2 + 5} cy={rectY} r="1.4" fill="#0066cc" stroke="none" />
+                  <path d={`M ${rectX + rectW / 2} ${rectY} L ${rectX + rectW / 2} ${rectY - 5} L ${rectX + rectW / 2 + 6} ${rectY - 5}`} strokeWidth="1.6" />
+                  <circle cx={rectX + rectW / 2 + 6} cy={rectY - 4} r="1" fill="#0066cc" stroke="none" />
+                  {/* drain, low in the basin */}
+                  {rectH >= 26 && (
+                    <g>
+                      <circle cx={rectX + rectW / 2} cy={rectY + rectH - 6} r="2.2" strokeWidth="1.2" />
+                      <circle cx={rectX + rectW / 2} cy={rectY + rectH - 6} r="0.8" fill="#0066cc" stroke="none" />
+                    </g>
+                  )}
+                </g>
+              )}
+              {c.type === 'stove' && rectW >= 28 && rectH >= 18 && (
+                <g className="pointer-events-none" stroke="#ea580c" fill="none">
+                  {[[0.25, 0.28], [0.75, 0.28], [0.25, 0.72], [0.75, 0.72]].map(([fx, fy], i) => (
+                    <g key={i}>
+                      <circle cx={rectX + rectW * fx} cy={rectY + rectH * fy} r={Math.min(rectW, rectH) * 0.16} strokeWidth="1.4" />
+                      <circle cx={rectX + rectW * fx} cy={rectY + rectH * fy} r="1" fill="#ea580c" stroke="none" />
+                    </g>
+                  ))}
+                </g>
+              )}
               <g className="pointer-events-none">
                 <text
                   x={rectX + rectW/2} y={rectY + rectH/2 - (rectW >= 60 ? 4 : 0)}

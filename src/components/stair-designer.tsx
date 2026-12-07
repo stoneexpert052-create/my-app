@@ -29,11 +29,16 @@ import {
   Footprints,
   Undo2,
   Redo2,
-  Square,
   Columns2,
   Eye,
   Ruler,
 } from 'lucide-react';
+import {
+  StepIcon,
+  LandingIcon,
+  TwoSamosaIcon,
+  ThreeSamosaIcon,
+} from './calculator-diagrams';
 import {
   StairLayout,
   type StairSegment,
@@ -1195,26 +1200,20 @@ export function StairDesigner({
                 type="button"
                 aria-label="Zoom out"
                 onClick={() => setZoomLevel((z) => Math.max(0.55, Number((z - 0.1).toFixed(2))))}
-                className="h-7 w-7 flex items-center justify-center rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </button>
+                className="h-7 px-1.5 flex items-center justify-center gap-0.5 rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer text-[10px] font-bold"
+              ><ZoomOut className="h-3 w-3 shrink-0" /><span>{isUr ? 'چھوٹا' : 'Out'}</span></button>
               <button
                 type="button"
                 aria-label="Reset zoom"
                 onClick={() => setZoomLevel(1)}
-                className="h-7 w-7 flex items-center justify-center rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer"
-              >
-                <RotateCw className="h-3 w-3" />
-              </button>
+                className="h-7 px-1.5 flex items-center justify-center gap-0.5 rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer text-[10px] font-bold"
+              ><RotateCw className="h-3 w-3 shrink-0" /><span>{isUr ? 'اصل' : '1:1'}</span></button>
               <button
                 type="button"
                 aria-label="Zoom in"
                 onClick={() => setZoomLevel((z) => Math.min(1.6, Number((z + 0.1).toFixed(2))))}
-                className="h-7 w-7 flex items-center justify-center rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer"
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-              </button>
+                className="h-7 px-1.5 flex items-center justify-center gap-0.5 rounded-md text-slate-700 hover:bg-white transition-colors cursor-pointer text-[10px] font-bold"
+              ><ZoomIn className="h-3 w-3 shrink-0" /><span>{isUr ? 'بڑا' : 'In'}</span></button>
             </div>
           </div>
         </div>
@@ -1466,7 +1465,7 @@ export function StairDesigner({
               onClick={addStepFlight}
               className="flex items-center justify-center gap-1 h-8 px-1.5 rounded-lg border border-slate-300 bg-white/95 text-slate-900 hover:border-amber-500 hover:bg-amber-50 text-[10px] sm:text-[11px] font-bold whitespace-nowrap shadow-sm transition-colors cursor-pointer"
             >
-              <Plus className="h-3 w-3 text-amber-600 shrink-0" />
+              <StepIcon className="h-4 w-4 text-amber-600 shrink-0" />
               <span>{isUr ? 'سٹیپ' : 'Step'}</span>
             </button>
 
@@ -1475,7 +1474,7 @@ export function StairDesigner({
               onClick={addStairLanding}
               className="flex items-center justify-center gap-1 h-8 px-1.5 rounded-lg border border-indigo-300 bg-indigo-50/95 text-indigo-800 hover:bg-indigo-100 text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap shadow-sm transition-colors cursor-pointer"
             >
-              <Square className="h-2.5 w-2.5 shrink-0" />
+              <LandingIcon className="h-4 w-4 shrink-0" />
               <span>{isUr ? '+ سیڑھی چوکی' : '+ Landing'}</span>
             </button>
 
@@ -1484,7 +1483,7 @@ export function StairDesigner({
               onClick={() => addWinder('2-step')}
               className="flex items-center justify-center gap-1 h-8 px-1.5 rounded-lg border border-blue-200 bg-white/95 text-blue-700 hover:bg-blue-50 text-[10px] sm:text-[11px] font-bold whitespace-nowrap shadow-sm transition-colors cursor-pointer"
             >
-              <CornerUpRight className="h-3 w-3 shrink-0" />
+              <TwoSamosaIcon className="h-4 w-4 shrink-0" />
               <span>{isUr ? '+ 2-سٹیپ ونڈر' : '+ 2S Winder'}</span>
             </button>
 
@@ -1493,7 +1492,7 @@ export function StairDesigner({
               onClick={() => addWinder('3-step')}
               className="flex items-center justify-center gap-1 h-8 px-1.5 rounded-lg border border-sky-300 bg-sky-50/95 text-sky-800 hover:bg-sky-100 text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap shadow-sm transition-colors cursor-pointer"
             >
-              <CornerUpRight className="h-3 w-3 shrink-0" />
+              <ThreeSamosaIcon className="h-4 w-4 shrink-0" />
               <span>{isUr ? '+ 3-سٹیپ ونڈر' : '+ 3S Winder'}</span>
             </button>
 
@@ -1565,10 +1564,8 @@ export function StairDesigner({
                     type="button"
                     aria-label="Close latak editor"
                     onClick={() => setActivePanel(null)}
-                    className="h-6 w-6 flex items-center justify-center rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                    className="h-6 px-1.5 flex items-center justify-center gap-0.5 rounded text-slate-500 hover:bg-slate-100 cursor-pointer text-[10px] font-bold"
+                  ><X className="h-3 w-3 shrink-0" /><span>{isUr ? 'بند' : 'Close'}</span></button>
                 </div>
               </div>
 
@@ -1715,10 +1712,8 @@ export function StairDesigner({
                     type="button"
                     aria-label="Close riser editor"
                     onClick={() => setActivePanel(null)}
-                    className="h-6 w-6 flex items-center justify-center rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                    className="h-6 px-1.5 flex items-center justify-center gap-0.5 rounded text-slate-500 hover:bg-slate-100 cursor-pointer text-[10px] font-bold"
+                  ><X className="h-3 w-3 shrink-0" /><span>{isUr ? 'بند' : 'Close'}</span></button>
                 </div>
               </div>
 
@@ -2108,10 +2103,8 @@ export function StairDesigner({
                   type="button"
                   aria-label="Close polish edges editor"
                   onClick={() => setActivePanel(null)}
-                  className="h-6 w-6 flex items-center justify-center rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                  className="h-6 px-1.5 flex items-center justify-center gap-0.5 rounded text-slate-500 hover:bg-slate-100 cursor-pointer text-[10px] font-bold"
+                ><X className="h-3 w-3 shrink-0" /><span>{isUr ? 'بند' : 'Close'}</span></button>
               </div>
 
               <div className="grid grid-cols-4 gap-1">
@@ -2361,13 +2354,20 @@ export function StairDesigner({
                             )
                           }
                           className={cn(
-                            'h-7 px-1.5 rounded-md text-[10px] font-bold cursor-pointer whitespace-nowrap',
+                            'h-7 px-1.5 rounded-md text-[10px] font-bold cursor-pointer whitespace-nowrap inline-flex items-center justify-center gap-1',
                             active
                               ? 'bg-slate-900 text-white shadow-sm'
                               : 'text-slate-600 hover:text-slate-900'
                           )}
                         >
-                          {t.replace('-step', isUr ? ' سٹیپ' : 'S')}
+                          {t === '1-step' ? (
+                            <StepIcon className="h-3 w-3 shrink-0" />
+                          ) : t === '2-step' ? (
+                            <TwoSamosaIcon className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <ThreeSamosaIcon className="h-3 w-3 shrink-0" />
+                          )}
+                          <span>{t.replace('-step', isUr ? ' سٹیپ' : 'S')}</span>
                         </button>
                       );
                     })}
@@ -2377,11 +2377,11 @@ export function StairDesigner({
                   <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
                     {(
                       [
-                        { id: 'u-left', icon: Undo2, label: isUr ? 'U-بائیں (بڑی چوکی)' : 'U-Turn Left (Full Landing)' },
-                        { id: 'left', icon: CornerUpLeft, label: isUr ? 'بائیں موڑ' : 'L-Turn Left' },
-                        { id: 'straight', icon: ArrowUp, label: isUr ? 'سیدھی چوکی' : 'Straight' },
-                        { id: 'right', icon: CornerUpRight, label: isUr ? 'دائیں موڑ' : 'L-Turn Right' },
-                        { id: 'u-right', icon: Redo2, label: isUr ? 'U-دائیں (بڑی چوکی)' : 'U-Turn Right (Full Landing)' },
+                        { id: 'u-left', icon: Undo2, short: isUr ? 'یو بائیں' : 'U-L', label: isUr ? 'U-بائیں (بڑی چوکی)' : 'U-Turn Left (Full Landing)' },
+                        { id: 'left', icon: CornerUpLeft, short: isUr ? 'بائیں' : 'L', label: isUr ? 'بائیں موڑ' : 'L-Turn Left' },
+                        { id: 'straight', icon: ArrowUp, short: isUr ? 'سیدھی' : 'Straight', label: isUr ? 'سیدھی چوکی' : 'Straight' },
+                        { id: 'right', icon: CornerUpRight, short: isUr ? 'دائیں' : 'R', label: isUr ? 'دائیں موڑ' : 'L-Turn Right' },
+                        { id: 'u-right', icon: Redo2, short: isUr ? 'یو دائیں' : 'U-R', label: isUr ? 'U-دائیں (بڑی چوکی)' : 'U-Turn Right (Full Landing)' },
                       ] as const
                     ).map((turn) => {
                       const active = activeSegment.turnDirection === turn.id;
@@ -2424,7 +2424,7 @@ export function StairDesigner({
                             })
                           }
                           className={cn(
-                            'h-7 w-7 flex items-center justify-center rounded-md transition-colors cursor-pointer',
+                            'h-9 w-10 flex flex-col items-center justify-center gap-0.5 rounded-md transition-colors cursor-pointer',
                             active
                               ? turn.id === 'u-left' || turn.id === 'u-right'
                                 ? 'bg-indigo-600 text-white shadow-sm'
@@ -2432,7 +2432,8 @@ export function StairDesigner({
                               : 'text-slate-600 hover:text-slate-900'
                           )}
                         >
-                          <Icon className="h-3.5 w-3.5" />
+                          <Icon className="h-3 w-3 shrink-0" />
+                          <span className="text-[8px] leading-none font-bold">{turn.short}</span>
                         </button>
                       );
                     })}

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { Button } from '@/components/ui/button';
 import { Icons } from '@/components/icons';
-import { Globe, Search, ChevronDown, ShoppingCart, Mic, Camera, PlusCircle, Send, FileSearch, Package, Phone, Menu, Sun, Moon, LogIn, LogOut, User as UserIcon, LayoutGrid, Calculator, Ruler, ChefHat, Wind, DraftingCompass, Bath, Volume2, VolumeX, HelpCircle, Sparkles, Wrench, Users, Settings, Layers, QrCode, Building2, FileText, Flame, Scissors, Handshake } from 'lucide-react';
+import { Globe, Search, ChevronDown, ShoppingCart, Mic, Camera, PlusCircle, Send, FileSearch, Package, Phone, Menu, Sun, Moon, LogIn, LogOut, User as UserIcon, LayoutGrid, Calculator, Ruler, ChefHat, Wind, DraftingCompass, Bath, Volume2, VolumeX, HelpCircle, Sparkles, Wrench, Users, Settings, Layers, QrCode, Building2, FileText, Flame, Scissors, Handshake, X } from 'lucide-react';
 import { ChunkErrorBoundary, retryDynamicImport } from '@/components/chunk-resilience';
 
 const DownloadShareDialog = dynamic(
@@ -359,6 +359,12 @@ export function Header() {
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<any>(null);
 
+  // Mobile search strip. On phones the inline header search is crushed to
+  // ~0 width by the logo + icon row (see below), so mobile gets a magnifier
+  // toggle that opens a full-width search strip under the header instead.
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     const query = searchParams.get('q') || '';
     const mat = searchParams.get('material') || 'All';
@@ -395,6 +401,25 @@ export function Header() {
   const handleSearch = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     executeSearch(searchValue, 'text');
+  };
+
+  const toggleMobileSearch = () => {
+    if (isMobileSearchOpen) {
+      setIsMobileSearchOpen(false);
+      return;
+    }
+    setIsMobileSearchOpen(true);
+    // Focus after the strip mounts so the phone keyboard opens.
+    window.setTimeout(() => {
+      mobileSearchInputRef.current?.focus();
+    }, 80);
+  };
+
+  const handleMobileSearch = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!searchValue.trim()) return;
+    executeSearch(searchValue, 'text');
+    setIsMobileSearchOpen(false);
   };
 
   const handleVoiceSearch = () => {
@@ -523,6 +548,62 @@ export function Header() {
   const liveTotal = liveCalculation !== null && liveCalculation.total > 0 ? liveCalculation.total : 0;
   const hasCalculations = grandTotal > 0 || liveTotal > 0;
   const displayTotal = grandTotal + liveTotal;
+
+  // Shared search field (material filter + input + mic + submit). Rendered
+  // inline on desktop and inside the mobile search strip on phones.
+  const searchField = (inputRef?: React.Ref<HTMLInputElement>, autoFocus = false) => (
+    <div className="relative">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" className="absolute left-0 top-0 h-full rounded-r-none rounded-l-full z-10 px-2 sm:px-3 text-xs sm:text-sm">
+            <span className="truncate max-w-[50px] sm:max-w-[80px]">{material === 'All' ? t('all_materials') : material}</span>
+            <ChevronDown className="ml-1 h-3 w-3 sm:h-4 sm:w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="w-56 max-h-[70vh] overflow-y-auto">
+          <DropdownMenuLabel>{t('filter_by_material')}</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => handleMaterialChange('All')}>{t('all_materials')}</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          {categories.map((cat) => (
+            <DropdownMenuItem key={cat} onSelect={() => handleMaterialChange(cat)}>
+              {cat}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Input
+        ref={inputRef}
+        autoFocus={autoFocus}
+        type="search"
+        placeholder={t('search_placeholder')}
+        className="w-full rounded-full bg-secondary py-1 pl-20 sm:pl-32 pr-12 sm:pr-20 h-9 text-xs sm:text-sm"
+        value={searchValue}
+        onChange={(e) => setSearchValue(e.target.value)}
+      />
+      <div className="absolute inset-y-0 right-0 flex items-center pr-2 gap-0.5">
+        <button
+          type="button"
+          onClick={handleVoiceSearch}
+          className={cn(
+            "p-1.5 rounded-full transition-all flex items-center justify-center relative",
+            isListening
+              ? "text-red-500 bg-red-500/10 ring-2 ring-red-500/50 scale-110"
+              : "text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10"
+          )}
+          title={isListening ? "Listening... Click to stop" : "Voice Search (Click to speak product name)"}
+        >
+          <Mic className={cn("h-3.5 w-3.5 sm:h-4 sm:w-4", isListening && "animate-pulse text-red-500")} />
+          {isListening && (
+            <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-red-500 animate-ping" />
+          )}
+        </button>
+        <button type="submit" className="text-muted-foreground hover:text-foreground p-1.5 transition-colors" title="Search">
+          <Search className="h-3.5 w-3.5 sm:h-4 sm:w-4"/>
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <header 
@@ -675,7 +756,7 @@ export function Header() {
           </div>
           <Link href="/" className="flex items-center space-x-2.5 group">
             <Icons.logo src={logoUrl} alt="Stone Expert Logo" className="h-8 w-8 sm:h-9 sm:w-9 object-contain rounded-full shrink-0 shadow-sm transition-transform group-hover:scale-105" />
-            <span className="font-headline text-lg sm:text-xl font-extrabold tracking-wider" style={{ color: '#dfb96c' }}>
+            <span className="hidden sm:inline font-headline text-lg sm:text-xl font-extrabold tracking-wider" style={{ color: '#dfb96c' }}>
               Stone Expert
             </span>
           </Link>
@@ -711,58 +792,9 @@ export function Header() {
           )}
         </div>
         
-        <div className="flex-1 flex justify-center px-2 sm:px-4">
+        <div className="hidden md:flex flex-1 justify-center px-2 sm:px-4">
              <form onSubmit={handleSearch} className="w-full max-w-lg">
-                <div className="relative">
-                 <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" className="absolute left-0 top-0 h-full rounded-r-none rounded-l-full z-10 px-2 sm:px-3 text-xs sm:text-sm">
-                        <span className="truncate max-w-[50px] sm:max-w-[80px]">{material === 'All' ? t('all_materials') : material}</span>
-                        <ChevronDown className="ml-1 h-3 w-3 sm:h-4 sm:w-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                     <DropdownMenuContent className="w-56 max-h-[70vh] overflow-y-auto">
-                        <DropdownMenuLabel>{t('filter_by_material')}</DropdownMenuLabel>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem onSelect={() => handleMaterialChange('All')}>{t('all_materials')}</DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        {categories.map((cat) => (
-                          <DropdownMenuItem key={cat} onSelect={() => handleMaterialChange(cat)}>
-                            {cat}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                  </DropdownMenu>
-                
-                <Input
-                    type="search"
-                    placeholder={t('search_placeholder')}
-                    className="w-full rounded-full bg-secondary py-1 pl-20 sm:pl-32 pr-12 sm:pr-20 h-9 text-xs sm:text-sm"
-                    value={searchValue}
-                    onChange={(e) => setSearchValue(e.target.value)}
-                />
-                 <div className="absolute inset-y-0 right-0 flex items-center pr-2 gap-0.5">
-                    <button 
-                      type="button" 
-                      onClick={handleVoiceSearch}
-                      className={cn(
-                        "p-1.5 rounded-full transition-all flex items-center justify-center relative",
-                        isListening 
-                          ? "text-red-500 bg-red-500/10 ring-2 ring-red-500/50 scale-110" 
-                          : "text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10"
-                      )}
-                      title={isListening ? "Listening... Click to stop" : "Voice Search (Click to speak product name)"}
-                    >
-                      <Mic className={cn("h-3.5 w-3.5 sm:h-4 sm:w-4", isListening && "animate-pulse text-red-500")} />
-                      {isListening && (
-                        <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-red-500 animate-ping" />
-                      )}
-                    </button>
-                    <button type="submit" className="text-muted-foreground hover:text-foreground p-1.5 transition-colors" title="Search">
-                      <Search className="h-3.5 w-3.5 sm:h-4 sm:w-4"/>
-                    </button>
-                </div>
-                </div>
+                {searchField()}
             </form>
         </div>
 
@@ -790,6 +822,18 @@ export function Header() {
                  <Users className="h-4 w-4 text-amber-500" />
                  <span>{language === 'ur' ? 'نمائندے' : 'Representatives'}</span>
                </Link>
+             </Button>
+
+             {/* Mobile search toggle — opens the full-width search strip below */}
+             <Button
+               variant="ghost"
+               size="icon"
+               className="h-9 w-9 md:hidden"
+               onClick={toggleMobileSearch}
+               title="Search"
+             >
+               <Search className="h-5 w-5" />
+               <span className="sr-only">Search</span>
              </Button>
 
              <DropdownMenu>
@@ -862,7 +906,7 @@ export function Header() {
             <Button
               variant="ghost"
               size="icon"
-              className="text-primary hover:text-primary/80 h-9 w-9"
+              className="hidden md:inline-flex text-primary hover:text-primary/80 h-9 w-9"
               onClick={() => setIsDownloadShareOpen(true)}
               title={language === 'ur' ? 'ایپ ڈاؤن لوڈ اور شیئر کریں' : 'Download & Share App'}
             >
@@ -874,7 +918,7 @@ export function Header() {
             <Button
               variant="ghost"
               size="icon"
-              className="text-primary hover:text-primary/80 h-9 w-9"
+              className="hidden md:inline-flex text-primary hover:text-primary/80 h-9 w-9"
               onClick={toggleTheme}
               title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             >
@@ -1012,6 +1056,27 @@ export function Header() {
           </nav>
         </div>
       </div>
+
+      {/* Mobile search strip — full-width search bar opened by the magnifier toggle */}
+      {isMobileSearchOpen && (
+        <div className="border-t border-border bg-background px-4 py-2.5 md:hidden">
+          <div className="flex items-center gap-2">
+            <form onSubmit={handleMobileSearch} className="w-full max-w-lg flex-1">
+              {searchField(mobileSearchInputRef, true)}
+            </form>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 shrink-0"
+              onClick={() => setIsMobileSearchOpen(false)}
+              title="Close search"
+            >
+              <X className="h-5 w-5" />
+              <span className="sr-only">Close search</span>
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Navigation Bar */}
       <div className="hidden md:block border-t border-border bg-background">

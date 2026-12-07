@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import type { Marble, MarbleVariant } from '@/lib/types';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -39,6 +39,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Checkbox } from './ui/checkbox';
 import { useLanguage } from '@/context/language-context';
+import { quotePreview } from './stone-expert-bill';
+import { WindowSillDiagram } from './calculator-diagrams';
 
 
 interface OrderFormProps {
@@ -838,6 +840,25 @@ export function OrderForm({
   }, [total, isClient, applicationType, marble?.name, setLiveCalculation]);
 
   
+  // Window-sill preview — the SAME shared labour + delivery maths the
+  // bill uses, so the calculator shows the fixing labour and Suzuki
+  // delivery lines exactly like the kitchen and vanity calculators do.
+  // The saved item total stays material + edge + inner cut; labour and
+  // delivery are added by the bill and shown here before saving.
+  const sillPreview = useMemo(
+    () =>
+      applicationType === 'window-sill'
+        ? quotePreview('window-sill', {
+            netSqFt: totalSqFt,
+            grossSqFt: finalSqFt,
+            materialCost: total,
+            edgeCost: 0,
+            extras: [],
+          })
+        : null,
+    [applicationType, totalSqFt, finalSqFt, total]
+  );
+
   const handleSaveClick = () => {
     setLiveCalculation(null);
     onSave({
@@ -1475,6 +1496,20 @@ export function OrderForm({
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-0">
+                {/* Live window + sill picture — the window with the marble
+                    sill drawn below it, updating as sizes are typed. */}
+                {windowSillRows.length > 0 && (
+                  <div className="px-4 sm:px-6 pt-4">
+                    <WindowSillDiagram
+                      length={windowSillRows[0].length}
+                      width={windowSillRows[0].width}
+                      innerCut={windowSillRows[0].innerCut}
+                      unit={selectedUnit}
+                      sillCount={windowSillRows.length}
+                      isUr={language === 'ur'}
+                    />
+                  </div>
+                )}
                 {/* Slab-width fit warnings — live, as sill widths are typed.
                     Window sills use 6-sutar material; the standard counter
                     slab is 24" wide, so a deeper sill will not come out of
@@ -1730,6 +1765,38 @@ export function OrderForm({
                           <span>Total for this item:</span>
                           <span className='text-primary'>PKR {total.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
                       </div>
+                      {/* Fixing labour + delivery, from the same shared totals
+                          as the bill — the item total above is what is saved;
+                          the bill adds these two lines. */}
+                      {sillPreview && sillPreview.labourCost > 0 && (
+                        <div className="flex justify-between text-xs sm:text-sm pt-2 border-t border-border/60 tabular-nums">
+                          <span className="text-muted-foreground">
+                            {language === 'ur' ? 'فکسنگ لیبر' : 'Fixing labour'} — {sillPreview.labourDetail}
+                          </span>
+                          <span className="font-bold">PKR {sillPreview.labourCost.toLocaleString()}</span>
+                        </div>
+                      )}
+                      {sillPreview && sillPreview.deliveryCost > 0 && (
+                        <div className="flex justify-between text-xs sm:text-sm pt-1 tabular-nums">
+                          <span className="text-muted-foreground">
+                            {language === 'ur'
+                              ? 'ڈیلیوری (سوزوکی، راولپنڈی / اسلام آباد)'
+                              : 'Delivery (Suzuki, Rawalpindi / Islamabad)'}{' '}
+                            — {sillPreview.deliveryDetail}
+                          </span>
+                          <span className="font-bold">PKR {sillPreview.deliveryCost.toLocaleString()}</span>
+                        </div>
+                      )}
+                      {sillPreview && (sillPreview.labourCost > 0 || sillPreview.deliveryCost > 0) && (
+                        <div className="flex justify-between text-base font-bold pt-2 border-t">
+                          <span>
+                            {language === 'ur'
+                              ? 'بل کا مکمل ٹوٹل (لیبر + ڈیلیوری سمیت):'
+                              : 'Full bill total (incl. labour + delivery):'}
+                          </span>
+                          <span className="text-primary">PKR {sillPreview.billTotal.toLocaleString()}</span>
+                        </div>
+                      )}
                 </CardContent>
             </Card>
 

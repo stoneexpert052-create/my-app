@@ -27,6 +27,7 @@ import {
 import { edgeProfiles, ProfileType } from './order-form';
 import { Card, CardContent } from './ui/card';
 import { quotePreview } from './stone-expert-bill';
+import { FloorRoomDiagram } from './calculator-diagrams';
 
 interface Room {
   id: number;
@@ -361,6 +362,17 @@ export function FloorPlanner({
                 Check this to automatically calculate skirting based on room perimeters. Material and polish charges will be added.
               </p>
             </div>
+        </CardContent>
+      </Card>
+
+      {/* Live floor diagram — every room drawn with its tiles, door and
+          size, updating as room sizes are typed. */}
+      <Card>
+        <CardContent className="p-4">
+          <p className="text-sm font-bold text-center mb-2">
+            کمرے کا نقشہ — Room &amp; Tile Plan
+          </p>
+          <FloorRoomDiagram rooms={rooms} />
         </CardContent>
       </Card>
       

@@ -348,25 +348,66 @@ export function VanityLayout({
           }
         : {};
 
+      // A round basin is drawn with diameter = width.
       if (sink.shape === 'circle') {
-          l = w;
-          return <circle key={sink.id} cx={x + w/2} cy={y + l/2} r={w/2} fill={fillVal} stroke={isPrintMode ? 'black' : strokeColor} strokeWidth={isSelectedSink ? "2.6" : "2"} strokeDasharray={strokeDash} style={{vectorEffect: 'non-scaling-stroke'}} {...clickProps} />
+        l = w;
+      }
+
+      // Tap / faucet on the back edge of the basin, so the vanity
+      // diagram looks like a vanity — and a "بیسن" label in the basin.
+      const cx = x + w / 2;
+      const faucet = (
+        <g className="pointer-events-none" stroke={isPrintMode ? 'black' : strokeColor} fill="none" style={{ vectorEffect: 'non-scaling-stroke' }}>
+          <circle cx={cx - 6} cy={y - 2} r={1.6} strokeWidth={1.2} />
+          <circle cx={cx + 6} cy={y - 2} r={1.6} strokeWidth={1.2} />
+          <circle cx={cx} cy={y - 2} r={2} strokeWidth={1.4} />
+          <path d={`M ${cx} ${y - 2} L ${cx} ${y + 5}`} strokeWidth={1.8} />
+          <circle cx={cx} cy={y + 5} r={0.9} fill={isPrintMode ? 'black' : strokeColor} stroke="none" />
+        </g>
+      );
+      const basinLabel = w >= 14 ? (
+        <text
+          x={cx}
+          y={y + l / 2 + 3}
+          fontSize="8"
+          fontWeight="bold"
+          fill={isPrintMode ? 'black' : strokeColor}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          className="pointer-events-none"
+          style={{ opacity: 0.85 }}
+        >
+          بیسن
+        </text>
+      ) : null;
+
+      if (sink.shape === 'circle') {
+          return (
+            <g key={sink.id}>
+              <circle cx={x + w/2} cy={y + l/2} r={w/2} fill={fillVal} stroke={isPrintMode ? 'black' : strokeColor} strokeWidth={isSelectedSink ? "2.6" : "2"} strokeDasharray={strokeDash} style={{vectorEffect: 'non-scaling-stroke'}} {...clickProps} />
+              {faucet}
+              {basinLabel}
+            </g>
+          );
       }
 
       return (
-        <rect
-          key={sink.id}
-          x={x}
-          y={y}
-          width={w}
-          height={l}
-          fill={fillVal}
-          stroke={isPrintMode ? 'black' : strokeColor}
-          strokeWidth={isSelectedSink ? "2.6" : "2"}
-          strokeDasharray={strokeDash}
-          style={{vectorEffect: 'non-scaling-stroke'}}
-          {...clickProps}
-        />
+        <g key={sink.id}>
+          <rect
+            x={x}
+            y={y}
+            width={w}
+            height={l}
+            fill={fillVal}
+            stroke={isPrintMode ? 'black' : strokeColor}
+            strokeWidth={isSelectedSink ? "2.6" : "2"}
+            strokeDasharray={strokeDash}
+            style={{vectorEffect: 'non-scaling-stroke'}}
+            {...clickProps}
+          />
+          {faucet}
+          {basinLabel}
+        </g>
       );
     });
     

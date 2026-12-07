@@ -9,6 +9,7 @@ import { Save, RotateCcw } from 'lucide-react';
 import { useCalculation } from '@/context/calculation-context';
 import { useLanguage } from '@/context/language-context';
 import { quotePreview } from './stone-expert-bill';
+import { FloorRoomDiagram } from './calculator-diagrams';
 import Image from 'next/image';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Card, CardContent } from './ui/card';
@@ -345,6 +346,24 @@ export function SimpleCalculator({
               </p>
             </div>
           </div>
+
+          {/* Live floor diagram — the room with tiles laid out, drawn
+              from the sizes typed above. */}
+          {parseFloat(length) > 0 && parseFloat(width) > 0 && (
+            <div className="rounded-xl border border-border bg-muted/20 p-3">
+              <p className="text-xs font-bold text-muted-foreground mb-2 text-center">
+                {isUr ? 'کمرے کا نقشہ — ٹائل لگی ہوئی' : 'Room plan — tiles laid out'}
+              </p>
+              <FloorRoomDiagram
+                rooms={[
+                  {
+                    length: convertUnitValue(length, selectedUnit, 'feet'),
+                    width: convertUnitValue(width, selectedUnit, 'feet'),
+                  },
+                ]}
+              />
+            </div>
+          )}
 
           <Separator />
 
