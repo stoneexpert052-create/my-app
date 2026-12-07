@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { usePathname } from 'next/navigation';
 import { Mic, Loader2 } from 'lucide-react';
 import { FirebaseClientProvider } from '@/firebase/provider';
@@ -24,18 +24,24 @@ import {
   retryDynamicImport,
 } from '@/components/chunk-resilience';
 
-const GeminiLiveConcierge = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import('@/components/gemini-live-concierge').then((m) => m.GeminiLiveConcierge)
-    ),
-  {
-    ssr: false,
-    // While the voice chunk loads, show the same floating pill (not a
-    // button) so the customer always sees the assistant is coming.
-    loading: () => <VoiceAssistantPill loading />,
-  }
-);
+// A FRESH dynamic component on every retry (2026-12-07 fix): next/dynamic
+// is React.lazy, and React.lazy CACHES a rejected import forever on the
+// same component object. The old code only bumped the error boundary's key,
+// so the same lazy component threw the same cached rejection again and the
+// pill reappeared unchanged — tapping "reopen" did literally nothing live.
+// A new dynamic() call = a new lazy = a genuinely new import attempt.
+function makeVoiceWidget() {
+  return dynamic(
+    () =>
+      retryDynamicImport(() =>
+        import('@/components/gemini-live-concierge').then((m) => m.GeminiLiveConcierge)
+      ),
+    {
+      ssr: false,
+      loading: () => <VoiceAssistantPill loading />,
+    }
+  );
+}
 
 // VOICE FALLBACK PILL (2026-12-07): the live voice assistant vanished
 // from the site with no trace. The cause in code: the widget is loaded
@@ -44,8 +50,8 @@ const GeminiLiveConcierge = dynamic(
 // widget, made the whole assistant disappear silently, with no button
 // and no way back, while the rest of the site worked fine. This pill is
 // the way back: it always shows in the same spot as the real button, and
-// tapping it remounts the widget (new key clears the boundary's error
-// state and re-runs the dynamic import). Never render null here.
+// tapping it rebuilds the widget from a fresh dynamic() call (new lazy =
+// new import attempt) and remounts the boundary. Never render null here.
 function VoiceAssistantPill({
   loading,
   onRetry,
@@ -85,6 +91,14 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   // Remount key for the voice widget: bumping it clears a boundary error
   // and retries the dynamic import (see VoiceAssistantPill above).
   const [voiceMountKey, setVoiceMountKey] = useState(0);
+  // The widget component itself, rebuilt fresh on every retry: a new
+  // dynamic() call is the only thing that makes React.lazy re-run a
+  // failed import. A key bump alone cannot do it (see makeVoiceWidget).
+  const [VoiceWidget, setVoiceWidget] = useState(() => makeVoiceWidget());
+  const retryVoiceWidget = useCallback(() => {
+    setVoiceWidget(() => makeVoiceWidget());
+    setVoiceMountKey((k) => k + 1);
+  }, []);
 
   return (
     <FirebaseClientProvider>
@@ -104,10 +118,10 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
                       <ChunkErrorBoundary
                         key={voiceMountKey}
                         fallback={
-                          <VoiceAssistantPill onRetry={() => setVoiceMountKey((k) => k + 1)} />
+                          <VoiceAssistantPill onRetry={retryVoiceWidget} />
                         }
                       >
-                        <GeminiLiveConcierge />
+                        <VoiceWidget />
                       </ChunkErrorBoundary>
                     )}
                     {/* Anonymous visit counter — fire-and-forget, never
