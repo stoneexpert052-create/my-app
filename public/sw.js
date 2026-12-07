@@ -1,5 +1,5 @@
-// Stone Expert Offline & Instant-Navigation Service Worker (v5)
-const CACHE_VERSION = 'v5';
+// Stone Expert Offline & Instant-Navigation Service Worker (v6)
+const CACHE_VERSION = 'v6';
 const SHELL_CACHE = `stone-expert-shell-${CACHE_VERSION}`;
 const STATIC_CACHE = `stone-expert-static-${CACHE_VERSION}`;
 const IMAGE_CACHE = `stone-expert-images-${CACHE_VERSION}`;
