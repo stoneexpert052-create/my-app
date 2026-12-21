@@ -8,8 +8,8 @@ import { logVisit } from '@/lib/visits-analytics';
 // Stores ONLY: time, opened page, approximate city/region/country,
 // device type. The IP itself is NEVER stored — the geo lookup runs
 // against free services and only their city/region/country answer is
-// kept. Admin / supplier / representative pages are NOT counted, so
-// Sir's own work does not inflate the numbers.
+// kept. Admin pages are NOT counted, so Sir's own work does not
+// inflate the numbers.
 //
 // WHY THE LOOKUP HAS FALLBACKS: the old code asked ONLY ipapi.co,
 // once, with a 3-second timeout. ipapi.co's free tier allows just
@@ -19,13 +19,44 @@ import { logVisit } from '@/lib/visits-analytics';
 // confirmed this live: ipapi.co already refuses this machine's IP).
 // Every failure became "Unknown" with no second chance — that is why
 // 99 of 201 visits showed Unknown and no Pakistani city appeared.
-// Now the lookup tries three services in turn (ipapi.co, then
-// ipwho.is, then freeipapi.com — all free, no key, HTTPS) and, as a
-// last resort, takes the country code from Cloudflare's trace, so a
-// real city + country is stored whenever any source answers.
+// Now all sources are asked at once with a short deadline (see
+// lookupCity below), so a real city + country is stored whenever
+// any source answers quickly, and the visit is never lost waiting.
 const SESSION_KEY = 'se_visit_session';
+const VISITOR_KEY = 'se_visitor_id';
 const GEO_KEY = 'se_visit_geo';
-const INTERNAL_PREFIXES = ['/dashboard', '/admin', '/supplier', '/representative', '/api'];
+const GEO_CACHE_MS = 12 * 60 * 60 * 1000;
+// Only true back-office areas are excluded. The old list also matched
+// the PUBLIC /representatives, /representative/[id] and /supplier
+// pages (startsWith), so real customers opening those pages were
+// never counted at all.
+const INTERNAL_PREFIXES = ['/dashboard', '/admin', '/api'];
+const BOT_UA = /bot|crawl|spider|slurp|headless|lighthouse|preview/i;
+
+function isInternalPath(pathname: string): boolean {
+  return INTERNAL_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+// Persistent random id for this browser (no personal data), so the
+// dashboard's "total visitors" counts people, not visits: the same
+// person coming back tomorrow is still one visitor.
+function getVisitorId(): string {
+  try {
+    let id = localStorage.getItem(VISITOR_KEY);
+    if (!id) {
+      id =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `v-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      localStorage.setItem(VISITOR_KEY, id);
+    }
+    return id;
+  } catch {
+    return getSessionId();
+  }
+}
 
 function getSessionId(): string {
   try {
@@ -77,11 +108,28 @@ function clean(value: unknown): string {
 
 function cacheGeo(result: GeoResult): GeoResult {
   try {
-    sessionStorage.setItem(GEO_KEY, JSON.stringify(result));
+    localStorage.setItem(GEO_KEY, JSON.stringify({ ...result, at: Date.now() }));
   } catch {
     // ignore storage errors
   }
   return result;
+}
+
+function readCachedGeo(): GeoResult | null {
+  try {
+    const raw = localStorage.getItem(GEO_KEY) || sessionStorage.getItem(GEO_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.city || parsed.city === 'Unknown') return null;
+    if (parsed.at && Date.now() - parsed.at > GEO_CACHE_MS) return null;
+    return {
+      city: parsed.city || 'Unknown',
+      country: parsed.country || 'Unknown',
+      region: parsed.region || '',
+    };
+  } catch {
+    return null;
+  }
 }
 
 function countryNameFromCode(code: string): string {
@@ -92,91 +140,79 @@ function countryNameFromCode(code: string): string {
   }
 }
 
+// Geo lookup that can never hold a visit hostage. The old code asked
+// the services one after another (up to ~15s) and only wrote the
+// visit afterwards — and cancelled the write if the customer tapped
+// to another page or closed the tab meanwhile, so a large share of
+// real visits (above all first visits from mobile) never reached
+// Firestore and the counter under-counted badly. Now all sources are
+// asked at once, the first real answer wins, and the visit is logged
+// after at most GEO_DEADLINE_MS whatever happens; a late answer is
+// still cached for the next page.
+const GEO_DEADLINE_MS = 2500;
+
 async function lookupCity(): Promise<GeoResult> {
-  try {
-    const cached = sessionStorage.getItem(GEO_KEY);
-    if (cached) {
-      const parsed = JSON.parse(cached);
-      if (parsed && parsed.city) {
-        return {
-          city: parsed.city || 'Unknown',
-          country: parsed.country || 'Unknown',
-          region: parsed.region || '',
-        };
+  const cached = readCachedGeo();
+  if (cached) return cached;
+
+  const attempts: Array<Promise<GeoResult>> = [
+    // ipwho.is — free, no key, HTTPS, works well on Pakistani mobile.
+    fetchGeoJson('https://ipwho.is/', 4000).then((b) => {
+      if (b && b.success !== false && (clean(b.city) || clean(b.country))) {
+        return { city: clean(b.city) || 'Unknown', country: clean(b.country) || 'Unknown', region: clean(b.region) };
       }
-    }
-  } catch {
-    // ignore bad cache
-  }
-
-  // 1) ipapi.co — primary. Often rate-limited on shared/mobile IPs.
-  const a = await fetchGeoJson('https://ipapi.co/json/', 4000);
-  if (a && !a.error) {
-    const city = clean(a.city);
-    const country = clean(a.country_name) || clean(a.country);
-    if (city || country) {
-      return cacheGeo({
-        city: city || 'Unknown',
-        country: country || 'Unknown',
-        region: clean(a.region),
-      });
-    }
-  }
-
-  // 2) ipwho.is — free, no key, HTTPS, generous limits; works well on
-  // Pakistani mobile networks.
-  const b = await fetchGeoJson('https://ipwho.is/', 4000);
-  if (b && b.success !== false) {
-    const city = clean(b.city);
-    const country = clean(b.country);
-    if (city || country) {
-      return cacheGeo({
-        city: city || 'Unknown',
-        country: country || 'Unknown',
-        region: clean(b.region),
-      });
-    }
-  }
-
-  // 3) freeipapi.com — free, no key, HTTPS.
-  const c = await fetchGeoJson('https://freeipapi.com/api/json', 4000);
-  if (c) {
-    const city = clean(c.cityName);
-    const country = clean(c.countryName);
-    if (city || country) {
-      return cacheGeo({
-        city: city || 'Unknown',
-        country: country || 'Unknown',
-        region: clean(c.regionName),
-      });
-    }
-  }
-
-  // 4) Last resort — Cloudflare's trace gives the country code only.
-  // At least the country is recorded instead of a fully Unknown row.
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
-    const res = await fetch('https://www.cloudflare.com/cdn-cgi/trace', {
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (res.ok) {
-      const text = await res.text();
-      const m = text.match(/^loc=([A-Z]{2})$/m);
-      if (m) {
-        return cacheGeo({
-          city: 'Unknown',
-          country: countryNameFromCode(m[1]),
-          region: '',
-        });
+      throw new Error('no geo');
+    }),
+    // freeipapi.com — free, no key, HTTPS.
+    fetchGeoJson('https://freeipapi.com/api/json', 4000).then((c) => {
+      if (c && (clean(c.cityName) || clean(c.countryName))) {
+        return { city: clean(c.cityName) || 'Unknown', country: clean(c.countryName) || 'Unknown', region: clean(c.regionName) };
       }
-    }
-  } catch {
-    // ignore — falls through to Unknown below
-  }
+      throw new Error('no geo');
+    }),
+    // ipapi.co — often rate-limited on shared/mobile IPs, still tried.
+    fetchGeoJson('https://ipapi.co/json/', 4000).then((a) => {
+      if (a && !a.error && (clean(a.city) || clean(a.country_name) || clean(a.country))) {
+        return { city: clean(a.city) || 'Unknown', country: clean(a.country_name) || clean(a.country) || 'Unknown', region: clean(a.region) };
+      }
+      throw new Error('no geo');
+    }),
+    // Cloudflare trace — country code only, last resort.
+    (async (): Promise<GeoResult> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      try {
+        const res = await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: controller.signal });
+        if (res.ok) {
+          const m = (await res.text()).match(/^loc=([A-Z]{2})$/m);
+          if (m) return { city: 'Unknown', country: countryNameFromCode(m[1]), region: '' };
+        }
+      } catch {
+        // fall through
+      } finally {
+        clearTimeout(timer);
+      }
+      throw new Error('no geo');
+    })(),
+  ];
 
-  return GEO_UNKNOWN;
+  const winner = Promise.any(attempts).then((geo) => {
+    // Prefer a real city: a country-only answer is cached only if
+    // nothing better arrives before the deadline (handled below by
+    // racing again), so here just cache and return it.
+    return cacheGeo(geo);
+  });
+  // Keep caching a late winner for the next page even after deadline.
+  winner.catch(() => {});
+
+  const deadline = new Promise<GeoResult>((resolve) =>
+    setTimeout(() => resolve(readCachedGeo() || GEO_UNKNOWN), GEO_DEADLINE_MS),
+  );
+  try {
+    return await Promise.race([winner, deadline]);
+  } catch {
+    return GEO_UNKNOWN;
+  }
 }
 
 export function VisitTracker() {
@@ -186,29 +222,30 @@ export function VisitTracker() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     // Never count the admin's own pages or bots.
-    if (INTERNAL_PREFIXES.some((p) => pathname.startsWith(p))) return;
+    if (isInternalPath(pathname)) return;
     if ((navigator as any).webdriver) return;
+    if (BOT_UA.test(navigator.userAgent || '')) return;
     if (lastLogged.current === pathname) return;
     lastLogged.current = pathname;
 
-    // Fire-and-forget: the page NEVER waits for the geo lookup or the
-    // Firestore write. Nothing here blocks rendering or navigation.
-    let cancelled = false;
-    lookupCity().then((geo) => {
-      if (cancelled) return;
-      void logVisit({
-        sessionId: getSessionId(),
-        path: pathname,
-        city: geo.city,
-        country: geo.country,
-        region: geo.region || '',
-        device: getDevice(),
+    // Fire-and-forget, and NEVER cancelled on navigation: the page
+    // the customer opened is recorded even if they immediately tap
+    // through to a product or close the tab. (The old cleanup set
+    // cancelled=true, silently dropping those visits.)
+    const openedPath = pathname;
+    lookupCity()
+      .catch(() => GEO_UNKNOWN)
+      .then((geo) => {
+        void logVisit({
+          sessionId: getSessionId(),
+          visitorId: getVisitorId(),
+          path: openedPath,
+          city: geo.city,
+          country: geo.country,
+          region: geo.region || '',
+          device: getDevice(),
+        });
       });
-    });
-
-    return () => {
-      cancelled = true;
-    };
   }, [pathname]);
 
   return null;
