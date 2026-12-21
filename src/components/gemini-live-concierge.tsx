@@ -2461,8 +2461,13 @@ export function GeminiLiveConcierge() {
           status: err?.status,
           message: err?.message || String(err),
         });
+        // Show the failure code on screen too (not only in DevTools), so a
+        // screenshot from a customer phone identifies the exact stage:
+        // token/411 = old cached code, token/500 = missing server key,
+        // connect/... = Live websocket rejected the session.
+        const detail = ` (${kind ?? 'connect'}${err?.status ? `/${err.status}` : ''}: ${String(err?.message || err).slice(0, 80)})`;
         setErrorMessage(
-          kind === 'token' && err?.status === 500
+          (kind === 'token' && err?.status === 500
             ? languageRef.current === 'ur'
               ? 'وائس کی سرور پر سیٹ نہیں ہے (GEMINI_API_KEY)۔ براہ کرم بعد میں دوبارہ کوشش کریں۔'
               : 'Voice key (GEMINI_API_KEY) is not set on the server. Please try again later.'
@@ -2476,7 +2481,7 @@ export function GeminiLiveConcierge() {
                 : 'Could not reach the voice service. Check your connection and try again.'
               : languageRef.current === 'ur'
                 ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
-                : 'Could not connect to Live Voice server. Please try again.'
+                : 'Could not connect to Live Voice server. Please try again.') + detail
         );
         setStatus('error');
       }
