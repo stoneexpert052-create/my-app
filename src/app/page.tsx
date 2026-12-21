@@ -46,6 +46,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import config from '@/lib/config.json';
 import initialHomepageContent from '@/lib/homepage-content.json';
 import { RepresentativesSection } from '@/components/representatives-section';
+import { useSearchLogger } from '@/hooks/use-search-logger';
 import { getHomepageContent, getMarbles, getFixingMaterials, getHomepageConfig, getServiceProviders, getPartnerCompanies, getDailyRates, getCatalogSource, subscribeToAppUpdates, deduplicateCategories, type PartnerCompany } from '@/lib/admin-actions';
 import { getBundledMarbles, getBundledFixingMaterials, getBundledServiceProviders, getClientInstantMarbles, getClientInstantFixingMaterials, isSeedPlaceholderImageUrl } from '@/lib/instant-catalog';
 import { doc, getDoc } from 'firebase/firestore';
@@ -861,6 +862,13 @@ export default function Home() {
 
     return [...saleMarbles, ...saleFixing];
   }, [marbles, fixingMaterials]);
+
+  // Record settled sale-popup searches for admin Search Analytics.
+  useSearchLogger(
+    saleSearchQuery,
+    allSaleProducts.some(p => (p.name || '').toLowerCase().includes(saleSearchQuery.trim().toLowerCase())),
+    allSaleProducts.length > 0,
+  );
 
   // Unified items for the Hero Carousel
   // Products on sale with heroHighlightOnSale enabled are showcased prominently first!

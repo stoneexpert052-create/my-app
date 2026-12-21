@@ -20,6 +20,7 @@ import { Separator } from '@/components/ui/separator';
 import type { FixingMaterial, Requirement } from '@/lib/types';
 import { broadcastAppUpdate, subscribeToAppUpdates } from '@/lib/admin-actions';
 import { useFullscreenImage } from '@/context/fullscreen-image-context';
+import { useSearchLogger } from '@/hooks/use-search-logger';
 
 interface FixingMaterialsCatalogProps {
   requirements: Requirement[];
@@ -206,6 +207,9 @@ export function FixingMaterialsCatalog({
 
     return list;
   }, [materials, filter, searchQuery, customCategoriesMap]);
+
+  // Record settled catalog searches for admin Search Analytics.
+  useSearchLogger(searchQuery, filteredMaterials.length > 0, materials.length > 0);
 
   // Handle direct cart quantity changes
   const handleUpdateCartQuantity = (material: FixingMaterial, requestedQty: number) => {

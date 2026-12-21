@@ -218,10 +218,15 @@ export default function VisitorsAnalyticsPage() {
       ) : (
         <SearchRankingTable rows={ranking} rangeLabel={rangeLabel} />
       )}
+      {!loading && searches.length > 0 && (
+        <p className="text-[11px] text-muted-foreground -mt-4">
+          آخری ریکارڈ شدہ تلاش: {new Date(searches[0].timestamp).toLocaleString()} — نئی تلاشیں گاہکوں کے سرچ کرنے پر ہی بڑھیں گی۔
+        </p>
+      )}
       <p className="text-[11px] text-muted-foreground -mt-4">
         نوٹ: وزٹر گنتی حالیہ {visitsLimit} ریکارڈ تک پڑھتی ہے
         {visitsTruncated ? ' — ریکارڈ اس سے زیادہ ہیں، اس لیے کل تعداد کے ساتھ + لگا ہے' : ''}
-        ؛ تلاش کی رینکنگ حالیہ 500 تلاشوں پر مبنی ہے۔
+        ؛ تلاش کی رینکنگ حالیہ 5,000 تلاشوں پر مبنی ہے۔
       </p>
 
       {/* TOP PAGES + TOP CITIES */}
