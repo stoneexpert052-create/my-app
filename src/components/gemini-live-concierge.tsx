@@ -1167,7 +1167,17 @@ export function GeminiLiveConcierge() {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch('/api/live-token', { method: 'POST', signal: controller.signal });
+      // A body is required: a body-less POST sends no Content-Length and
+      // Google's frontend (Firebase App Hosting) rejects it with
+      // 411 Length Required before it ever reaches the route — that was
+      // why the voice assistant could not connect in production while
+      // the same endpoint worked when tested with a body.
+      const res = await fetch('/api/live-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: controller.signal,
+      });
       if (!res.ok) {
         const err: any = new Error(`token_http_${res.status}`);
         err.kind = 'token';
@@ -2294,7 +2304,7 @@ export function GeminiLiveConcierge() {
         // message) + live catalog snapshot, in parallel so the wait stays short.
         setConnectPhase('token');
         const [token, snapshot] = await Promise.all([
-          fetchLiveToken(10000),
+          fetchLiveToken(20000),
           fetchLiveAppSnapshot().catch(() => null),
         ]);
         if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
