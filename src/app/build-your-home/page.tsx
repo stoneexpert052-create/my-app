@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic';
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { Header } from '@/components/header';
+import config from '@/lib/config.json';
 import { useLanguage } from '@/context/language-context';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
@@ -92,7 +93,7 @@ export default function BuildYourHomePage() {
   }, []);
 
   // Contact Info
-  const whatsappNumber = '923005550212';
+  const whatsappNumber = config.businessWhatsAppNumber;
 
   // -------------------------------------------------------------
   // 1. MAINTENANCE & RESTORATION STATE
@@ -1096,24 +1097,24 @@ export default function BuildYourHomePage() {
                           nameEn: 'Standard Local', 
                           nameUr: 'اسٹینڈرڈ لوکل (سنی وائٹ/زیارت)', 
                           rate: rates.newProjects.gradeRates.budget || 120,
-                          mult: rates.newProjects.gradeMultipliers?.standard ?? 1.0,
-                          desc: `${rates.newProjects.gradeRates.budget || 120} PKR/sqft` 
+                          mult: 1.0,
+                          desc: `${rates.newProjects.gradeRates.budget || 120} PKR / sq ft` 
                         },
                         { 
                           id: 'premium', 
                           nameEn: 'Premium Local', 
                           nameUr: 'پریمیم لوکل (بوٹیسینا/بادام)', 
                           rate: rates.newProjects.gradeRates.premium || 220,
-                          mult: rates.newProjects.gradeMultipliers?.premium ?? 1.83,
-                          desc: `${rates.newProjects.gradeRates.premium || 220} PKR/sqft` 
+                          mult: (rates.newProjects.gradeRates.premium || 220) / (rates.newProjects.gradeRates.budget || 120),
+                          desc: `${rates.newProjects.gradeRates.premium || 220} PKR / sq ft` 
                         },
                         { 
                           id: 'luxury', 
                           nameEn: 'Imported Luxury', 
                           nameUr: 'امپورٹڈ (اٹالین/سپینش)', 
                           rate: rates.newProjects.gradeRates.luxury || 450,
-                          mult: rates.newProjects.gradeMultipliers?.luxury ?? 3.75,
-                          desc: `${rates.newProjects.gradeRates.luxury || 450} PKR/sqft` 
+                          mult: (rates.newProjects.gradeRates.luxury || 450) / (rates.newProjects.gradeRates.budget || 120),
+                          desc: `${rates.newProjects.gradeRates.luxury || 450} PKR / sq ft` 
                         },
                       ].map((gr) => (
                         <button

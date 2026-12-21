@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Card,
   CardContent,
@@ -29,6 +30,38 @@ export default function TrackOrderPage() {
   const auth = useAuth();
   const [foundOrders, setFoundOrders] = useState<Order[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [manualOrderId, setManualOrderId] = useState('');
+  const [isSearchingId, setIsSearchingId] = useState(false);
+
+  const handleManualSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = manualOrderId.trim();
+    if (!id) return;
+    setIsSearchingId(true);
+    try {
+      const results = await getOrdersByIds([id]);
+      const normalized = results.map(normalizeOrder).filter((o): o is Order => o !== null);
+      if (normalized.length > 0) {
+        setFoundOrders((prev) => sortOrdersNewestFirst([...normalized, ...prev.filter((o) => o.id !== id)]));
+        try {
+          const ids = parseStoredIds();
+          if (!ids.includes(id)) localStorage.setItem('myOrderIds', JSON.stringify([...ids, id]));
+        } catch {}
+      } else {
+        toast({
+          variant: 'destructive',
+          title: language === 'ur' ? 'آرڈر نہیں ملا' : 'Order Not Found',
+          description: language === 'ur'
+            ? 'یہ آئی ڈی چیک کر کے دوبارہ لکھیں، یا واٹس ایپ پر پوچھ لیں۔'
+            : 'Check the ID and try again, or ask us on WhatsApp.',
+        });
+      }
+    } catch {
+      toast({ variant: 'destructive', title: language === 'ur' ? 'تلاش نہیں ہو سکی' : 'Search failed', description: language === 'ur' ? 'واٹس ایپ پر رابطہ کر لیں۔' : 'Please contact us on WhatsApp.' });
+    } finally {
+      setIsSearchingId(false);
+    }
+  };
 
   const { toast } = useToast();
   const { t, language } = useLanguage();
@@ -242,6 +275,27 @@ export default function TrackOrderPage() {
                 : 'Login to see your orders on any device.'}
             </p>
             
+            <form onSubmit={handleManualSearch} className="mx-auto mt-8 flex max-w-xl flex-col gap-3 sm:flex-row">
+              <Input
+                value={manualOrderId}
+                onChange={(e) => setManualOrderId(e.target.value)}
+                placeholder={language === 'ur' ? 'آرڈر آئی ڈی لکھیں (رسید / کوٹیشن پر لکھی ہوتی ہے)' : 'Enter Order ID (printed on your receipt / quotation)'}
+                aria-label={language === 'ur' ? 'آرڈر آئی ڈی' : 'Order ID'}
+                className="h-12 bg-background"
+              />
+              <Button type="submit" disabled={isSearchingId} className="h-12 shrink-0 font-bold">
+                {isSearchingId ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
+                {language === 'ur' ? 'آرڈر تلاش کریں' : 'Track Order'}
+              </Button>
+            </form>
+            <p className="mx-auto mt-3 max-w-xl text-sm text-muted-foreground">
+              {language === 'ur' ? 'آئی ڈی نہ ملے تو ' : 'Cannot find your Order ID? '}
+              <a className="font-semibold text-primary underline" target="_blank" rel="noopener noreferrer" href={`https://wa.me/${config.businessWhatsAppNumber}?text=${encodeURIComponent('Assalam-o-Alaikum, I need help tracking my order.')}`}>
+                {language === 'ur' ? 'واٹس ایپ پر پوچھ لیں' : 'Ask on WhatsApp'}
+              </a>
+              {language === 'ur' ? ' — اپنا نام اور فون نمبر بھیج دیں۔' : ' — send your name and phone number.'}
+            </p>
+
             <div className="mt-8 flex justify-center gap-4">
               {!user ? (
                 <Button onClick={handleGoogleLogin} className="bg-white text-black hover:bg-gray-100 border shadow-sm h-12 px-6 rounded-full font-bold">

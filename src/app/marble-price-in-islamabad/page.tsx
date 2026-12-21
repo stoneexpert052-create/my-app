@@ -83,7 +83,7 @@ export default async function MarblePriceInIslamabadPage() {
         },
         {
           q: 'Can I see the marble before buying?',
-          a: 'Yes — visit the factory at Plot # 375-A, Potohar Road, I-9/3, Islamabad, or send your sizes on WhatsApp (0339991052) and we will prepare a quotation in the same detailed bill design for every calculator.',
+          a: 'Yes — visit the factory at Plot # 375-A, Potohar Road, I-9/3, Islamabad, or send your sizes on WhatsApp (0339-9991052) and we will prepare a quotation in the same detailed bill design for every calculator.',
         },
       ]}
       related={[
