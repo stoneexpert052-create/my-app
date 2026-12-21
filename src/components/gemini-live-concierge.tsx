@@ -32,7 +32,7 @@ import { Input } from '@/components/ui/input';
 import { useLanguage } from '@/context/language-context';
 import { useCalculation } from '@/context/calculation-context';
 import { getPortalGuide, type PortalGuidePayload } from '@/lib/live-guide-data';
-import { saveOrder } from '@/lib/admin-actions';
+import { saveOrder, logSearchTerm } from '@/lib/admin-actions';
 import config from '@/lib/config.json';
 import {
   buildLiveSystemInstruction,
@@ -1236,6 +1236,15 @@ export function GeminiLiveConcierge() {
       const app = snap.app;
 
       if (call.name === 'navigate_to_page') {
+        // Voice-assistant searches count in admin Search Analytics too.
+        const voiceQuery = args.searchQuery ? String(args.searchQuery).trim() : '';
+        if (voiceQuery.length >= 3) {
+          const q = voiceQuery.toLowerCase();
+          const found = [...(app.marbles || []), ...(app.fixingMaterials || [])].some(
+            (m: any) => (m.name || '').toLowerCase().includes(q),
+          );
+          void logSearchTerm(voiceQuery, found, 'voice');
+        }
         const routeKey = String(args.route || 'home');
         const resolved = resolveRoute(
           routeKey,

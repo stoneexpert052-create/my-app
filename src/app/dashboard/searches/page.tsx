@@ -162,6 +162,11 @@ export default function SearchAnalyticsPage() {
               <p className="text-sm text-muted-foreground mt-0.5">
                 Track customer search queries, discover in-demand missing products, and identify new inventory opportunities.
               </p>
+              {!loading && logs.length > 0 && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  Last recorded search: {new Date(logs[0].timestamp).toLocaleString()} — totals grow only when customers search.
+                </p>
+              )}
             </div>
           </div>
         </div>

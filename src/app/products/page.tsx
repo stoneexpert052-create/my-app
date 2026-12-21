@@ -55,6 +55,7 @@ import {
   Maximize
 } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
+import { useSearchLogger } from '@/hooks/use-search-logger';
 import Link from 'next/link';
 import { Icons } from '@/components/icons';
 import Image from 'next/image';
@@ -253,6 +254,11 @@ function ProductsContent() {
     if (activeCategory === 'business') return filteredBusinesses.length;
     return 0;
   }, [activeCategory, filteredStones, filteredToolsAndChemicals, filteredBusinesses]);
+
+  // Record the customer's settled search for admin Search Analytics.
+  // This live-filter box was never logged before (2026-12-21), which is
+  // why the admin search numbers looked frozen.
+  useSearchLogger(searchQuery, resultsCount > 0, catalogReady);
 
   // Clear search or filters
   const resetFilters = () => {

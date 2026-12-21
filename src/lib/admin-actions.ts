@@ -14,7 +14,8 @@ import {
   addDoc,
   arrayUnion,
   arrayRemove,
-  limit
+  limit,
+  startAfter
 } from 'firebase/firestore';
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { initializeFirebase, handleFirestoreError, OperationType } from '@/firebase/init';
@@ -1909,6 +1910,14 @@ export async function updateBusinessContact(data: any) {
 export async function logSearchTerm(term: string, found: boolean = false, source: 'text' | 'voice' = 'text') {
   const db = getDb();
   if (!db || !term || !term.trim()) return;
+  // Guard against double-submit (Enter + click, voice retry) recording
+  // the same search twice within a few seconds.
+  try {
+    const key = `search-logged:${source}:${term.trim().toLowerCase()}`;
+    const last = Number(sessionStorage.getItem(key) || 0);
+    if (Date.now() - last < 5000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+  } catch {}
   try {
     const cleanTerm = term.trim().toLowerCase();
     await addDoc(collection(db, 'searches'), {
@@ -1926,18 +1935,31 @@ export async function logSearchTerm(term: string, found: boolean = false, source
 export async function getSearchLogs(): Promise<Array<{ id: string; term: string; rawTerm?: string; found?: boolean; source?: string; timestamp: string }>> {
   const db = getDb();
   if (!db) return [];
+  // Page through up to 5,000 searches (was: latest 500 with a 4s cap).
+  // The 4s cap was shorter than a cold Firestore read, so the admin
+  // panel could silently fall back / show stale-looking numbers; and
+  // a 500 cap would freeze totals exactly like the visitor counter did.
+  const SEARCH_LOG_LIMIT = 5000;
+  const PAGE = 500;
+  type Row = { id: string; term: string; rawTerm?: string; found?: boolean; source?: string; timestamp: string };
   try {
-    const q = query(collection(db, 'searches'), orderBy('timestamp', 'desc'), limit(500));
-    const snap = await withFastTimeout(getDocs(q), 4000);
-    return snap.docs.map(doc => ({
-      id: doc.id,
-      ...(doc.data() as { term: string; rawTerm?: string; found?: boolean; source?: string; timestamp: string })
-    }));
+    const logs: Row[] = [];
+    let cursor: any = undefined;
+    while (logs.length < SEARCH_LOG_LIMIT) {
+      const pageSize = Math.min(PAGE, SEARCH_LOG_LIMIT - logs.length);
+      const q = cursor
+        ? query(collection(db, 'searches'), orderBy('timestamp', 'desc'), startAfter(cursor), limit(pageSize))
+        : query(collection(db, 'searches'), orderBy('timestamp', 'desc'), limit(pageSize));
+      const snap = await withFastTimeout(getDocs(q), 15000);
+      snap.docs.forEach((d) => logs.push({ id: d.id, ...(d.data() as Omit<Row, 'id'>) }));
+      if (snap.docs.length < pageSize) break;
+      cursor = snap.docs[snap.docs.length - 1];
+    }
+    return logs;
   } catch (e) {
     logFetchError("Error getting search logs", e);
-    // Fallback if index missing or error
     try {
-      const snap = await withFastTimeout(getDocs(collection(db, 'searches')), 3000);
+      const snap = await withFastTimeout(getDocs(collection(db, 'searches')), 15000);
       const list = snap.docs.map(doc => ({
         id: doc.id,
         ...(doc.data() as { term: string; rawTerm?: string; found?: boolean; source?: string; timestamp: string })
