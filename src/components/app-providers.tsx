@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { Mic, Loader2 } from 'lucide-react';
 import { FirebaseClientProvider } from '@/firebase/provider';
@@ -99,6 +99,26 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     setVoiceWidget(() => makeVoiceWidget());
     setVoiceMountKey((k) => k + 1);
   }, []);
+  // Speed: the voice widget chunk is heavy and was competing with the
+  // homepage's own JS on first load. Show the pill immediately, but only
+  // download/mount the real widget once the browser is idle (or after
+  // 2.5s at the latest), so the page becomes usable first.
+  const [voiceReady, setVoiceReady] = useState(false);
+  useEffect(() => {
+    if (isInternalPortal) return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    };
+    let timer: number | undefined;
+    if (typeof win.requestIdleCallback === 'function') {
+      win.requestIdleCallback(() => setVoiceReady(true), { timeout: 2500 });
+    } else {
+      timer = window.setTimeout(() => setVoiceReady(true), 1500);
+    }
+    return () => {
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [isInternalPortal]);
 
   return (
     <FirebaseClientProvider>
@@ -114,16 +134,19 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
                     <AppBackground />
                     <AppPreloader />
                     {children}
-                    {!isInternalPortal && (
-                      <ChunkErrorBoundary
-                        key={voiceMountKey}
-                        fallback={
-                          <VoiceAssistantPill onRetry={retryVoiceWidget} />
-                        }
-                      >
-                        <VoiceWidget />
-                      </ChunkErrorBoundary>
-                    )}
+                    {!isInternalPortal &&
+                      (voiceReady ? (
+                        <ChunkErrorBoundary
+                          key={voiceMountKey}
+                          fallback={
+                            <VoiceAssistantPill onRetry={retryVoiceWidget} />
+                          }
+                        >
+                          <VoiceWidget />
+                        </ChunkErrorBoundary>
+                      ) : (
+                        <VoiceAssistantPill loading />
+                      ))}
                     {/* Anonymous visit counter — fire-and-forget, never
                         blocks the page; counts only in the admin panel. */}
                     <VisitTracker />
