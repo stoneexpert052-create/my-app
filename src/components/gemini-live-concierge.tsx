@@ -2300,11 +2300,13 @@ export function GeminiLiveConcierge() {
           return;
         }
 
-        // STEP 2 — Ephemeral token (10s timeout, distinct key-failure
-        // message) + live catalog snapshot, in parallel so the wait stays short.
+        // STEP 2 — Ephemeral token + live catalog snapshot, in parallel.
+        // 45s budget: a cold App Hosting instance took 30s to mint a token
+        // in production (2026-12-21), so the old 20s cap timed out the
+        // first visitor after every deploy/idle period.
         setConnectPhase('token');
         const [token, snapshot] = await Promise.all([
-          fetchLiveToken(20000),
+          fetchLiveToken(45000),
           fetchLiveAppSnapshot().catch(() => null),
         ]);
         if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
