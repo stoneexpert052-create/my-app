@@ -6,9 +6,8 @@ import { CORE_SEO_KEYWORDS, SITE_URL } from '@/lib/seo';
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default:
-      'Stone Expert | Marble Price in Islamabad, Rawalpindi & Pakistan — Best Marble Factory, Supplier, Fixer & Granite Polish',
-    template: '%s | Stone Expert — Marble Price in Islamabad, Rawalpindi & Pakistan',
+    default: 'Stone Expert | Marble & Granite Prices in Islamabad–Rawalpindi',
+    template: '%s | Stone Expert',
   },
   description:
     'Check latest Marble Price in Islamabad, Marble Price in Rawalpindi & Marble Price in Pakistan directly from Stone Expert — Best Marble Factory, Best Marble Supplier, Best Marble Fixer, Best Marble Polisher & Best Marble and Granite Polish in I-9/3 Islamabad. ماربل پرائس ان اسلام آباد، راولپنڈی اور پاکستان۔',
@@ -40,8 +39,7 @@ export const metadata: Metadata = {
     ],
   },
   openGraph: {
-    title:
-      'Stone Expert — Marble Price in Islamabad, Rawalpindi & Pakistan | Best Marble Factory, Supplier, Fixer & Granite Polish',
+    title: 'Stone Expert — Marble & Granite Prices in Islamabad–Rawalpindi',
     description:
       'Official factory marble & granite rates in Islamabad, Rawalpindi & across Pakistan. Best Marble Supplier, Best Marble Factory, Best Marble Fixer & Best Marble and Granite Polisher at Plot # 375-A, Potohar Road, I-9/3, Islamabad.',
     url: SITE_URL,
@@ -59,8 +57,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title:
-      'Stone Expert | Marble Price in Islamabad, Rawalpindi & Pakistan — Best Marble Factory & Granite Polish',
+    title: 'Stone Expert — Marble & Granite Prices in Islamabad–Rawalpindi',
     description:
       'Live Marble & Granite Prices in Islamabad, Rawalpindi & Pakistan. Best Marble Supplier, Factory, Fixer & Polisher (I-9/3 Islamabad).',
     images: [`${SITE_URL}/icon-512.png`],

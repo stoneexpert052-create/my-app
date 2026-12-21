@@ -14,30 +14,6 @@
         "before": "/images/homepage/before-pair-1-1771107581594.jpeg",
         "after": "/images/homepage/after-pair-1-1771107581598.jpeg",
         "description": "Modern Kitchen Renovation"
-      },
-      {
-        "id": "pair-2",
-        "before": "https://picsum.photos/seed/b2/600/400",
-        "after": "https://picsum.photos/seed/a2/600/400",
-        "description": "Luxury Bathroom Makeover"
-      },
-      {
-        "id": "pair-3",
-        "before": "https://picsum.photos/seed/b3/600/400",
-        "after": "https://picsum.photos/seed/a3/600/400",
-        "description": "Commercial Office Space"
-      },
-      {
-        "id": "new-pair-1771107486981",
-        "before": "https://picsum.photos/seed/new-before/600/400",
-        "after": "https://picsum.photos/seed/new-after/600/400",
-        "description": "New Project Description"
-      },
-      {
-        "id": "new-pair-1771107491536",
-        "before": "https://picsum.photos/seed/new-before/600/400",
-        "after": "https://picsum.photos/seed/new-after/600/400",
-        "description": "New Project Description"
       }
     ]
   }

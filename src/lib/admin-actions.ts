@@ -4106,7 +4106,7 @@ export async function seedDatabase() {
       businessPhoneNumber: config.businessPhoneNumber,
       businessWhatsAppNumber: config.businessWhatsAppNumber,
       googleMapsUrl: config.googleMapsUrl,
-      serviceTypes: config.serviceTypes || ["Marble & Tile Fixing", "Marble Polishing", "suzuki wala"]
+      serviceTypes: config.serviceTypes || ["Marble & Tile Fixing", "Marble Polishing", "Suzuki Delivery"]
     }, { merge: true });
 
     // 5. Seed renovation rates config
@@ -5160,7 +5160,7 @@ export const defaultRepresentatives: Representative[] = [
     id: 'rep-fayyaz-hussain-dha2',
     nameEn: 'Fayyaz Hussain',
     nameUr: 'فیاض حسین',
-    phone: '0303-5190554',
+    phone: '0303-1512554',
     whatsapp: '923035190554',
     regionEn: 'Islamabad DHA Phase 2 & Surrounding Areas',
     regionUr: 'اسلام آباد ڈی ایچ اے ٹو اور اس کے آس پاس کے علاقے',

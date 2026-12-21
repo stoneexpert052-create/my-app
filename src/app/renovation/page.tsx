@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { Header } from '@/components/header';
+import config from '@/lib/config.json';
 import { useLanguage } from '@/context/language-context';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
@@ -101,7 +102,7 @@ export default function RenovationPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Contact Phone Number
-  const whatsappNumber = '923005550212';
+  const whatsappNumber = config.businessWhatsAppNumber;
 
   // Fetch live rates from Firestore (hydrated immediately from cache)
   useEffect(() => {

@@ -61,7 +61,7 @@ export default function HomepageSettingsPage() {
       if (result.success) {
         const content = result.content || fallbackContent;
         setHeroHeadingEn(content.hero?.en?.heading || 'Discover Marble & Construction Solutions');
-        setHeroSubheadingEn(content.hero?.en?.subheading || "Pakistan's first fully quoting institution, located conveniently for you, where you can create quotes yourself and compare them with other materials.");
+        setHeroSubheadingEn(content.hero?.en?.subheading || "See live rates per sq ft, calculate your floor, kitchen, stairs or vanity cost, and get a full quotation before you buy.");
         setHeroHeadingUr(content.hero?.ur?.heading || 'ڈسکور ماربل اینڈ کنسٹرکشن سلوشنز');
         setHeroSubheadingUr(content.hero?.ur?.subheading || 'پاکستان کا پہلا مکمل کوٹیشن فراہم کرنے والا ادارہ، جو آپ کے لیے آسان جگہ پر واقع ہے، جہاں آپ خود کوٹیشن بنا سکتے ہیں اور دوسرے مواد کے ساتھ ان کا موازنہ کر سکتے ہیں۔');
         

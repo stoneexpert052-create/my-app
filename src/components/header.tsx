@@ -692,8 +692,10 @@ export function Header() {
                     <SheetClose asChild>
                       <button 
                         onClick={() => {
-                          if (typeof window !== 'undefined') {
+                          if (pathname === '/') {
                             window.dispatchEvent(new CustomEvent('open_sale_popup'));
+                          } else {
+                            router.push('/?material=' + encodeURIComponent('Sale & Discount'));
                           }
                         }}
                         className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-bold text-red-600 dark:text-red-400 bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 transition-colors w-full text-left"
@@ -1130,8 +1132,10 @@ export function Header() {
           <button 
             type="button"
             onClick={() => {
-              if (typeof window !== 'undefined') {
+              if (pathname === '/') {
                 window.dispatchEvent(new CustomEvent('open_sale_popup'));
+              } else {
+                router.push('/?material=' + encodeURIComponent('Sale & Discount'));
               }
             }}
             className="text-xs sm:text-sm font-bold text-red-600 dark:text-red-400 bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 px-3.5 py-1.5 rounded-full transition-all flex items-center gap-1.5 cursor-pointer shadow-xs animate-pulse"

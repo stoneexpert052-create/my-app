@@ -11,7 +11,7 @@
  * database, same public-read rules, no 'use client' imports.
  *
  * FALLBACK — only if the Firestore list read fails or times out
- * (30 s, the same allowance the app's own getMarbles uses for this
+ * (8 s — a price page must never hang on a slow live read; the app's
  * ~4.4 MB collection) does the page fall back to the bundled catalogue,
  * and the page then says so on screen ("saved catalogue" note). The
  * fallback shows older rates, never invented ones.
@@ -125,7 +125,7 @@ export async function getPriceData(): Promise<PriceData> {
   try {
     const db = getPriceFirestore();
     if (!db) throw new Error('Firestore unavailable');
-    const snap = await withTimeout(getDocs(collection(db, 'marbles')), 30000);
+    const snap = await withTimeout(getDocs(collection(db, 'marbles')), 8000);
     const rows = snap.docs
       .map((d) => toRow({ id: d.id, ...(d.data() as Record<string, unknown>) }))
       .filter((r): r is PriceRow => r !== null)
@@ -169,7 +169,7 @@ export const CONTACT = {
   name: 'Stone Expert',
   address: 'Plot # 375-A, Potohar Road, I-9/3, Islamabad',
   phone: '0300-3634052',
-  whatsapp: '0339991052',
+  whatsapp: '0339-9991052',
 };
 
 export function formatPkr(n: number): string {

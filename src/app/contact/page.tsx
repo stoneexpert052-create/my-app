@@ -24,6 +24,25 @@ export default function ContactPage() {
     googleMapsUrl: config.googleMapsUrl
   });
 
+  const [form, setForm] = useState({ name: '', phone: '', email: '', subject: '', message: '' });
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const lines = [
+      'Assalam-o-Alaikum, I have a question for Stone Expert.',
+      `Name: ${form.name}`,
+      `Phone / WhatsApp: ${form.phone}`,
+      form.email ? `Email: ${form.email}` : '',
+      form.subject ? `Subject: ${form.subject}` : '',
+      `Message: ${form.message}`,
+    ].filter(Boolean);
+    window.open(
+      `https://wa.me/${businessContact.whatsappNumber}?text=${encodeURIComponent(lines.join('\n'))}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+  };
+
   useEffect(() => {
     async function loadConfig() {
       try {
@@ -60,23 +79,29 @@ export default function ContactPage() {
                   <div className="flex items-start gap-4">
                     <MapPin className="mt-1 h-6 w-6 text-primary" />
                     <div>
-                      <h3 className="font-semibold">Our Office</h3>
+                      <h3 className="font-semibold">Head Office &amp; Marble Yard</h3>
                       <a 
                         href={businessContact.googleMapsUrl} 
                         target="_blank" 
                         rel="noopener noreferrer" 
                         className="text-muted-foreground hover:text-primary flex items-center gap-2"
                       >
-                        Main GT Road, Rawalpindi, Pakistan
+                        {config.address}
                         <ExternalLink className="h-4 w-4" />
                       </a>
+                      {config.cardAddresses.slice(1).map((a) => (
+                        <p key={a.title} className="text-muted-foreground text-base">
+                          <span className="font-medium text-foreground">{a.title}:</span> {a.address}
+                        </p>
+                      ))}
                     </div>
                   </div>
                   <div className="flex items-start gap-4">
                     <Phone className="mt-1 h-6 w-6 text-primary" />
                     <div>
                       <h3 className="font-semibold">Phone</h3>
-                      <a href={`tel:${businessContact.phoneNumber.replace(/\s/g, '')}`} className="text-muted-foreground hover:text-primary">{businessContact.phoneNumber}</a>
+                      <a href={`tel:${businessContact.phoneNumber.replace(/\s/g, '')}`} className="text-muted-foreground hover:text-primary block">{businessContact.phoneNumber}</a>
+                      <a href={`tel:${config.helplinePhone.replace(/-/g, '')}`} className="text-muted-foreground hover:text-primary block">Helpline: {config.helplinePhone}</a>
                     </div>
                   </div>
                    <div className="flex items-start gap-4">
@@ -90,7 +115,7 @@ export default function ContactPage() {
                     <Mail className="mt-1 h-6 w-6 text-primary" />
                     <div>
                       <h3 className="font-semibold">Email</h3>
-                      <a href="mailto:info@stoneexpert.net" className="text-muted-foreground hover:text-primary">info@stoneexpert.net</a>
+                      <a href={`mailto:${config.email}`} className="text-muted-foreground hover:text-primary">{config.email}</a>
                     </div>
                   </div>
                 </div>
@@ -101,24 +126,28 @@ export default function ContactPage() {
                   <CardDescription>Fill out the form and we'll get back to you as soon as possible.</CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <form className="space-y-4">
+                  <form className="space-y-4" onSubmit={handleSubmit}>
                     <div className="space-y-2">
                       <Label htmlFor="name">Name</Label>
-                      <Input id="name" placeholder="Your Name" />
+                      <Input id="name" placeholder="Your Name" required autoComplete="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="email">Email</Label>
-                      <Input id="email" type="email" placeholder="your.email@example.com" />
+                      <Label htmlFor="phone">Phone / WhatsApp *</Label>
+                      <Input id="phone" type="tel" placeholder="03XX-XXXXXXX" required autoComplete="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="email">Email (optional)</Label>
+                      <Input id="email" type="email" placeholder="your.email@example.com" autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
                     </div>
                      <div className="space-y-2">
                       <Label htmlFor="subject">Subject</Label>
-                      <Input id="subject" placeholder="e.g., Quotation for Kitchen Countertop" />
+                      <Input id="subject" placeholder="e.g., Quotation for Kitchen Countertop" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="message">Message</Label>
-                      <Textarea id="message" placeholder="Your message..." className="min-h-[120px]" />
+                      <Textarea id="message" placeholder="Your message..." className="min-h-[120px]" required value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />
                     </div>
-                    <Button type="submit" className="w-full">Send Message</Button>
+                    <Button type="submit" className="w-full">Send on WhatsApp</Button>
                   </form>
                 </CardContent>
               </Card>

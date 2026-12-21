@@ -9,6 +9,9 @@
   "ceoWhatsApp": "923003634052",
   "businessPhoneNumber": "0300-3634052",
   "businessWhatsAppNumber": "923003634052",
+  "helplinePhone": "0339-9991052",
+  "helplineWhatsApp": "923399991052",
+  "email": "info@stoneexpert.net",
   "address": "Plot # 375-A, Potohar Road, I-9/3, Islamabad",
   "addressUr": "پلاٹ نمبر 375-A، پوٹھوہار روڈ، آئی نائن تھری (I-9/3)، اسلام آباد",
   "googleSearch": "Stone Expert Marble & Construction Solution",
@@ -82,6 +85,6 @@
   "serviceTypes": [
     "Marble & Tile Fixing",
     "Marble Polishing",
-    "suzuki wala"
+    "Suzuki Delivery"
   ]
 }

@@ -1,3 +1,14 @@
+'use client';
+
+// This layout MUST stay a client component: it renders <Header />, whose
+// tree (dynamic ssr:false dialog, Firebase auth) contains a component
+// that is undefined when this layout is rendered as a Server Component.
+// That was the live crash on every SEO price page ("Something went
+// wrong" / prerender "Element type is invalid ... got: undefined").
+// The page itself stays a Server Component and passes serializable
+// price rows in as props.
+
+import { Suspense } from 'react';
 import Link from 'next/link';
 import { Header } from '@/components/header';
 import { Icons } from '@/components/icons';
@@ -35,7 +46,12 @@ export function PricePageLayout({
 }: PricePageProps) {
   return (
     <div className="flex min-h-screen w-full flex-col">
-      <Header />
+      {/* Header reads useSearchParams(); without a Suspense boundary the
+          whole price page bails out to the error screen on static/ISR
+          renders ("Something went wrong"). Keep the boundary here. */}
+      <Suspense fallback={<div className="h-16 md:h-28" aria-hidden="true" />}>
+        <Header />
+      </Suspense>
       <main className="flex-1 bg-background mt-16 md:mt-28">
         <section className="w-full py-10 md:py-16">
           <div className="container px-4 md:px-6 max-w-4xl mx-auto space-y-6">
@@ -53,6 +69,15 @@ export function PricePageLayout({
                 : 'Live rates could not be reached just now, so the rates below are from the saved catalogue. Please check again shortly for the latest live rates.'}
             </p>
 
+            <div className="flex flex-wrap gap-3 pt-2">
+              <Link href="/products" className="inline-flex items-center justify-center rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+                Calculate My Price
+              </Link>
+              <a href="https://wa.me/923399991052?text=Assalam-o-Alaikum%2C%20I%20want%20a%20free%20site%20measurement%20and%20quotation." target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center rounded-md border px-5 py-2.5 text-sm font-semibold hover:bg-accent">
+                WhatsApp for Free Measurement
+              </a>
+            </div>
+
             <h2 className="font-headline text-2xl font-bold pt-4">Marble &amp; Granite Rates — Starting Price per Sq Ft</h2>
             <p className="text-sm text-muted-foreground">{tableNote}</p>
             <div className="overflow-x-auto rounded-lg border">
@@ -67,6 +92,13 @@ export function PricePageLayout({
                   </tr>
                 </thead>
                 <tbody>
+                  {rows.length === 0 && (
+                    <tr className="border-t">
+                      <td colSpan={5} className="px-3 py-4 text-muted-foreground">
+                        Rates are being updated. Please ask on WhatsApp {CONTACT.whatsapp} for today&apos;s rate.
+                      </td>
+                    </tr>
+                  )}
                   {rows.map((r) => (
                     <tr key={r.id} className="border-t">
                       <td className="px-3 py-2 font-medium">
@@ -141,7 +173,7 @@ export function PricePageLayout({
                 {CONTACT.name}, {CONTACT.address}. Phone{' '}
                 <a href="tel:03003634052" className="hover:text-primary underline">{CONTACT.phone}</a>{' '}
                 — WhatsApp{' '}
-                <a href="https://wa.me/92339991052" target="_blank" rel="noopener noreferrer" className="hover:text-primary underline">
+                <a href="https://wa.me/923399991052" target="_blank" rel="noopener noreferrer" className="hover:text-primary underline">
                   {CONTACT.whatsapp}
                 </a>
                 . Visit the factory to see slabs in person, or ask for a rate on WhatsApp.

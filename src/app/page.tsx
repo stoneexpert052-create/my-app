@@ -1014,18 +1014,20 @@ export default function Home() {
       dbHeroContent.heading.includes("Rawalpindi") || 
       dbHeroContent.heading.includes("راولپنڈی") ||
       dbHeroContent.heading === "Discover Marble and Construction Material Rawalpindi Islamabad" ||
-      dbHeroContent.heading === "Discover Marble & Construction Material Rawalpindi Islamabad";
+      dbHeroContent.heading === "Discover Marble & Construction Material Rawalpindi Islamabad" ||
+      dbHeroContent.heading === "Discover Marble & Construction Solutions" ||
+      dbHeroContent.heading === "ڈسکور ماربل اینڈ کنسٹرکشن سلوشنز";
       
     if (isOldHeading) {
       if (language === 'ur') {
         return {
-          heading: "ڈسکور ماربل اینڈ کنسٹرکشن سلوشنز",
-          subheading: "پاکستان کا پہلا مکمل کوٹیشن فراہم کرنے والا ادارہ، جو آپ کے لیے آسان جگہ پر واقع ہے، جہاں آپ خود کوٹیشن بنا سکتے ہیں اور دوسرے مواد کے ساتھ ان کا موازنہ کر سکتے ہیں۔"
+          heading: "اسلام آباد–راولپنڈی میں ماربل اور گرینائٹ، لائیو قیمتوں کے ساتھ",
+          subheading: "فی مربع فٹ لائیو ریٹ دیکھیں، فرش، کچن، سیڑھی یا وینیٹی کی قیمت خود گنیں، اور خریدنے سے پہلے مکمل کوٹیشن حاصل کریں۔"
         };
       }
       return {
-        heading: "Discover Marble & Construction Solutions",
-        subheading: "Pakistan's first fully quoting institution, located conveniently for you, where you can create quotes yourself and compare them with other materials."
+        heading: "Marble & Granite in Islamabad–Rawalpindi, with Live Prices",
+        subheading: "See live rates per sq ft, calculate your floor, kitchen, stairs or vanity cost, and get a full quotation before you buy."
       };
     }
     return {
@@ -1221,7 +1223,7 @@ export default function Home() {
                         <span className="text-xs sm:text-sm font-bold text-white/95">
                           {language === 'ur'
                             ? 'ماربل، گرینائٹ اور فکسنگ ٹولز پر روپوں اور فیصد میں خصوصی رعایت — تمام سیل پروڈکٹس دیکھنے کے لیے کلک کریں'
-                            : 'Exclusive price discounts in PKR & % across all categories — Click to view all sale deals'}
+                            : 'Discounts on selected marble, granite and fixing items — click to view all sale deals'}
                         </span>
                       </div>
                     </div>
@@ -1229,7 +1231,7 @@ export default function Home() {
 
                   <div className="flex items-center gap-2 shrink-0 flex-wrap justify-center">
                     <span className="px-3 py-1 rounded-full bg-black/40 backdrop-blur-sm text-xs font-black text-amber-300 border border-amber-400/40 shadow-sm tabular-nums">
-                      {allSaleProducts.length} {language === 'ur' ? 'سیل پروڈکٹس' : 'Products on Sale'}
+                      {allSaleProducts.length} {language === 'ur' ? 'سیل پروڈکٹس' : allSaleProducts.length === 1 ? 'Product on Sale' : 'Products on Sale'}
                     </span>
                     <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-red-700 text-xs font-black shadow-md group-hover:bg-amber-100 transition-colors">
                       <span>{language === 'ur' ? 'تمام سیل پروڈکٹس دیکھیں' : 'View All Sale Items'}</span>
@@ -1386,6 +1388,20 @@ export default function Home() {
                    <p className="max-w-[600px] text-foreground/80 text-sm md:text-lg">
                      {heroContent.subheading || t('home_subheading')}
                    </p>
+                   <div className="flex flex-wrap justify-center lg:justify-start gap-3 pt-2">
+                     <Button asChild size="lg" className="font-bold">
+                       <Link href="/products">{language === 'ur' ? 'میری قیمت گنیں' : 'Calculate My Price'}</Link>
+                     </Button>
+                     <Button asChild size="lg" variant="outline" className="font-bold">
+                       <a
+                         href={`https://wa.me/${businessContact.whatsappNumber}?text=${encodeURIComponent(language === 'ur' ? 'السلام علیکم، مجھے مفت سائٹ پیمائش اور کوٹیشن چاہیے۔' : 'Assalam-o-Alaikum, I want a free site measurement and quotation.')}`}
+                         target="_blank"
+                         rel="noopener noreferrer"
+                       >
+                         {language === 'ur' ? 'مفت پیمائش کے لیے واٹس ایپ' : 'WhatsApp for Free Measurement'}
+                       </a>
+                     </Button>
+                   </div>
                 </div>
             </div>
           </section>

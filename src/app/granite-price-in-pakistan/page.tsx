@@ -60,7 +60,7 @@ export default async function GranitePriceInPakistanPage() {
         {
           heading: 'Granite for Kitchen Counters',
           paragraphs: [
-            'A kitchen counter is usually a 24", 36" or 48" granite slab with edge profiling (takkar) on the front and a backsplash behind. The counter rate is per sq ft for the size you choose, and the edge work, sink cut-out and fixing are charged separately. Send your kitchen sizes on WhatsApp (0339991052) and we will prepare a full quotation — counter, backsplash, front overhang, fixing and delivery on one detailed bill.',
+            'A kitchen counter is usually a 24", 36" or 48" granite slab with edge profiling (takkar) on the front and a backsplash behind. The counter rate is per sq ft for the size you choose, and the edge work, sink cut-out and fixing are charged separately. Send your kitchen sizes on WhatsApp (0339-9991052) and we will prepare a full quotation — counter, backsplash, front overhang, fixing and delivery on one detailed bill.',
           ],
         },
       ]}
