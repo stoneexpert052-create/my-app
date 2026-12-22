@@ -20,6 +20,7 @@ import {
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { initializeFirebase, handleFirestoreError, OperationType } from '@/firebase/init';
 import { CATALOG_CACHE_VERSION } from './instant-catalog';
+import { applyKnownProductPhoto } from './product-photos';
 import { getAdminIdToken, isCurrentUserAdmin } from './admin-auth';
 import type {
   Order,
@@ -171,7 +172,7 @@ function normalizeMarbleDoc(id: string, data: any): Marble | null {
     console.warn('[Catalog] Skipping marble doc with no usable name:', id);
     return null;
   }
-  return {
+  return applyKnownProductPhoto({
     id,
     ...data,
     name,
@@ -180,7 +181,7 @@ function normalizeMarbleDoc(id: string, data: any): Marble | null {
     origin: asCleanString(data?.origin),
     description: asCleanString(data?.description),
     imageUrl: cleanMarbleImage(data?.imageUrl as string),
-  } as Marble;
+  } as Marble);
 }
 
 function normalizeFixingDoc(id: string, data: any): FixingMaterial | null {
@@ -244,14 +245,14 @@ export function getInstantMarbles(): Marble[] {
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          const cleaned = parsed.map((m: Marble) => ({ ...m, imageUrl: cleanMarbleImage(m.imageUrl) }));
+          const cleaned = parsed.map((m: Marble) => applyKnownProductPhoto({ ...m, imageUrl: cleanMarbleImage(m.imageUrl) }));
           inMemoryCache.marbles = { data: cleaned, timestamp: 0 };
           return cleaned;
         }
       }
     } catch (e) {}
   }
-  return (initialMarbles as Marble[]).map(m => ({ ...m, imageUrl: cleanMarbleImage(m.imageUrl) }));
+  return (initialMarbles as Marble[]).map(m => applyKnownProductPhoto({ ...m, imageUrl: cleanMarbleImage(m.imageUrl) }));
 }
 
 export function getInstantFixingMaterials(): FixingMaterial[] {

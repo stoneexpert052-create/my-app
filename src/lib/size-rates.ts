@@ -1,4 +1,5 @@
 import type { Marble, MarbleVariant } from '@/lib/types';
+import { applyKnownProductPhoto } from '@/lib/product-photos';
 
 /**
  * Size-wise rate display (Sir, 2026-12-22): a customer who sees only the
@@ -86,7 +87,7 @@ function mergeVariants(members: Marble[]): MarbleVariant[] {
  *  Other products pass through untouched (duplicates with the same
  *  name but different rates, e.g. Parlino, are NOT merged). */
 export function groupCatalogForDisplay(marbles: Marble[]): Marble[] {
-  let result = marbles;
+  let result = marbles.map((m) => applyKnownProductPhoto(m));
   for (const group of ALIAS_GROUPS) {
     const members = result.filter((m) => group.memberIds.includes(m.id));
     if (members.length < 2) continue;
@@ -113,7 +114,10 @@ export function groupCatalogForDisplay(marbles: Marble[]): Marble[] {
  *  record built from the full catalogue; otherwise the record itself. */
 export function groupedRecordFor(marbles: Marble[], id: string): Marble | undefined {
   const group = ALIAS_GROUPS.find((g) => g.memberIds.includes(id));
-  if (!group) return marbles.find((m) => m.id === id);
+  if (!group) {
+    const found = marbles.find((m) => m.id === id);
+    return found ? applyKnownProductPhoto(found) : found;
+  }
   const members = marbles.filter((m) => group.memberIds.includes(m.id));
   if (members.length === 0) return undefined;
   const primary = members.find((m) => m.id === group.primaryId) || members[0];

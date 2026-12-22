@@ -18,6 +18,8 @@ import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import { getFirestore, doc, getDoc, type Firestore } from 'firebase/firestore';
 import { firebaseConfig } from '@/firebase/config';
 import { getBundledMarbles, getBundledFixingMaterials } from '@/lib/instant-catalog';
+import { applyKnownProductPhoto } from '@/lib/product-photos';
+import type { Marble } from '@/lib/types';
 
 export type SeoProduct = {
   id: string;
@@ -102,7 +104,7 @@ export async function resolveProductForSeo(id: string): Promise<SeoProduct | nul
           materialType: typeof d.materialType === 'string' ? d.materialType : 'Marble',
           category: typeof d.category === 'string' ? d.category : undefined,
           description: typeof d.description === 'string' ? d.description : '',
-          imageUrl: typeof d.imageUrl === 'string' ? d.imageUrl : '',
+          imageUrl: applyKnownProductPhoto({ id: snap.id, name: d.name, imageUrl: typeof d.imageUrl === 'string' ? d.imageUrl : '', gallery: [] } as Marble).imageUrl,
           type: 'stone',
         };
       }
