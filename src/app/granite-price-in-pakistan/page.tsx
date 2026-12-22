@@ -71,7 +71,7 @@ export default async function GranitePriceInPakistanPage() {
         },
         {
           q: 'How much does Black Galaxy granite cost in Pakistan?',
-          a: 'Black Galaxy starts at PKR 2,700 per sq ft for a 48" slab in our live list. It is a premium black granite with gold star specks, mostly used for counters and feature walls.',
+          a: 'Black Galaxy is PKR 3,240 per sq ft for a 48" slab in our live list. It is a premium black granite with gold star specks, mostly used for counters and feature walls.',
         },
         {
           q: 'Is granite better than marble for a kitchen?',

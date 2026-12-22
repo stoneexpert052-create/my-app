@@ -2736,7 +2736,7 @@ export default function ManageStockPage() {
                   const officialRates = getAlMajeedRates();
                   const res = await saveSupplier({
                     ...viewingSupplierProducts,
-                    sheetVersion: '21-10-2026',
+                    sheetVersion: '10-12-2026',
                     rates: officialRates
                   });
                   if (res.success) {
@@ -2744,7 +2744,7 @@ export default function ManageStockPage() {
                     setViewingSupplierProducts(updatedSupplier);
                     setSuppliers(prev => prev.map(s => (s.id === updatedSupplier.id ? updatedSupplier : s)));
                     toast({
-                      title: "المجد 21-10-2026 آفیشل ریٹ شیٹ لوڈ ہو گئی!",
+                      title: "المجد 10-12-2026 آفیشل ریٹ شیٹ لوڈ ہو گئی!",
                       description: "تمام سائز (24\", 36\", 48\", 52\", Gangsaw) اصل شیٹ کے مطابق اپ ڈیٹ ہو گئے۔"
                     });
                   }

@@ -306,7 +306,7 @@ export function SupplierRateSheetMatrix({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [showOriginalPhoto, setShowOriginalPhoto] = useState(false);
-  const [markupPct, setMarkupPct] = useState<number>(15);
+  const [markupPct, setMarkupPct] = useState<number>(20);
   const [applyingMarkup, setApplyingMarkup] = useState(false);
   const [resettingOfficial, setResettingOfficial] = useState(false);
 
@@ -1196,7 +1196,7 @@ export function SupplierRateSheetMatrix({
                 className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[10px] font-mono font-bold gap-1"
               >
                 <Calendar className="h-3 w-3" />
-                {showAlMajeedAdminExtras ? 'Updated Rate List: 21-10-2026' : `Active Stone Rows: ${matrixRows.length}`}
+                {showAlMajeedAdminExtras ? 'Updated Rate List: 10-12-2026' : `Active Stone Rows: ${matrixRows.length}`}
               </Badge>
               <span className="text-[11px] text-amber-300/90 font-semibold" dir="rtl">
                 ایک ہی نام کے آگے تمام سائز (12&quot;×12&quot;، 12&quot;×24&quot; چار سوتر ٹائل، 24&quot;، 36&quot;، 48&quot;، 52&quot;، گینگ ساؤ) — نام تبدیل کریں اور ہر ریٹ کے اندر کیمرے سے تصاویر لگائیں
