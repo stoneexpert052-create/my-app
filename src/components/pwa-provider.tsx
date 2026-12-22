@@ -92,7 +92,7 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     // Register Service Worker so app assets, images, and pages save locally on mobile
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
-        .register('/sw.js?v=9', { scope: '/' })
+        .register('/sw.js?v=10', { scope: '/' })
         .then((registration) => {
           // Check for silent updates in background
           registration.update().catch(() => {});

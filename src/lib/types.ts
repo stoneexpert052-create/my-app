@@ -56,6 +56,11 @@ export type Marble = {
   saleStartDate?: string;
   saleEndDate?: string;
   heroHighlightOnSale?: boolean; // When on sale, whether to display in hero banner carousel (defaults to true)
+  /** Display-only split of one record into tile (4-sutar 12x24) vs
+   *  counter/slab (6-sutar) cards — Sir, 2026-12-22: the two sections
+   *  must never mix. `sourceId` is the real record id for links. */
+  displayGroup?: 'tile' | 'counter';
+  sourceId?: string;
   stockStatus?: 'in_stock' | 'out_of_stock' | 'limited_stock' | 'incoming' | string;
   inStock?: boolean;
   updatedAt?: string;

@@ -93,7 +93,11 @@ function toRow(m: RawMarble): PriceRow | null {
   const sizeRates = pricedVariantsBySize(
     variants as Array<{ id: string; size: string; thickness: string; price: number | null }>,
   ).map((v) => ({
-    size: (v.size || '').trim() || (v.thickness || '').trim() || 'Standard',
+    // Size + thickness together: a 24" 6-sutar counter rate must never
+    // read like a 12x24 4-sutar tile rate (Sir, 2026-12-22).
+    size:
+      [(v.size || '').trim(), (v.thickness || '').trim()].filter(Boolean).join(' ') ||
+      'Standard',
     price: v.price as number,
   }));
   const best = sizeRates[0] ? { price: sizeRates[0].price, size: sizeRates[0].size } : null;
