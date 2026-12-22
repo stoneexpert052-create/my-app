@@ -15,6 +15,7 @@ import {
 } from '@/lib/instant-catalog';
 import type { Marble, FixingMaterial, ServiceProvider } from '@/lib/types';
 import { MarbleCard, matchesProductSearch, getDisplayDescription, hasPricedVariant } from '@/components/marble-card';
+import { groupCatalogForDisplay, photoFirst } from '@/lib/size-rates';
 import { FixingMaterialCard } from '@/components/fixing-material-card';
 import { ComingSoonFixingCard } from '@/components/coming-soon-fixing-card';
 import { FIXING_SECTION_CATEGORIES, isSameCategory } from '@/lib/data';
@@ -173,13 +174,17 @@ function ProductsContent() {
     };
   }, []);
 
+  // Display grouping: one material split across records (Black Galaxy
+  // 48" + Indian Galaxy 24"/36") shows as one card with every size rate.
+  const displayMarbles = useMemo(() => groupCatalogForDisplay(marbles), [marbles]);
+
   // Stone Sub-Types Memo
   const stoneTypes = useMemo(() => {
     const types = new Set(
-      marbles.map(m => m.materialType)
+      displayMarbles.map(m => m.materialType)
     );
     return ['All', ...Array.from(types)];
-  }, [marbles]);
+  }, [displayMarbles]);
 
   // Tool & Chemical Types Memo — always list the four fixing sections
   // (Tools, Fixing Material, Marble Chemical, Adhesives) even when a section
@@ -214,7 +219,7 @@ function ProductsContent() {
   // Filtering Logic
   const filteredStones = useMemo(() => {
     if (activeCategory !== 'stone') return [];
-    return marbles.filter(m => {
+    return photoFirst(displayMarbles.filter(m => {
       // Alias-aware search (audit defects 3, 4): "Ziarat White" also finds
       // the slab spelled "Ziarat Whait", and "Indian Red Ruby" finds the
       // stone sold as "Red Ruby New" — plain substring matching missed both.
@@ -224,8 +229,8 @@ function ProductsContent() {
       );
       const matchesType = selectedStoneType === 'All' || m.materialType === selectedStoneType;
       return matchesSearch && matchesType && !m.isHidden;
-    });
-  }, [marbles, searchQuery, selectedStoneType, activeCategory]);
+    }));
+  }, [displayMarbles, searchQuery, selectedStoneType, activeCategory]);
 
   const filteredToolsAndChemicals = useMemo(() => {
     if (activeCategory !== 'tool_chemical') return [];

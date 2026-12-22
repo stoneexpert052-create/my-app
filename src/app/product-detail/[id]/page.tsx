@@ -52,6 +52,7 @@ import {
   hasPricedVariant,
   getDisplayDescription,
 } from '@/components/marble-card';
+import { groupedRecordFor, variantsBySize } from '@/lib/size-rates';
 
 export default function ProductDetailPage() {
   const params = useParams();
@@ -66,7 +67,7 @@ export default function ProductDetailPage() {
 
   const initialMatch = useMemo(() => {
     if (!resolvedId) return null;
-    const stone = getBundledMarbles().find(m => m.id === resolvedId);
+    const stone = groupedRecordFor(getBundledMarbles(), resolvedId);
     if (stone) return { item: stone as Marble | FixingMaterial, type: 'stone' as const };
     const fixing = getBundledFixingMaterials().find(f => f.id === resolvedId);
     if (fixing) return { item: fixing as Marble | FixingMaterial, type: 'fixing' as const };
@@ -133,7 +134,7 @@ export default function ProductDetailPage() {
 
     const applyFound = (marbles: Marble[], fixingMaterials: FixingMaterial[]) => {
       if (!active) return false;
-      const foundMarble = marbles.find(m => m.id === resolvedId);
+      const foundMarble = groupedRecordFor(marbles, resolvedId);
       if (foundMarble) {
         setItem(foundMarble);
         setItemType('stone');
@@ -670,7 +671,7 @@ export default function ProductDetailPage() {
                   </div>
                   <div className="space-y-2.5">
                     {stoneItem.variants && stoneItem.variants.length > 0 ? (
-                      stoneItem.variants.map((variant, idx) => {
+                      variantsBySize(stoneItem.variants).map((variant, idx) => {
                         const isSale = !!(stoneItem.onSale || (typeof stoneItem.discount === 'number' && stoneItem.discount > 0));
                         const discountVal = typeof stoneItem.discount === 'number' ? stoneItem.discount : 0;
                         const originalPrice = variant.price || 0;

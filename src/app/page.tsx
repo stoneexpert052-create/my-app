@@ -3,6 +3,7 @@
 import { Header } from '@/components/header';
 import { motion } from 'framer-motion';
 import { MarbleCard, matchesProductSearch, getProductDetailHref, formatVariantLabel } from '@/components/marble-card';
+import { groupCatalogForDisplay, photoFirst } from '@/lib/size-rates';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
@@ -338,7 +339,7 @@ export default function Home() {
   const [viewAllCategory, setViewAllCategory] = useState<string | null>(null);
 
   const searchParams = useSearchParams();
-  const [marbles, setMarbles] = useState<Marble[]>(() => getBundledMarbles());
+  const [marbles, setMarbles] = useState<Marble[]>(() => photoFirst(groupCatalogForDisplay(getBundledMarbles())));
   const [fixingMaterials, setFixingMaterials] = useState<FixingMaterial[]>(() => getBundledFixingMaterials());
   const [serviceProviders, setServiceProviders] = useState<ServiceProvider[]>(() =>
     getBundledServiceProviders().filter(p => p.status === 'active')
@@ -383,7 +384,7 @@ export default function Home() {
 
     const cachedMarbles = getClientInstantMarbles();
     if (cachedMarbles.length > 0) {
-      setMarbles(cachedMarbles);
+      setMarbles(photoFirst(groupCatalogForDisplay(cachedMarbles)));
     }
     const cachedFixing = getClientInstantFixingMaterials();
     if (cachedFixing.length > 0) {
@@ -402,7 +403,7 @@ export default function Home() {
           getHomepageContent().catch(err => { console.error("getHomepageContent failed", err); return { success: false, content: null }; }),
           getHomepageConfig().catch(err => { console.error("getHomepageConfig failed", err); return null; }),
         ]);
-        if (marbs.length > 0) setMarbles(marbs);
+        if (marbs.length > 0) setMarbles(photoFirst(groupCatalogForDisplay(marbs)));
         if (fixMats.length > 0) setFixingMaterials(fixMats);
         if (hpContent && hpContent.success && hpContent.content) {
           setHomepageContent(hpContent.content);

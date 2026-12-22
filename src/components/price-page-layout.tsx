@@ -78,7 +78,7 @@ export function PricePageLayout({
               </a>
             </div>
 
-            <h2 className="font-headline text-2xl font-bold pt-4">Marble &amp; Granite Rates — Starting Price per Sq Ft</h2>
+            <h2 className="font-headline text-2xl font-bold pt-4">Marble &amp; Granite Rates — Size-wise Price per Sq Ft</h2>
             <p className="text-sm text-muted-foreground">{tableNote}</p>
             <div className="overflow-x-auto rounded-lg border">
               <table className="w-full text-sm">
@@ -86,15 +86,14 @@ export function PricePageLayout({
                   <tr className="bg-muted/60 text-left">
                     <th className="px-3 py-2 font-semibold">Marble / Granite</th>
                     <th className="px-3 py-2 font-semibold">Type</th>
-                    <th className="px-3 py-2 font-semibold">Starting Price</th>
-                    <th className="px-3 py-2 font-semibold">Size</th>
-                    <th className="px-3 py-2 font-semibold">Best Use</th>
+                    <th className="px-3 py-2 font-semibold">Size-wise Rates (per sq ft)</th>
+                                        <th className="px-3 py-2 font-semibold">Best Use</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.length === 0 && (
                     <tr className="border-t">
-                      <td colSpan={5} className="px-3 py-4 text-muted-foreground">
+                      <td colSpan={4} className="px-3 py-4 text-muted-foreground">
                         Rates are being updated. Please ask on WhatsApp {CONTACT.whatsapp} for today&apos;s rate.
                       </td>
                     </tr>
@@ -107,8 +106,16 @@ export function PricePageLayout({
                         </Link>
                       </td>
                       <td className="px-3 py-2">{r.kind}</td>
-                      <td className="px-3 py-2 font-semibold">{formatPkr(r.startingPrice)} / sq ft</td>
-                      <td className="px-3 py-2">{r.sizeLabel}</td>
+                      <td className="px-3 py-2">
+                        <ul className="space-y-0.5">
+                          {(r.sizeRates?.length ? r.sizeRates : [{ size: r.sizeLabel, price: r.startingPrice }]).map((sr, i) => (
+                            <li key={i} className="flex items-baseline gap-2 whitespace-nowrap">
+                              <span className="font-bold text-muted-foreground">{sr.size}</span>
+                              <span className="font-semibold">{formatPkr(sr.price)} / sq ft</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </td>
                       <td className="px-3 py-2 text-muted-foreground">{r.bestUse}</td>
                     </tr>
                   ))}
@@ -116,10 +123,9 @@ export function PricePageLayout({
               </table>
             </div>
             <p className="text-xs text-muted-foreground">
-              Prices are starting prices per square foot for the size shown. Several prices on one
-              product are different sizes — for example a counter 24&quot;, 36&quot;, 48&quot; or a gangsaw
-              slab — so always confirm the size with your rate. Final rate depends on grade, thickness
-              and slab size; confirm before you order.
+              Every size rate is listed smallest first — 24&quot; on top, then 36&quot;, 48&quot;, 52&quot; and
+              gangsaw below — so always match the rate with your size. Final rate depends on grade,
+              thickness and slab size; confirm before you order.
             </p>
 
             {sections.map((s) => (
