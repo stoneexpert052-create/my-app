@@ -1,4 +1,5 @@
 import type { Marble, MarbleVariant } from '@/lib/types';
+import { isTileVariant } from '@/lib/slab-width';
 
 /**
  * Size-wise rate display (Sir, 2026-12-22): a customer who sees only the
@@ -104,7 +105,9 @@ export function groupCatalogForDisplay(marbles: Marble[]): Marble[] {
       .filter((m) => !group.memberIds.includes(m.id) || m.id === primary.id)
       .map((m) => (m.id === primary.id ? merged : m));
   }
-  return result;
+  // Tile (4-sutar 12x24) and counter (6-sutar) cards are separate
+  // sections — split any record carrying both (Sir, 2026-12-22).
+  return result.flatMap((m) => splitTileAndCounter(m));
 }
 
 /** If `id` belongs to an alias group, return the grouped display
@@ -123,6 +126,116 @@ export function groupedRecordFor(marbles: Marble[], id: string): Marble | undefi
       .filter(Boolean)
       .join(' '),
   };
+}
+
+/**
+ * Tile vs counter separation (Sir, 2026-12-22): 12x24 tiles are
+ * 4-sutar and have their OWN section; 24"/36"/48" counter marble and
+ * granite are 6-sutar and separate. One live record often carries
+ * BOTH (e.g. Badal Grey: 12x24 tile PKR 160 + 24" counter PKR 240),
+ * so a single size-wise list mixed the tile rate into the counter
+ * card. Display splits such a record into two cards: the tile card
+ * (Marble Tiles section, tile variants only) and the counter card
+ * (its own section, counter/slab variants only). Records and rates
+ * are untouched; this is display grouping only.
+ *
+ * Sir's sectioning, clarified 2026-12-22: the Marble Tile 4-Sutar
+ * section contains ALL 4-sutar marble tiles; imported granite stays
+ * separate in its own section. So a marble variant is a tile when it
+ * is 12x24 by size OR 4-sutar by thickness. Granite (local or
+ * imported) never enters the marble-tile section, and facade /
+ * inlay / vanity / antique / corian keep their own sections.
+ */
+const TILE_SECTION_TYPES = /marble|tile/i;
+const NEVER_TILE_TYPES = /granite|facade|inlay|vanity|antique|corian/i;
+
+export function isDisplayTileVariant(variant: MarbleVariant, marble: Marble): boolean {
+  const type = marble.materialType || '';
+  if (NEVER_TILE_TYPES.test(type)) return false;
+  if (isTileVariant(variant, type)) return true;
+  const thickness = (variant.thickness || '').trim();
+  return /^\s*4(?!\d)/.test(thickness) && TILE_SECTION_TYPES.test(type);
+}
+
+export function splitTileAndCounter(marble: Marble): Marble[] {
+  const variants = marble.variants || [];
+  if (variants.length === 0) return [marble];
+  const tileVariants = variants.filter((v) => isDisplayTileVariant(v, marble));
+  const counterVariants = variants.filter((v) => !isDisplayTileVariant(v, marble));
+  const isTileType = /tile/i.test(marble.materialType || '');
+
+  if (tileVariants.length > 0 && counterVariants.length > 0) {
+    const counter: Marble = {
+      ...marble,
+      variants: counterVariants,
+      displayGroup: 'counter',
+      sourceId: marble.id,
+      // A Tiles record's counter piece belongs with counter marble,
+      // not in the tile section.
+      ...(isTileType
+        ? {
+            materialType: 'Marble',
+            category: marble.origin === 'Imported' ? 'Imported Marble' : 'Local Marble',
+          }
+        : {}),
+    };
+    const tile: Marble = {
+      ...marble,
+      id: `${marble.id}--tile`,
+      variants: tileVariants,
+      displayGroup: 'tile',
+      sourceId: marble.id,
+      materialType: '12x24 Tiles',
+      category: 'Marble Tiles',
+    };
+    return [counter, tile];
+  }
+
+  // Tile-only marble/granite record (e.g. Sunny White): it belongs in
+  // the tile section, not among counter marble. Facade/inlay/vanity
+  // keep their own sections even when a size reads 12x24.
+  if (
+    tileVariants.length > 0 &&
+    (isTileType || TILE_SECTION_TYPES.test(marble.materialType || ''))
+  ) {
+    return [
+      {
+        ...marble,
+        variants: tileVariants,
+        displayGroup: 'tile',
+        sourceId: marble.id,
+        materialType: '12x24 Tiles',
+        category: 'Marble Tiles',
+      },
+    ];
+  }
+
+  // Counter-only record filed as Tiles: show it with counter marble.
+  if (counterVariants.length > 0 && isTileType) {
+    return [
+      {
+        ...marble,
+        variants: counterVariants,
+        displayGroup: 'counter',
+        sourceId: marble.id,
+        materialType: 'Marble',
+        category: marble.origin === 'Imported' ? 'Imported Marble' : 'Local Marble',
+      },
+    ];
+  }
+
+  return [marble];
+}
+
+/** Keep only one side (tile or counter) of a record, for the product
+ *  page opened from that section's card. No group = whole record. */
+export function recordForDisplayGroup(
+  marble: Marble,
+  group: string | null | undefined,
+): Marble {
+  if (group !== 'tile' && group !== 'counter') return marble;
+  const parts = splitTileAndCounter(marble);
+  return parts.find((p) => p.displayGroup === group) || marble;
 }
 
 /** Generic stand-in photos that are not the product (mirrors

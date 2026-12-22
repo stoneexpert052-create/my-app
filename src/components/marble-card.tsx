@@ -201,7 +201,11 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
   // enter an order: its card offers no calculator or quotation button,
   // only a disabled Coming Soon button (audit defect 21).
   const isBuyable = minPrice !== null && !marble.isComingSoon;
-  const detailHref = getProductDetailHref(marble.id);
+  // Split tile/counter cards link to the same record, opened on their
+  // own side only (Sir, 2026-12-22: sections must not mix).
+  const detailHref =
+    getProductDetailHref(marble.sourceId || marble.id) +
+    (marble.displayGroup ? `?group=${marble.displayGroup}` : '');
 
   return (
     <>
@@ -356,9 +360,19 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
                   <div className={`rounded-xl border px-3.5 py-2 ${isSale ? 'border-red-500/30 bg-red-500/10 dark:bg-red-950/30' : 'border-primary/10 bg-primary/5'}`}>
                     <div className="flex items-center justify-between pb-1">
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                        {isSale ? 'Sale — Size-wise Rates' : 'Size-wise Rates'}
+                        {marble.displayGroup === 'tile'
+                          ? 'Tile 12×24 — 4-Sutar Rates'
+                          : marble.displayGroup === 'counter'
+                            ? 'Counter / Slab — 6-Sutar Rates'
+                            : isSale ? 'Sale — Size-wise Rates' : 'Size-wise Rates'}
                       </span>
-                      <span className="text-[10px] font-bold text-muted-foreground" dir="rtl">سائز کے حساب سے ریٹ</span>
+                      <span className="text-[10px] font-bold text-muted-foreground" dir="rtl">
+                        {marble.displayGroup === 'tile'
+                          ? 'ٹائل 4 سوتار ریٹ'
+                          : marble.displayGroup === 'counter'
+                            ? 'کاؤنٹر 6 سوتار ریٹ'
+                            : 'سائز کے حساب سے ریٹ'}
+                      </span>
                     </div>
                     <ul className="divide-y divide-border/50">
                       {sizeRates.map((v, i) => (
