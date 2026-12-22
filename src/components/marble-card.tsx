@@ -18,6 +18,7 @@ import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-im
 import { getSeoImageUrl, getSeoImageAlt } from '@/lib/seo';
 import { isSeedPlaceholderImageUrl } from '@/lib/instant-catalog';
 import { LoadingSpinner, isImageAlreadyLoaded, markImageLoaded } from '@/components/loading-spinner';
+import { pricedVariantsBySize } from '@/lib/size-rates';
 import React, { useState, useEffect } from 'react';
 
 // --- Shared product search / link helpers (audit defects 3, 4, 5, 6) ---
@@ -99,12 +100,11 @@ export function formatVariantLabel(variant: { size?: string; thickness?: string 
   return `${(variant.size || '').split('(')[0].trim()}${variant.thickness ? ` ${variant.thickness}` : ''}`.trim();
 }
 
-/** Cheapest priced variant — the one the card advertises as "Starting
- *  Price", so the card price and the calculator's default rate agree. */
+/** First priced variant in size order (24" before 36/48/52, gangsaw
+ *  last) — the top rate on the card, so the card and the calculator's
+ *  default rate agree (Sir, 2026-12-22: smallest size first). */
 export function cheapestPricedVariant(marble: Marble) {
-  return (marble.variants || [])
-    .filter((v) => typeof v.price === 'number' && v.price > 0)
-    .sort((a, b) => a.price - b.price)[0] || null;
+  return pricedVariantsBySize(marble.variants)[0] || null;
 }
 
 export function hasPricedVariant(marble: Marble): boolean {
@@ -344,41 +344,40 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
             {(() => {
               const isSale = !!(marble.onSale || (typeof marble.discount === 'number' && marble.discount > 0));
               const discountVal = typeof marble.discount === 'number' ? marble.discount : 0;
-              
-              if (minPrice) {
-                const discountedMinPrice = isSale
-                  ? (marble.discountType === 'fixed' ? Math.max(1, minPrice - discountVal) : Math.round(minPrice * (1 - discountVal / 100)))
-                  : minPrice;
-
-                if (isSale) {
-                  return (
-                    <div className="flex items-center justify-between py-2 px-3.5 rounded-xl border border-red-500/30 bg-red-500/10 dark:bg-red-950/30">
-                      <div className="flex flex-col">
-                        <span className="text-[10px] text-red-600 dark:text-red-400 font-extrabold uppercase tracking-wider flex items-center gap-1">
-                          <Flame className="h-3 w-3 fill-red-500 text-red-500" /> Sale Price
-                        </span>
-                        {minVariantLabel && (
-                          <span className="text-[10px] text-muted-foreground font-bold">{minVariantLabel}</span>
-                        )}
-                        <span className="text-[10px] text-muted-foreground line-through font-semibold">
-                          PKR {minPrice.toLocaleString()}
-                        </span>
-                      </div>
-                      <span className="font-black text-red-600 dark:text-red-400 text-sm sm:text-base whitespace-nowrap">
-                        PKR {discountedMinPrice.toLocaleString()}
-                        {!isPerPiece ? ' / sqft' : ' / pc'}
-                      </span>
-                    </div>
-                  );
-                }
-
+              const applySale = (price: number) => isSale
+                ? (marble.discountType === 'fixed' ? Math.max(1, price - discountVal) : Math.round(price * (1 - discountVal / 100)))
+                : price;
+              // Sir (2026-12-22): show EVERY size rate, 24" on top, then
+              // 36/48/52/56, gangsaw below — a card showing only the
+              // biggest size's rate sends the customer away.
+              const sizeRates = pricedVariantsBySize(marble.variants);
+              if (sizeRates.length > 0) {
                 return (
-                  <div className="flex items-center justify-between py-2 px-3.5 rounded-xl border border-primary/10 bg-primary/5">
-                    <span className="text-[11px] text-muted-foreground font-bold uppercase tracking-wider">Starting Price{minVariantLabel ? ` · ${minVariantLabel}` : ''}</span>
-                    <span className="font-extrabold text-primary text-sm whitespace-nowrap">
-                      PKR {minPrice.toLocaleString()}
-                      {!isPerPiece ? ' / sqft' : ' / pc'}
-                    </span>
+                  <div className={`rounded-xl border px-3.5 py-2 ${isSale ? 'border-red-500/30 bg-red-500/10 dark:bg-red-950/30' : 'border-primary/10 bg-primary/5'}`}>
+                    <div className="flex items-center justify-between pb-1">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                        {isSale ? 'Sale — Size-wise Rates' : 'Size-wise Rates'}
+                      </span>
+                      <span className="text-[10px] font-bold text-muted-foreground" dir="rtl">سائز کے حساب سے ریٹ</span>
+                    </div>
+                    <ul className="divide-y divide-border/50">
+                      {sizeRates.map((v, i) => (
+                        <li key={v.id || i} className="flex items-center justify-between py-1">
+                          <span className="text-[11px] font-bold text-muted-foreground">
+                            {formatVariantLabel(v) || 'Standard'}
+                          </span>
+                          <span className={`whitespace-nowrap text-sm font-extrabold ${isSale ? 'text-red-600 dark:text-red-400' : 'text-primary'}`}>
+                            {isSale && (
+                              <span className="mr-1.5 text-[10px] font-semibold text-muted-foreground line-through">
+                                PKR {(v.price as number).toLocaleString()}
+                              </span>
+                            )}
+                            PKR {applySale(v.price as number).toLocaleString()}
+                            {!isPerPiece ? ' / sqft' : ' / pc'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 );
               }
