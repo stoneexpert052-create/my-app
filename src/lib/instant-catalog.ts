@@ -5,6 +5,7 @@ import initialServiceProviders from '@/lib/service-providers-data.json';
 import initialOrders from '@/lib/orders-data.json';
 import businessConfig from '@/lib/config.json';
 import costsConfig from '@/lib/costs.json';
+import { applyKnownProductPhoto } from '@/lib/product-photos';
 
 const BROKEN_IMAGE_URL = 'https://images.unsplash.com/photo-1502005229762-fc1b2b812ca5';
 const VALID_IMAGE_URL = 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a';
@@ -40,10 +41,9 @@ export function cleanMarbleImageUrl(url?: string): string {
   return url || '';
 }
 
-const BUNDLED_MARBLES: Marble[] = (initialMarbles as Marble[]).map((m) => ({
-  ...m,
-  imageUrl: cleanMarbleImageUrl(m.imageUrl),
-}));
+const BUNDLED_MARBLES: Marble[] = (initialMarbles as Marble[]).map((m) =>
+  applyKnownProductPhoto({ ...m, imageUrl: cleanMarbleImageUrl(m.imageUrl) }),
+);
 
 const BUNDLED_FIXING_MATERIALS: FixingMaterial[] = initialFixingMaterials as FixingMaterial[];
 const BUNDLED_SERVICE_PROVIDERS: ServiceProvider[] = initialServiceProviders as ServiceProvider[];
@@ -106,10 +106,9 @@ export function getClientInstantMarbles(): Marble[] {
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          return parsed.map((m: Marble) => ({
-            ...m,
-            imageUrl: cleanMarbleImageUrl(m.imageUrl),
-          }));
+          return parsed.map((m: Marble) =>
+            applyKnownProductPhoto({ ...m, imageUrl: cleanMarbleImageUrl(m.imageUrl) }),
+          );
         }
       }
     } catch {
