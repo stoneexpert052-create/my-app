@@ -1266,13 +1266,13 @@ export default function AdminSupplierDetailPage() {
                     const officialRates = getAlMajeedRates();
                     const res = await saveSupplier({
                       ...supplier,
-                      sheetVersion: '21-10-2026',
+                      sheetVersion: '10-12-2026',
                       rates: officialRates
                     });
                     if (res.success) {
                       setSupplier(prev => (prev ? { ...prev, rates: officialRates } : null));
                       toast({
-                        title: "المجد 21-10-2026 آفیشل ریٹ شیٹ لوڈ ہو گئی!",
+                        title: "المجد 10-12-2026 آفیشل ریٹ شیٹ لوڈ ہو گئی!",
                         description: "تمام سائز (24\", 36\", 48\", 52\", Gangsaw) اصل شیٹ کے مطابق اپ ڈیٹ ہو گئے۔"
                       });
                     }
