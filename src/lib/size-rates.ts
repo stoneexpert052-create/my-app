@@ -1,5 +1,4 @@
 import type { Marble, MarbleVariant } from '@/lib/types';
-import { isTileVariant } from '@/lib/slab-width';
 
 /**
  * Size-wise rate display (Sir, 2026-12-22): a customer who sees only the
@@ -139,12 +138,14 @@ export function groupedRecordFor(marbles: Marble[], id: string): Marble | undefi
  * (its own section, counter/slab variants only). Records and rates
  * are untouched; this is display grouping only.
  *
- * Sir's sectioning, clarified 2026-12-22: the Marble Tile 4-Sutar
- * section contains ALL 4-sutar marble tiles; imported granite stays
- * separate in its own section. So a marble variant is a tile when it
- * is 12x24 by size OR 4-sutar by thickness. Granite (local or
- * imported) never enters the marble-tile section, and facade /
- * inlay / vanity / antique / corian keep their own sections.
+ * Sir's sectioning, corrected 2026-12-22: the Marble Tiles row
+ * contains ONLY 12x24 / 12x12 tiles of 4-sutar thickness. A 24"
+ * marble that happens to be 4-sutar is counter material, NOT a
+ * tile — the earlier "any 4-sutar marble" rule filled the tile row
+ * with 24" marble (Fish Belly, Venus Gold, Karara White Natural…)
+ * and pushed the real tiles behind them, so the row looked gone.
+ * Everything else (24"/36"/48" counter, gangsaw, granite) stays
+ * outside the tile row and may mix in its normal sections.
  */
 const TILE_SECTION_TYPES = /marble|tile/i;
 const NEVER_TILE_TYPES = /granite|facade|inlay|vanity|antique|corian/i;
@@ -152,9 +153,16 @@ const NEVER_TILE_TYPES = /granite|facade|inlay|vanity|antique|corian/i;
 export function isDisplayTileVariant(variant: MarbleVariant, marble: Marble): boolean {
   const type = marble.materialType || '';
   if (NEVER_TILE_TYPES.test(type)) return false;
-  if (isTileVariant(variant, type)) return true;
   const thickness = (variant.thickness || '').trim();
-  return /^\s*4(?!\d)/.test(thickness) && TILE_SECTION_TYPES.test(type);
+  if (!/^\s*4(?!\d)/.test(thickness)) return false;
+  const size = (variant.size || '').trim();
+  const pair = size.match(
+    /(\d+(?:\.\d+)?)\s*(?:["”]|in\b|inch)?\s*[x×]\s*(\d+(?:\.\d+)?)/i,
+  );
+  if (!pair) return false;
+  const a = parseFloat(pair[1]);
+  const b = parseFloat(pair[2]);
+  return (a === 12 && (b === 24 || b === 12)) || (a === 24 && b === 12);
 }
 
 export function splitTileAndCounter(marble: Marble): Marble[] {
