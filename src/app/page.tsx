@@ -3,7 +3,7 @@
 import { Header } from '@/components/header';
 import { motion } from 'framer-motion';
 import { MarbleCard, matchesProductSearch, getProductDetailHref, formatVariantLabel } from '@/components/marble-card';
-import { groupCatalogForDisplay, photoFirst } from '@/lib/size-rates';
+import { groupCatalogForDisplay, photoFirst, SIZE_FILTERS, matchesSizeFilter } from '@/lib/size-rates';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
@@ -1572,6 +1572,33 @@ export default function Home() {
                       <ChevronRight className="h-4 w-4" />
                     </button>
                   )}
+                </div>
+              </div>
+
+              {/* Size filter (Sir, 2026-12-23): tap a size, see every
+                  related material (local + imported) on Products. */}
+              <div className="mt-4 space-y-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  {language === 'ur' ? 'سائز کے حساب سے تلاش کریں:' : 'Search by Size:'}
+                </h3>
+                <div className="flex items-stretch gap-2 overflow-x-auto pb-2 no-scrollbar">
+                  {SIZE_FILTERS.filter(f => f.id !== 'all').map((f) => (
+                    <Link
+                      key={f.id}
+                      href={`/products?size=${f.id}`}
+                      className="shrink-0 rounded-2xl border border-border/80 bg-background px-4 py-2.5 shadow-sm transition-all hover:border-primary/40"
+                    >
+                      <span className="flex items-center gap-2 text-sm font-extrabold whitespace-nowrap">
+                        {language === 'ur' ? f.labelUr : f.labelEn}
+                        <span className="rounded-full bg-primary/10 text-primary px-2 py-0.5 text-[11px] font-bold">
+                          {marbles.filter(m => !m.isHidden && matchesSizeFilter(m, f.id)).length}
+                        </span>
+                      </span>
+                      <span className="block text-[11px] font-medium text-muted-foreground whitespace-nowrap mt-0.5">
+                        {language === 'ur' ? f.hintUr : f.hintEn}
+                      </span>
+                    </Link>
+                  ))}
                 </div>
               </div>
 
