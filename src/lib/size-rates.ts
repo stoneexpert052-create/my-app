@@ -280,3 +280,88 @@ export function photoFirst<T extends { imageUrl?: string }>(items: T[]): T[] {
   }
   return [...withPhoto, ...withoutPhoto];
 }
+
+/**
+ * Size filter (Sir, 2026-12-23): customers search by the size they
+ * need — 12" tile, 24"/36"/48" counter (lengths roughly 90-120",
+ * 48" up to ~130"), or a gangsaw sheet (various sizes, e.g. 72x108).
+ * Clicking a size shows every related material, local and imported
+ * together (origin is on each card). Membership comes from the
+ * variant size data only; the Marble Tiles section rule above is
+ * unchanged — a 24" marble, even 4-sutar, is counter, never tile.
+ */
+export type SizeFilterId =
+  | 'all'
+  | 'tile12'
+  | 'counter24'
+  | 'counter36'
+  | 'counter48'
+  | 'gangsaw';
+
+export const SIZE_FILTERS: Array<{
+  id: SizeFilterId;
+  labelEn: string;
+  labelUr: string;
+  hintEn: string;
+  hintUr: string;
+}> = [
+  { id: 'all', labelEn: 'All Sizes', labelUr: 'تمام سائز', hintEn: 'Local + Imported', hintUr: 'لوکل + امپورٹڈ' },
+  { id: 'tile12', labelEn: 'Tile 12"', labelUr: 'ٹائل 12 انچ', hintEn: '12x24 / 12x12 · 4-Sutar', hintUr: '12x24 / 12x12 · 4 سوتار' },
+  { id: 'counter24', labelEn: 'Counter 24"', labelUr: 'کاؤنٹر 24 انچ', hintEn: 'Length 90-120"', hintUr: 'لمبائی 90-120 انچ' },
+  { id: 'counter36', labelEn: 'Counter 36"', labelUr: 'کاؤنٹر 36 انچ', hintEn: 'Length 90-120"', hintUr: 'لمبائی 90-120 انچ' },
+  { id: 'counter48', labelEn: 'Counter 48"', labelUr: 'کاؤنٹر 48 انچ', hintEn: 'Length 90-130"', hintUr: 'لمبائی 90-130 انچ' },
+  { id: 'gangsaw', labelEn: 'Gangsaw Sheet', labelUr: 'گینگ سا شیٹ', hintEn: 'Various sizes e.g. 72x108"', hintUr: 'مختلف سائز، مثلاً 72x108' },
+];
+
+export function isSizeFilterId(value: string | null | undefined): value is SizeFilterId {
+  return SIZE_FILTERS.some((f) => f.id === value);
+}
+
+function variantMatchesSizeFilter(
+  variant: MarbleVariant,
+  marble: Marble,
+  filter: SizeFilterId,
+): boolean {
+  if (filter === 'all') return true;
+  const size = (variant.size || '').trim().toLowerCase();
+  if (!size) return false;
+  const pair = size.match(/(\d+(?:\.\d+)?)\s*(?:["”]|in\b|inch)?\s*[x×]\s*(\d+(?:\.\d+)?)/);
+  const lone = size.match(/^(\d+(?:\.\d+)?)\s*(?:["”]|in\b|inch|-inch)/);
+
+  switch (filter) {
+    case 'tile12': {
+      // Strict tile rule first (12x24/12x12, 4-sutar); Sir also named
+      // 12x30 / 12x48 tiles, so any 12"-wide 4-sutar marble tile
+      // pair counts here — but a lone 24" never does.
+      if (isDisplayTileVariant(variant, marble)) return true;
+      if (!pair) return false;
+      const a = parseFloat(pair[1]);
+      const b = parseFloat(pair[2]);
+      const thickness = (variant.thickness || '').trim();
+      return (
+        Math.min(a, b) === 12 &&
+        /^\s*4(?!\d)/.test(thickness) &&
+        !NEVER_TILE_TYPES.test(marble.materialType || '')
+      );
+    }
+    case 'counter24':
+      if (pair) return false;
+      if (lone) return parseFloat(lone[1]) === 24;
+      return /^counters?$/.test(size); // standard counter = 24" wide
+    case 'counter36':
+      if (pair) return false;
+      if (lone) return parseFloat(lone[1]) === 36;
+      return /36/.test(size) && /counter/.test(size);
+    case 'counter48':
+      if (pair) return false;
+      return !!lone && parseFloat(lone[1]) === 48;
+    case 'gangsaw':
+      return /gangsaw|slabs?\b/.test(size);
+  }
+}
+
+/** True when any variant of the (display) record is the chosen size. */
+export function matchesSizeFilter(marble: Marble, filter: SizeFilterId): boolean {
+  if (filter === 'all') return true;
+  return (marble.variants || []).some((v) => variantMatchesSizeFilter(v, marble, filter));
+}
