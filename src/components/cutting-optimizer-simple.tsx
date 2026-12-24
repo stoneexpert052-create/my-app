@@ -45,6 +45,7 @@ import type {
   UnitType,
 } from '@/components/cutting-optimizer-pro';
 import type { ChallanLoad } from '@/lib/challan-to-optimizer';
+import { BookmatchTwoSlabPanel } from '@/components/bookmatch-two-slab-panel';
 
 // Re-exported so existing mount points keep importing their types from one place.
 export type {
@@ -1677,6 +1678,15 @@ export function CuttingOptimizerSimple({ marbles = [], onSendToManualOrder, init
                 className="rounded-lg px-3 py-2 text-sm font-extrabold text-[#1c1e1c] hover:bg-[#f7f5f0]">+</button>
             </span>
           </div>
+
+          {bmForJob && (
+            <BookmatchTwoSlabPanel
+              defaultSlabWidthIn={selectedLot.widthIn}
+              defaultSlabLengthIn={selectedLot.lengthIn}
+              slabPhoto={activeSlabPhoto}
+              materialName={selectedLot.materialName}
+            />
+          )}
 
           {/* Flooring design picker + room layout diagram — same clean light blueprint
               style as the slab diagrams below (Sir: the floor planner gets
