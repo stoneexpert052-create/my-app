@@ -32,7 +32,7 @@ import { Input } from '@/components/ui/input';
 import { useLanguage } from '@/context/language-context';
 import { useCalculation } from '@/context/calculation-context';
 import { getPortalGuide, type PortalGuidePayload } from '@/lib/live-guide-data';
-import { saveOrder, logSearchTerm } from '@/lib/admin-actions';
+import { saveOrder } from '@/lib/admin-actions';
 import config from '@/lib/config.json';
 import {
   buildLiveSystemInstruction,
@@ -492,6 +492,20 @@ export function GeminiLiveConcierge() {
   useEffect(() => {
     transcriptsRef.current = transcripts;
   }, [transcripts]);
+
+  // Active product for the system instruction, from the current URL.
+  const activeProductFromPath = useCallback(() => {
+    const snap = snapshotRef.current?.app;
+    if (!snap) return null;
+    const match = pathnameRef.current.match(/\/product-detail\/([^/?#]+)/);
+    if (!match) return null;
+    const id = decodeURIComponent(match[1]).toLowerCase();
+    const marble = snap.marbles.find((m) => m.id.toLowerCase() === id);
+    if (marble) return { id: marble.id, name: marble.name };
+    const fixing = snap.fixingMaterials.find((f) => f.id.toLowerCase() === id);
+    if (fixing) return { id: fixing.id, name: fixing.name };
+    return null;
+  }, []);
 
   // LIVE SCREEN PUSH: when the customer moves to another screen by
   // tapping (not by the assistant), the model would otherwise keep
@@ -1167,17 +1181,7 @@ export function GeminiLiveConcierge() {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      // A body is required: a body-less POST sends no Content-Length and
-      // Google's frontend (Firebase App Hosting) rejects it with
-      // 411 Length Required before it ever reaches the route — that was
-      // why the voice assistant could not connect in production while
-      // the same endpoint worked when tested with a body.
-      const res = await fetch('/api/live-token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-        signal: controller.signal,
-      });
+      const res = await fetch('/api/live-token', { method: 'POST', signal: controller.signal });
       if (!res.ok) {
         const err: any = new Error(`token_http_${res.status}`);
         err.kind = 'token';
@@ -1202,20 +1206,6 @@ export function GeminiLiveConcierge() {
     }
   }, []);
 
-  // Active product for the system instruction, from the current URL.
-  const activeProductFromPath = useCallback(() => {
-    const snap = snapshotRef.current?.app;
-    if (!snap) return null;
-    const match = pathnameRef.current.match(/\/product-detail\/([^/?#]+)/);
-    if (!match) return null;
-    const id = decodeURIComponent(match[1]).toLowerCase();
-    const marble = snap.marbles.find((m) => m.id.toLowerCase() === id);
-    if (marble) return { id: marble.id, name: marble.name };
-    const fixing = snap.fixingMaterials.find((f) => f.id.toLowerCase() === id);
-    if (fixing) return { id: fixing.id, name: fixing.name };
-    return null;
-  }, []);
-
   // Executes one Gemini function call client-side (the old server relay did
   // this in server.ts). UI effects run directly here; the result object is
   // returned so the model can speak about it.
@@ -1236,15 +1226,6 @@ export function GeminiLiveConcierge() {
       const app = snap.app;
 
       if (call.name === 'navigate_to_page') {
-        // Voice-assistant searches count in admin Search Analytics too.
-        const voiceQuery = args.searchQuery ? String(args.searchQuery).trim() : '';
-        if (voiceQuery.length >= 3) {
-          const q = voiceQuery.toLowerCase();
-          const found = [...(app.marbles || []), ...(app.fixingMaterials || [])].some(
-            (m: any) => (m.name || '').toLowerCase().includes(q),
-          );
-          void logSearchTerm(voiceQuery, found, 'voice');
-        }
         const routeKey = String(args.route || 'home');
         const resolved = resolveRoute(
           routeKey,
@@ -2309,13 +2290,11 @@ export function GeminiLiveConcierge() {
           return;
         }
 
-        // STEP 2 — Ephemeral token + live catalog snapshot, in parallel.
-        // 45s budget: a cold App Hosting instance took 30s to mint a token
-        // in production (2026-12-21), so the old 20s cap timed out the
-        // first visitor after every deploy/idle period.
+        // STEP 2 — Ephemeral token (10s timeout, distinct key-failure
+        // message) + live catalog snapshot, in parallel so the wait stays short.
         setConnectPhase('token');
         const [token, snapshot] = await Promise.all([
-          fetchLiveToken(45000),
+          fetchLiveToken(10000),
           fetchLiveAppSnapshot().catch(() => null),
         ]);
         if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
@@ -2472,13 +2451,8 @@ export function GeminiLiveConcierge() {
           status: err?.status,
           message: err?.message || String(err),
         });
-        // Show the failure code on screen too (not only in DevTools), so a
-        // screenshot from a customer phone identifies the exact stage:
-        // token/411 = old cached code, token/500 = missing server key,
-        // connect/... = Live websocket rejected the session.
-        const detail = ` (${kind ?? 'connect'}${err?.status ? `/${err.status}` : ''}: ${String(err?.message || err).slice(0, 80)})`;
         setErrorMessage(
-          (kind === 'token' && err?.status === 500
+          kind === 'token' && err?.status === 500
             ? languageRef.current === 'ur'
               ? 'وائس کی سرور پر سیٹ نہیں ہے (GEMINI_API_KEY)۔ براہ کرم بعد میں دوبارہ کوشش کریں۔'
               : 'Voice key (GEMINI_API_KEY) is not set on the server. Please try again later.'
@@ -2492,7 +2466,7 @@ export function GeminiLiveConcierge() {
                 : 'Could not reach the voice service. Check your connection and try again.'
               : languageRef.current === 'ur'
                 ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
-                : 'Could not connect to Live Voice server. Please try again.') + detail
+                : 'Could not connect to Live Voice server. Please try again.'
         );
         setStatus('error');
       }

@@ -16,7 +16,7 @@
  *     the total, the marble price and the cutting FT — like our optimizer.
  *
  * Kept simple on purpose: shelf packing with blade kerf + edge trim,
- * rotation toggle and two-slab book-match panel, no floor planner. The full
+ * rotation toggle, no book-match pairing, no floor planner. The full
  * CuttingOptimizerPro keeps those for admin / reps.
  *
  * Bill (same formulas as the main optimizer):
@@ -29,7 +29,6 @@ import { useMemo, useState } from 'react';
 import type { Supplier } from '@/lib/admin-actions';
 import { parseStoneNameAndSize } from '@/components/supplier-rate-sheet-matrix';
 import { Button } from '@/components/ui/button';
-import { BookmatchTwoSlabPanel } from '@/components/bookmatch-two-slab-panel';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -409,8 +408,11 @@ export function SupplierCuttingOptimizer({
     };
   };
 
-  const [lots, setLots] = useState<SlabLot[]>(() => [seedLot()]);
-  const [activeLotId, setActiveLotId] = useState<string>(() => lots[0]?.id || '');
+  const [lots, setLots] = useState<SlabLot[]>(() => {
+    const seeded = seedLot();
+    return [{ ...seeded, id: 'lot-initial' }];
+  });
+  const [activeLotId, setActiveLotId] = useState<string>('lot-initial');
   const [pieces, setPieces] = useState<CutPiece[]>([]);
   const [activeSlabIdx, setActiveSlabIdx] = useState(0);
 
@@ -573,7 +575,10 @@ export function SupplierCuttingOptimizer({
     window.print();
   };
 
-  const today = new Date().toLocaleDateString('en-GB');
+  const [today, setToday] = useState('');
+  useEffect(() => {
+    setToday(new Date().toLocaleDateString('en-GB'));
+  }, []);
 
   return (
     <div className="space-y-4">
@@ -602,12 +607,6 @@ export function SupplierCuttingOptimizer({
           <span>واپس پروڈکٹس پر جائیں</span>
         </Button>
       </div>
-
-      <BookmatchTwoSlabPanel
-        defaultSlabWidthIn={activeLot.widthIn}
-        defaultSlabLengthIn={activeLot.lengthIn}
-        materialName={activeLot.materialName}
-      />
 
       {bill.unplaced > 0 && (
         <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold flex items-start gap-2">

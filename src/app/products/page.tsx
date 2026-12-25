@@ -15,7 +15,6 @@ import {
 } from '@/lib/instant-catalog';
 import type { Marble, FixingMaterial, ServiceProvider } from '@/lib/types';
 import { MarbleCard, matchesProductSearch, getDisplayDescription, hasPricedVariant } from '@/components/marble-card';
-import { groupCatalogForDisplay, photoFirst, SIZE_FILTERS, matchesSizeFilter, isSizeFilterId, type SizeFilterId } from '@/lib/size-rates';
 import { FixingMaterialCard } from '@/components/fixing-material-card';
 import { ComingSoonFixingCard } from '@/components/coming-soon-fixing-card';
 import { FIXING_SECTION_CATEGORIES, isSameCategory } from '@/lib/data';
@@ -56,7 +55,6 @@ import {
   Maximize
 } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { useSearchLogger } from '@/hooks/use-search-logger';
 import Link from 'next/link';
 import { Icons } from '@/components/icons';
 import Image from 'next/image';
@@ -98,10 +96,6 @@ function ProductsContent() {
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStoneType, setSelectedStoneType] = useState('All');
-  const sizeParam = searchParams.get('size');
-  const [selectedSize, setSelectedSize] = useState<SizeFilterId>(
-    isSizeFilterId(sizeParam) ? sizeParam : 'all'
-  );
   const [selectedToolChemicalType, setSelectedToolChemicalType] = useState('All');
   const [visibleCount, setVisibleCount] = useState(24);
 
@@ -114,7 +108,7 @@ function ProductsContent() {
 
   useEffect(() => {
     setVisibleCount(24);
-  }, [activeCategory, searchQuery, selectedStoneType, selectedToolChemicalType, selectedSize]);
+  }, [activeCategory, searchQuery, selectedStoneType, selectedToolChemicalType]);
 
   // Popup Detail States
   const [selectedMarble, setSelectedMarble] = useState<Marble | null>(null);
@@ -178,17 +172,13 @@ function ProductsContent() {
     };
   }, []);
 
-  // Display grouping: one material split across records (Black Galaxy
-  // 48" + Indian Galaxy 24"/36") shows as one card with every size rate.
-  const displayMarbles = useMemo(() => groupCatalogForDisplay(marbles), [marbles]);
-
   // Stone Sub-Types Memo
   const stoneTypes = useMemo(() => {
     const types = new Set(
-      displayMarbles.map(m => m.materialType)
+      marbles.map(m => m.materialType)
     );
     return ['All', ...Array.from(types)];
-  }, [displayMarbles]);
+  }, [marbles]);
 
   // Tool & Chemical Types Memo — always list the four fixing sections
   // (Tools, Fixing Material, Marble Chemical, Adhesives) even when a section
@@ -220,19 +210,10 @@ function ProductsContent() {
     setIsProviderDialogOpen(true);
   };
 
-  // Size filter counts (Sir, 2026-12-23): how many materials each
-  // size chip will show, local + imported together.
-  const sizeCounts = useMemo(() => {
-    const visible = displayMarbles.filter(m => !m.isHidden);
-    return Object.fromEntries(
-      SIZE_FILTERS.map(f => [f.id, visible.filter(m => matchesSizeFilter(m, f.id)).length])
-    ) as Record<SizeFilterId, number>;
-  }, [displayMarbles]);
-
   // Filtering Logic
   const filteredStones = useMemo(() => {
     if (activeCategory !== 'stone') return [];
-    return photoFirst(displayMarbles.filter(m => {
+    return marbles.filter(m => {
       // Alias-aware search (audit defects 3, 4): "Ziarat White" also finds
       // the slab spelled "Ziarat Whait", and "Indian Red Ruby" finds the
       // stone sold as "Red Ruby New" — plain substring matching missed both.
@@ -241,9 +222,9 @@ function ProductsContent() {
         searchQuery
       );
       const matchesType = selectedStoneType === 'All' || m.materialType === selectedStoneType;
-      return matchesSearch && matchesType && matchesSizeFilter(m, selectedSize) && !m.isHidden;
-    }));
-  }, [displayMarbles, searchQuery, selectedStoneType, selectedSize, activeCategory]);
+      return matchesSearch && matchesType && !m.isHidden;
+    });
+  }, [marbles, searchQuery, selectedStoneType, activeCategory]);
 
   const filteredToolsAndChemicals = useMemo(() => {
     if (activeCategory !== 'tool_chemical') return [];
@@ -273,16 +254,10 @@ function ProductsContent() {
     return 0;
   }, [activeCategory, filteredStones, filteredToolsAndChemicals, filteredBusinesses]);
 
-  // Record the customer's settled search for admin Search Analytics.
-  // This live-filter box was never logged before (2026-12-21), which is
-  // why the admin search numbers looked frozen.
-  useSearchLogger(searchQuery, resultsCount > 0, catalogReady);
-
   // Clear search or filters
   const resetFilters = () => {
     setSearchQuery('');
     setSelectedStoneType('All');
-    setSelectedSize('all');
     setSelectedToolChemicalType('All');
   };
 
@@ -381,48 +356,6 @@ function ProductsContent() {
                 </Button>
               </div>
             </div>
-
-            {/* Size filter (Sir, 2026-12-23): search by size — tile,
-                counter width, gangsaw sheet. Local + imported together. */}
-            {activeCategory === 'stone' && (
-              <div className="space-y-3 pt-4 border-t border-border/40">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground text-center sm:text-left">
-                  {language === 'ur' ? 'سائز کے حساب سے تلاش کریں:' : 'Search by Size:'}
-                </h3>
-                <div className="flex items-stretch gap-2 overflow-x-auto pb-2 no-scrollbar">
-                  {SIZE_FILTERS.map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      aria-pressed={selectedSize === f.id}
-                      onClick={() => { setSelectedSize(f.id); setSelectedStoneType('All'); }}
-                      className={cn(
-                        "shrink-0 rounded-2xl border px-4 py-2.5 text-left shadow-sm transition-all",
-                        selectedSize === f.id
-                          ? "bg-primary text-primary-foreground border-primary ring-2 ring-primary/25"
-                          : "bg-background border-border/80 hover:border-primary/40"
-                      )}
-                    >
-                      <span className="flex items-center gap-2 text-sm font-extrabold whitespace-nowrap">
-                        {language === 'ur' ? f.labelUr : f.labelEn}
-                        <span className={cn(
-                          "rounded-full px-2 py-0.5 text-[11px] font-bold",
-                          selectedSize === f.id ? "bg-primary-foreground/20" : "bg-primary/10 text-primary"
-                        )}>
-                          {sizeCounts[f.id] ?? 0}
-                        </span>
-                      </span>
-                      <span className={cn(
-                        "block text-[11px] font-medium whitespace-nowrap mt-0.5",
-                        selectedSize === f.id ? "text-primary-foreground/85" : "text-muted-foreground"
-                      )}>
-                        {language === 'ur' ? f.hintUr : f.hintEn}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {/* Search Input & Sub-filters */}
             <div className="flex flex-col md:flex-row gap-4 items-center justify-between pt-4 border-t border-border/40">

@@ -264,6 +264,11 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
         details: orderId,
     } = props;
     
+    const [printDate, setPrintDate] = React.useState('');
+    React.useEffect(() => {
+        setPrintDate(new Date().toLocaleDateString('en-GB'));
+    }, []);
+
     const productionRequirements = requirements.filter(req => req.type !== 'fixing_material');
 
     if (productionRequirements.length === 0) {
@@ -313,7 +318,7 @@ export const ProductionChallanPrint = React.forwardRef<HTMLDivElement, Productio
                                         {group.marble?.imageUrl && <Image src={group.marble.imageUrl} alt={materialName} width={24} height={24} className="rounded-sm object-cover" />}
                                         <span className="font-bold">{materialName}</span>
                                     </div>
-                                    <p className="text-sm"><strong>Date:</strong> {new Date().toLocaleDateString('en-GB')}</p>
+                                    <p className="text-sm"><strong>Date:</strong> {printDate}</p>
                                 </div>
                             </div>
                         </header>

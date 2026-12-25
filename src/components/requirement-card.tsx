@@ -339,7 +339,7 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
               <CardDescription className="space-y-0.5 text-muted-foreground">
                 <span className="font-semibold text-foreground block">{req.marble?.name}</span>
                 <span className="text-xs block">{requirementTypeName}</span>
-                <div className="flex flex-wrap gap-1 mt-1">
+                <span className="flex flex-wrap gap-1 mt-1">
                   {req.variant && <span className="inline-block text-[10px] text-foreground/85 font-semibold bg-muted px-2 py-0.5 rounded-full">{req.variant.size} - {req.variant.thickness}</span>}
                   {req.type === 'stairs' && details.stairLocation && (
                     <span className="inline-block text-[10px] text-emerald-600 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full capitalize">
@@ -351,7 +351,7 @@ const RequirementCard = ({ req, onEdit, onRemove, onMaterialChange, marblesList 
                       Unit: {details.selectedUnit}
                     </span>
                   )}
-                </div>
+                </span>
                 {details.customerNotes && (
                   <span className="text-xs block mt-1 text-foreground/80">
                     <span className="font-semibold">{language === 'ur' ? 'فرمائشیں: ' : 'Notes: '}</span>

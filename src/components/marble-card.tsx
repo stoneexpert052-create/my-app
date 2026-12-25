@@ -18,7 +18,6 @@ import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-im
 import { getSeoImageUrl, getSeoImageAlt } from '@/lib/seo';
 import { isSeedPlaceholderImageUrl } from '@/lib/instant-catalog';
 import { LoadingSpinner, isImageAlreadyLoaded, markImageLoaded } from '@/components/loading-spinner';
-import { pricedVariantsBySize } from '@/lib/size-rates';
 import React, { useState, useEffect } from 'react';
 
 // --- Shared product search / link helpers (audit defects 3, 4, 5, 6) ---
@@ -100,11 +99,12 @@ export function formatVariantLabel(variant: { size?: string; thickness?: string 
   return `${(variant.size || '').split('(')[0].trim()}${variant.thickness ? ` ${variant.thickness}` : ''}`.trim();
 }
 
-/** First priced variant in size order (24" before 36/48/52, gangsaw
- *  last) — the top rate on the card, so the card and the calculator's
- *  default rate agree (Sir, 2026-12-22: smallest size first). */
+/** Cheapest priced variant — the one the card advertises as "Starting
+ *  Price", so the card price and the calculator's default rate agree. */
 export function cheapestPricedVariant(marble: Marble) {
-  return pricedVariantsBySize(marble.variants)[0] || null;
+  return (marble.variants || [])
+    .filter((v) => typeof v.price === 'number' && v.price > 0)
+    .sort((a, b) => a.price - b.price)[0] || null;
 }
 
 export function hasPricedVariant(marble: Marble): boolean {
@@ -126,7 +126,7 @@ export function buildProductDescription(marble: Marble): string {
       ? ` Available in ${priced
           .map(
             (v) =>
-              `${formatVariantLabel(v) || 'Standard'} at PKR ${v.price.toLocaleString()}/${unit}`
+              `${formatVariantLabel(v) || 'Standard'} at PKR ${v.price.toLocaleString('en-US')}/${unit}`
           )
           .join('; ')}.`
       : ' Rates are being updated — please ask on WhatsApp for the live rate.';
@@ -180,7 +180,7 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
   // the picture is still loading. On failure show a plain empty state.
   // An image that already loaded once this session (hero, another card)
   // never shows the spinner again — it is cached, not loading.
-  const [imgLoading, setImgLoading] = useState(() => !isImageAlreadyLoaded(imageUrl));
+  const [imgLoading, setImgLoading] = useState(true);
   const [imgError, setImgError] = useState(false);
   useEffect(() => {
     setImgLoading(!isImageAlreadyLoaded(imageUrl));
@@ -201,22 +201,19 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
   // enter an order: its card offers no calculator or quotation button,
   // only a disabled Coming Soon button (audit defect 21).
   const isBuyable = minPrice !== null && !marble.isComingSoon;
-  // Split tile/counter cards link to the same record, opened on their
-  // own side only (Sir, 2026-12-22: sections must not mix).
-  const detailHref =
-    getProductDetailHref(marble.sourceId || marble.id) +
-    (marble.displayGroup ? `?group=${marble.displayGroup}` : '');
+  const detailHref = getProductDetailHref(marble.id);
 
   return (
     <>
       <Card className="group flex h-full w-full flex-col overflow-hidden border border-border/80 bg-card transition-all duration-300 ease-in-out hover:shadow-2xl hover:-translate-y-1.5 hover:border-primary/30">
         
         {/* Material Image or Coming Soon Visual */}
-        <Link 
-          href={detailHref}
-          prefetch={false}
-          className="aspect-square w-full overflow-hidden relative block bg-slate-950"
-        >
+        <div className="aspect-square w-full overflow-hidden relative bg-slate-950">
+          <Link 
+            href={detailHref}
+            prefetch={false}
+            className="block h-full w-full relative"
+          >
           {isPlaceholderImage && !catalogReady ? (
             <div className="h-full w-full flex items-center justify-center bg-slate-950">
               <LoadingSpinner size="md" label="تصویر لوڈ ہو رہی ہے…" labelClassName="text-white/85" />
@@ -321,7 +318,11 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
             </span>
           </div>
 
-          {/* Quick Fullscreen Gallery Lightbox Button (only when real image exists and loaded) */}
+            {/* Subtle Hover Overlay */}
+            <div className="absolute inset-0 bg-black/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
+          </Link>
+
+          {/* Quick Fullscreen Gallery Lightbox Button (sibling of Link so HTML nesting stays valid) */}
           {hasRealImage && !imgError && (
             <button
               type="button"
@@ -337,10 +338,7 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
           )}
-
-          {/* Subtle Hover Overlay */}
-          <div className="absolute inset-0 bg-black/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
-        </Link>
+        </div>
 
         {/* Compact pricing below the larger image */}
         <CardContent className="flex-grow p-4 pt-4 flex flex-col justify-end">
@@ -348,50 +346,41 @@ export const MarbleCard = React.memo(function MarbleCard({ marble, onImageClick,
             {(() => {
               const isSale = !!(marble.onSale || (typeof marble.discount === 'number' && marble.discount > 0));
               const discountVal = typeof marble.discount === 'number' ? marble.discount : 0;
-              const applySale = (price: number) => isSale
-                ? (marble.discountType === 'fixed' ? Math.max(1, price - discountVal) : Math.round(price * (1 - discountVal / 100)))
-                : price;
-              // Sir (2026-12-22): show EVERY size rate, 24" on top, then
-              // 36/48/52/56, gangsaw below — a card showing only the
-              // biggest size's rate sends the customer away.
-              const sizeRates = pricedVariantsBySize(marble.variants);
-              if (sizeRates.length > 0) {
-                return (
-                  <div className={`rounded-xl border px-3.5 py-2 ${isSale ? 'border-red-500/30 bg-red-500/10 dark:bg-red-950/30' : 'border-primary/10 bg-primary/5'}`}>
-                    <div className="flex items-center justify-between pb-1">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                        {marble.displayGroup === 'tile'
-                          ? 'Tile 12×24 — 4-Sutar Rates'
-                          : marble.displayGroup === 'counter'
-                            ? 'Counter / Slab — 6-Sutar Rates'
-                            : isSale ? 'Sale — Size-wise Rates' : 'Size-wise Rates'}
-                      </span>
-                      <span className="text-[10px] font-bold text-muted-foreground" dir="rtl">
-                        {marble.displayGroup === 'tile'
-                          ? 'ٹائل 4 سوتار ریٹ'
-                          : marble.displayGroup === 'counter'
-                            ? 'کاؤنٹر 6 سوتار ریٹ'
-                            : 'سائز کے حساب سے ریٹ'}
+              
+              if (minPrice) {
+                const discountedMinPrice = isSale
+                  ? (marble.discountType === 'fixed' ? Math.max(1, minPrice - discountVal) : Math.round(minPrice * (1 - discountVal / 100)))
+                  : minPrice;
+
+                if (isSale) {
+                  return (
+                    <div className="flex items-center justify-between py-2 px-3.5 rounded-xl border border-red-500/30 bg-red-500/10 dark:bg-red-950/30">
+                      <div className="flex flex-col">
+                        <span className="text-[10px] text-red-600 dark:text-red-400 font-extrabold uppercase tracking-wider flex items-center gap-1">
+                          <Flame className="h-3 w-3 fill-red-500 text-red-500" /> Sale Price
+                        </span>
+                        {minVariantLabel && (
+                          <span className="text-[10px] text-muted-foreground font-bold">{minVariantLabel}</span>
+                        )}
+                        <span className="text-[10px] text-muted-foreground line-through font-semibold">
+                          PKR {minPrice.toLocaleString('en-US')}
+                        </span>
+                      </div>
+                      <span className="font-black text-red-600 dark:text-red-400 text-sm sm:text-base whitespace-nowrap">
+                        PKR {discountedMinPrice.toLocaleString('en-US')}
+                        {!isPerPiece ? ' / sqft' : ' / pc'}
                       </span>
                     </div>
-                    <ul className="divide-y divide-border/50">
-                      {sizeRates.map((v, i) => (
-                        <li key={v.id || i} className="flex items-center justify-between py-1">
-                          <span className="text-[11px] font-bold text-muted-foreground">
-                            {formatVariantLabel(v) || 'Standard'}
-                          </span>
-                          <span className={`whitespace-nowrap text-sm font-extrabold ${isSale ? 'text-red-600 dark:text-red-400' : 'text-primary'}`}>
-                            {isSale && (
-                              <span className="mr-1.5 text-[10px] font-semibold text-muted-foreground line-through">
-                                PKR {(v.price as number).toLocaleString()}
-                              </span>
-                            )}
-                            PKR {applySale(v.price as number).toLocaleString()}
-                            {!isPerPiece ? ' / sqft' : ' / pc'}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
+                  );
+                }
+
+                return (
+                  <div className="flex items-center justify-between py-2 px-3.5 rounded-xl border border-primary/10 bg-primary/5">
+                    <span className="text-[11px] text-muted-foreground font-bold uppercase tracking-wider">Starting Price{minVariantLabel ? ` · ${minVariantLabel}` : ''}</span>
+                    <span className="font-extrabold text-primary text-sm whitespace-nowrap">
+                      PKR {minPrice.toLocaleString('en-US')}
+                      {!isPerPiece ? ' / sqft' : ' / pc'}
+                    </span>
                   </div>
                 );
               }

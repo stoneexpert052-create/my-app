@@ -52,7 +52,6 @@ import {
   hasPricedVariant,
   getDisplayDescription,
 } from '@/components/marble-card';
-import { groupedRecordFor, recordForDisplayGroup, variantsBySize } from '@/lib/size-rates';
 
 export default function ProductDetailPage() {
   const params = useParams();
@@ -67,7 +66,7 @@ export default function ProductDetailPage() {
 
   const initialMatch = useMemo(() => {
     if (!resolvedId) return null;
-    const stone = groupedRecordFor(getBundledMarbles(), resolvedId);
+    const stone = getBundledMarbles().find(m => m.id === resolvedId);
     if (stone) return { item: stone as Marble | FixingMaterial, type: 'stone' as const };
     const fixing = getBundledFixingMaterials().find(f => f.id === resolvedId);
     if (fixing) return { item: fixing as Marble | FixingMaterial, type: 'fixing' as const };
@@ -117,32 +116,9 @@ export default function ProductDetailPage() {
     return () => clearTimeout(timer);
   }, [item?.imageUrl, activeImage]);
 
-  // Tile (4-sutar) vs counter (6-sutar) side this page was opened from
-  // (Sir, 2026-12-22): show only that side's variants, never mixed.
-  const displayGroupRef = useRef<string | null>(null);
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const sp = new URLSearchParams(window.location.search);
-      const group = sp.get('group');
-      if (group === 'tile' || group === 'counter') {
-        displayGroupRef.current = group;
-        setItem((prev) =>
-          prev && 'variants' in prev
-            ? recordForDisplayGroup(prev as Marble, group)
-            : prev
-        );
-        setSelectedVariant((prev) => {
-          const stone =
-            initialMatch?.type === 'stone'
-              ? recordForDisplayGroup(initialMatch.item as Marble, group)
-              : null;
-          return (
-            (prev ? stone?.variants.find((v) => v.id === prev.id) : null) ||
-            (stone ? cheapestPricedVariant(stone) : null) ||
-            prev
-          );
-        });
-      }
       const calcParam = sp.get('calc');
       if (calcParam) setRequestedCalc(calcParam);
       if (sp.get('lightbox') === '1') {
@@ -157,10 +133,7 @@ export default function ProductDetailPage() {
 
     const applyFound = (marbles: Marble[], fixingMaterials: FixingMaterial[]) => {
       if (!active) return false;
-      const grouped = groupedRecordFor(marbles, resolvedId);
-      const foundMarble = grouped
-        ? recordForDisplayGroup(grouped, displayGroupRef.current)
-        : undefined;
+      const foundMarble = marbles.find(m => m.id === resolvedId);
       if (foundMarble) {
         setItem(foundMarble);
         setItemType('stone');
@@ -681,11 +654,6 @@ export default function ProductDetailPage() {
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-bold uppercase tracking-wider text-primary/80">
                       {labels.pricing}
-                      {stoneItem.displayGroup === 'tile'
-                        ? ' — Tile 12×24 (4-Sutar)'
-                        : stoneItem.displayGroup === 'counter'
-                          ? ' — Counter / Slab (6-Sutar)'
-                          : ''}
                     </h3>
                     {(() => {
                       const isSale = !!(stoneItem.onSale || (typeof stoneItem.discount === 'number' && stoneItem.discount > 0));
@@ -702,7 +670,7 @@ export default function ProductDetailPage() {
                   </div>
                   <div className="space-y-2.5">
                     {stoneItem.variants && stoneItem.variants.length > 0 ? (
-                      variantsBySize(stoneItem.variants).map((variant, idx) => {
+                      stoneItem.variants.map((variant, idx) => {
                         const isSale = !!(stoneItem.onSale || (typeof stoneItem.discount === 'number' && stoneItem.discount > 0));
                         const discountVal = typeof stoneItem.discount === 'number' ? stoneItem.discount : 0;
                         const originalPrice = variant.price || 0;

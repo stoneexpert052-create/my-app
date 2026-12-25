@@ -138,20 +138,21 @@ export function Header() {
   const [isDownloadShareOpen, setIsDownloadShareOpen] = useState(false);
   const [logoUrl, setLogoUrl] = useState(config.logoUrl);
   const [whatsappNumber, setWhatsappNumber] = useState(config.businessWhatsAppNumber);
-  const [categories, setCategories] = useState<string[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('local_category_order');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0) return deduplicateCategories(parsed);
-        }
-      } catch (e) {}
-    }
-    return deduplicateCategories(config.categoryOrder || []);
-  });
+  const [categories, setCategories] = useState<string[]>(() =>
+    deduplicateCategories(config.categoryOrder || [])
+  );
 
   useEffect(() => {
+    try {
+      const cached = localStorage.getItem('local_category_order');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setCategories(deduplicateCategories(parsed));
+        }
+      }
+    } catch (e) {}
+
     async function loadConfig() {
       const configData = await getHomepageConfig();
       if (configData) {
@@ -882,7 +883,7 @@ export function Header() {
                                     {Icon && <Icon className="h-4 w-4"/>}
                                     {req.name}
                                 </span>
-                                <span className="font-semibold">PKR {req.total.toLocaleString(undefined, {maximumFractionDigits: 0})}</span>
+                                <span className="font-semibold">PKR {req.total.toLocaleString('en-US', {maximumFractionDigits: 0})}</span>
                             </div>
                         )
                      })}
@@ -891,13 +892,13 @@ export function Header() {
                             <span className="flex items-center gap-2 text-muted-foreground">
                                 {liveCalculation.name} <span className="text-xs">(not saved yet)</span>
                             </span>
-                            <span className="font-semibold">PKR {liveTotal.toLocaleString(undefined, {maximumFractionDigits: 0})}</span>
+                            <span className="font-semibold">PKR {liveTotal.toLocaleString('en-US', {maximumFractionDigits: 0})}</span>
                         </div>
                     )}
                     <DropdownMenuSeparator />
                      <div className="flex justify-between font-bold text-base text-primary pt-1">
                         <span>Grand Total:</span>
-                        <span>PKR {displayTotal.toLocaleString(undefined, {maximumFractionDigits: 0})}</span>
+                        <span>PKR {displayTotal.toLocaleString('en-US', {maximumFractionDigits: 0})}</span>
                     </div>
                   </div>
                   </>

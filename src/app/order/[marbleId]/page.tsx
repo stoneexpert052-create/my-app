@@ -2210,9 +2210,7 @@ export default function OrderPage() {
                                       <p className="text-sm text-muted-foreground max-w-md mx-auto">
                                           {language === 'ur'
                                             ? 'کوٹیشن خالی ہے۔ پہلے گاہک کی تفصیل شامل کریں، پھر فارمیٹ چنیں اور نیچے سے کیلکولیٹر (کچن، سیڑھیاں، فلور، ونڈو سل) سے آئٹم شامل کریں — ٹوٹل یہیں نظر آئے گا۔'
-                                            : selectedMarble
-                                              ? `${selectedMarble.name} is selected. Add an item from a calculator below (kitchen, stairs, floor, window sill) and its price will appear here.`
-                                              : 'This quotation is empty. Pick a material, then add an item from a calculator below (kitchen, stairs, floor, window sill) — the total will appear here.'}
+                                            : 'This quotation is empty. First add the customer details, then pick a format, then add an item from a calculator below (kitchen, stairs, floor, window sill) — the total will appear here.'}
                                       </p>
                                       <p className="text-sm font-bold">
                                           {language === 'ur' ? 'موجودہ ٹوٹل: PKR 0' : 'Current total: PKR 0'}

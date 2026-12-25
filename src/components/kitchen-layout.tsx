@@ -204,7 +204,7 @@ export function KitchenLayout({
   activePieceId,
   onSelectPiece,
 }: KitchenLayoutProps) {
-  const patternId = React.useMemo(() => `kitchen-pattern-${Math.random().toString(36).substr(2, 9)}`, []);
+  const patternId = `kitchen-pattern-${React.useId().replace(/:/g, '')}`;
   const { top, left, right, islands } = dimensions;
 
   const getUnitSymbol = (u?: string) => {

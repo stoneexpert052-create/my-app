@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import { usePathname } from 'next/navigation';
 import { Mic, Loader2 } from 'lucide-react';
 import { FirebaseClientProvider } from '@/firebase/provider';
@@ -42,6 +42,8 @@ function makeVoiceWidget() {
     }
   );
 }
+
+const InitialVoiceWidget = makeVoiceWidget();
 
 // VOICE FALLBACK PILL (2026-12-07): the live voice assistant vanished
 // from the site with no trace. The cause in code: the widget is loaded
@@ -94,31 +96,11 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   // The widget component itself, rebuilt fresh on every retry: a new
   // dynamic() call is the only thing that makes React.lazy re-run a
   // failed import. A key bump alone cannot do it (see makeVoiceWidget).
-  const [VoiceWidget, setVoiceWidget] = useState(() => makeVoiceWidget());
+  const [VoiceWidget, setVoiceWidget] = useState(() => InitialVoiceWidget);
   const retryVoiceWidget = useCallback(() => {
     setVoiceWidget(() => makeVoiceWidget());
     setVoiceMountKey((k) => k + 1);
   }, []);
-  // Speed: the voice widget chunk is heavy and was competing with the
-  // homepage's own JS on first load. Show the pill immediately, but only
-  // download/mount the real widget once the browser is idle (or after
-  // 2.5s at the latest), so the page becomes usable first.
-  const [voiceReady, setVoiceReady] = useState(false);
-  useEffect(() => {
-    if (isInternalPortal) return;
-    const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-    };
-    let timer: number | undefined;
-    if (typeof win.requestIdleCallback === 'function') {
-      win.requestIdleCallback(() => setVoiceReady(true), { timeout: 2500 });
-    } else {
-      timer = window.setTimeout(() => setVoiceReady(true), 1500);
-    }
-    return () => {
-      if (timer) window.clearTimeout(timer);
-    };
-  }, [isInternalPortal]);
 
   return (
     <FirebaseClientProvider>
@@ -134,19 +116,16 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
                     <AppBackground />
                     <AppPreloader />
                     {children}
-                    {!isInternalPortal &&
-                      (voiceReady ? (
-                        <ChunkErrorBoundary
-                          key={voiceMountKey}
-                          fallback={
-                            <VoiceAssistantPill onRetry={retryVoiceWidget} />
-                          }
-                        >
-                          <VoiceWidget />
-                        </ChunkErrorBoundary>
-                      ) : (
-                        <VoiceAssistantPill loading />
-                      ))}
+                    {!isInternalPortal && (
+                      <ChunkErrorBoundary
+                        key={voiceMountKey}
+                        fallback={
+                          <VoiceAssistantPill onRetry={retryVoiceWidget} />
+                        }
+                      >
+                        <VoiceWidget />
+                      </ChunkErrorBoundary>
+                    )}
                     {/* Anonymous visit counter — fire-and-forget, never
                         blocks the page; counts only in the admin panel. */}
                     <VisitTracker />

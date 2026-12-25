@@ -68,13 +68,13 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import config from '@/lib/config.json';
-import {
-  CuttingOptimizerSimple,
-  type StockSlabConfig,
-  type CutPartInput,
-  type OptimizationSummary,
-  type UnitType,
-} from '@/components/cutting-optimizer-simple';
+import { UnifiedCuttingStudio } from '@/components/cutting-optimizer-studio/unified-cutting-studio';
+import type {
+  StockSlabConfig,
+  CutPartInput,
+  OptimizationSummary,
+  UnitType,
+} from '@/components/cutting-optimizer-studio/types';
 
 interface ManualOrderLineItem {
   id: string;
@@ -747,10 +747,11 @@ function ManualOrdersPageInner() {
         </div>
       </div>
 
-      {/* SECTION 1: CUTTING OPTIMIZER — 3-STEP WIZARD (2026-12-01) */}
+      {/* SECTION 1: PRO CUTTING STUDIO — PHOTOREALISTIC MARBLE CUTTING OPTIMIZER */}
       {activeTab === 'optimizer' && (
-        <CuttingOptimizerSimple
+        <UnifiedCuttingStudio
           marbles={marbles}
+          portalMode="admin"
           onSendToManualOrder={handleSendCutPlanToOrder}
           initialChallanLoad={challanLoad}
           onChallanLoadApplied={() => setChallanLoad(null)}

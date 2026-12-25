@@ -86,7 +86,7 @@ export default async function MarblePriceInPakistanPage() {
         },
         {
           q: 'Do you deliver marble outside Islamabad and Rawalpindi?',
-          a: 'Delivery by Suzuki at PKR 6,000 per trip (up to 200 sq ft) covers Rawalpindi and Islamabad. For other cities, send your sizes on WhatsApp (0339-9991052) and we will quote delivery for your city.',
+          a: 'Delivery by Suzuki at PKR 6,000 per trip (up to 200 sq ft) covers Rawalpindi and Islamabad. For other cities, send your sizes on WhatsApp (0339991052) and we will quote delivery for your city.',
         },
       ]}
       related={[

@@ -60,7 +60,7 @@ export default async function GranitePriceInPakistanPage() {
         {
           heading: 'Granite for Kitchen Counters',
           paragraphs: [
-            'A kitchen counter is usually a 24", 36" or 48" granite slab with edge profiling (takkar) on the front and a backsplash behind. The counter rate is per sq ft for the size you choose, and the edge work, sink cut-out and fixing are charged separately. Send your kitchen sizes on WhatsApp (0339-9991052) and we will prepare a full quotation — counter, backsplash, front overhang, fixing and delivery on one detailed bill.',
+            'A kitchen counter is usually a 24", 36" or 48" granite slab with edge profiling (takkar) on the front and a backsplash behind. The counter rate is per sq ft for the size you choose, and the edge work, sink cut-out and fixing are charged separately. Send your kitchen sizes on WhatsApp (0339991052) and we will prepare a full quotation — counter, backsplash, front overhang, fixing and delivery on one detailed bill.',
           ],
         },
       ]}
@@ -71,7 +71,7 @@ export default async function GranitePriceInPakistanPage() {
         },
         {
           q: 'How much does Black Galaxy granite cost in Pakistan?',
-          a: 'Black Galaxy is PKR 3,240 per sq ft for a 48" slab in our live list. It is a premium black granite with gold star specks, mostly used for counters and feature walls.',
+          a: 'Black Galaxy starts at PKR 2,700 per sq ft for a 48" slab in our live list. It is a premium black granite with gold star specks, mostly used for counters and feature walls.',
         },
         {
           q: 'Is granite better than marble for a kitchen?',

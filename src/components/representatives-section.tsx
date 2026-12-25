@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { useLanguage } from '@/context/language-context';
-import { getRepresentatives, getInstantRepresentatives, type Representative } from '@/lib/admin-actions';
+import { getRepresentatives, getInstantRepresentatives, defaultRepresentatives, type Representative } from '@/lib/admin-actions';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,7 +31,7 @@ interface RepresentativesSectionProps {
 export function RepresentativesSection({ initialRegion, showTitle = true }: RepresentativesSectionProps) {
   const { language } = useLanguage();
   const [representatives, setRepresentatives] = useState<Representative[]>(() =>
-    getInstantRepresentatives().filter(r => r.isActive)
+    defaultRepresentatives.filter(r => r.isActive)
   );
   const [loading, setLoading] = useState(false);
   const [selectedRegion, setSelectedRegion] = useState<string>(initialRegion || 'All');

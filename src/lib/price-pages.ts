@@ -11,7 +11,7 @@
  * database, same public-read rules, no 'use client' imports.
  *
  * FALLBACK — only if the Firestore list read fails or times out
- * (8 s — a price page must never hang on a slow live read; the app's
+ * (30 s, the same allowance the app's own getMarbles uses for this
  * ~4.4 MB collection) does the page fall back to the bundled catalogue,
  * and the page then says so on screen ("saved catalogue" note). The
  * fallback shows older rates, never invented ones.
@@ -24,8 +24,6 @@ import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import { getFirestore, collection, getDocs, type Firestore } from 'firebase/firestore';
 import { firebaseConfig } from '@/firebase/config';
 import { getBundledMarbles } from '@/lib/instant-catalog';
-import { groupCatalogForDisplay, hasRealPhoto, pricedVariantsBySize } from '@/lib/size-rates';
-import type { Marble } from '@/lib/types';
 
 export type PriceRow = {
   name: string;
@@ -33,10 +31,7 @@ export type PriceRow = {
   kind: string;
   startingPrice: number;
   sizeLabel: string;
-  /** Every priced size, smallest first (24, 36, 48, 52, gangsaw last). */
-  sizeRates: Array<{ size: string; price: number }>;
   bestUse: string;
-  hasPhoto: boolean;
 };
 
 export type PriceSource = 'live' | 'bundled';
@@ -89,18 +84,16 @@ function toRow(m: RawMarble): PriceRow | null {
   if (typeof m.name !== 'string' || !m.name.trim()) return null;
   if (m.isDeleted === true || m.isHidden === true) return null;
   const variants = Array.isArray(m.variants) ? m.variants : [];
-  // All size rates, smallest size first — never only the biggest size.
-  const sizeRates = pricedVariantsBySize(
-    variants as Array<{ id: string; size: string; thickness: string; price: number | null }>,
-  ).map((v) => ({
-    // Size + thickness together: a 24" 6-sutar counter rate must never
-    // read like a 12x24 4-sutar tile rate (Sir, 2026-12-22).
-    size:
-      [(v.size || '').trim(), (v.thickness || '').trim()].filter(Boolean).join(' ') ||
-      'Standard',
-    price: v.price as number,
-  }));
-  const best = sizeRates[0] ? { price: sizeRates[0].price, size: sizeRates[0].size } : null;
+  let best: { price: number; size: string } | null = null;
+  for (const v of variants as Array<Record<string, unknown>>) {
+    const price = typeof v?.price === 'number' ? v.price : null;
+    if (price === null || price <= 0) continue;
+    const size =
+      (typeof v.size === 'string' && v.size.trim()) ||
+      (typeof v.thickness === 'string' && v.thickness.trim()) ||
+      'Standard';
+    if (!best || price < best.price) best = { price, size };
+  }
   if (!best) return null;
   const materialType = typeof m.materialType === 'string' ? m.materialType : 'Marble';
   const origin = typeof m.origin === 'string' ? m.origin : '';
@@ -122,9 +115,7 @@ function toRow(m: RawMarble): PriceRow | null {
     kind,
     startingPrice: best.price,
     sizeLabel: best.size,
-    sizeRates,
     bestUse: typeof m.uses === 'string' && m.uses.trim() ? m.uses.trim() : kind,
-    hasPhoto: hasRealPhoto({ imageUrl: typeof (m as { imageUrl?: unknown }).imageUrl === 'string' ? (m as { imageUrl: string }).imageUrl : '' }),
   };
 }
 
@@ -134,22 +125,20 @@ export async function getPriceData(): Promise<PriceData> {
   try {
     const db = getPriceFirestore();
     if (!db) throw new Error('Firestore unavailable');
-    const snap = await withTimeout(getDocs(collection(db, 'marbles')), 8000);
-    const rows = groupCatalogForDisplay(
-      snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })) as unknown as Marble[],
-    )
-      .map((d) => toRow(d as unknown as RawMarble))
+    const snap = await withTimeout(getDocs(collection(db, 'marbles')), 30000);
+    const rows = snap.docs
+      .map((d) => toRow({ id: d.id, ...(d.data() as Record<string, unknown>) }))
       .filter((r): r is PriceRow => r !== null)
-      .sort((a, b) => Number(b.hasPhoto) - Number(a.hasPhoto) || a.startingPrice - b.startingPrice);
+      .sort((a, b) => a.startingPrice - b.startingPrice);
     if (rows.length === 0) throw new Error('Live marble list came back empty');
     return { rows, source: 'live', fetchedAt };
   } catch {
     // Fallback only — Firestore unreachable or too slow. Bundled rates
     // may be older; the page labels them as the saved catalogue.
-    const rows = groupCatalogForDisplay(getBundledMarbles())
+    const rows = getBundledMarbles()
       .map((m) => toRow(m as unknown as RawMarble))
       .filter((r): r is PriceRow => r !== null)
-      .sort((a, b) => Number(b.hasPhoto) - Number(a.hasPhoto) || a.startingPrice - b.startingPrice);
+      .sort((a, b) => a.startingPrice - b.startingPrice);
     return { rows, source: 'bundled', fetchedAt };
   }
 }
@@ -180,7 +169,7 @@ export const CONTACT = {
   name: 'Stone Expert',
   address: 'Plot # 375-A, Potohar Road, I-9/3, Islamabad',
   phone: '0300-3634052',
-  whatsapp: '0339-9991052',
+  whatsapp: '0339991052',
 };
 
 export function formatPkr(n: number): string {

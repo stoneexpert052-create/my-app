@@ -47,11 +47,12 @@ export const FixingMaterialCard = React.memo(function FixingMaterialCard({ mater
     <Card className="group flex h-full w-full flex-col overflow-hidden border border-border/80 bg-card transition-all duration-300 ease-in-out hover:shadow-2xl hover:-translate-y-1.5 hover:border-primary/30">
       
       {/* Material Image or Coming Soon Visual */}
-      <Link 
-        href={`/product-detail/${material.id}`}
-        prefetch={false}
-        className="aspect-square overflow-hidden block relative w-full bg-slate-950"
-      >
+      <div className="aspect-square overflow-hidden relative w-full bg-slate-950">
+        <Link 
+          href={`/product-detail/${material.id}`}
+          prefetch={false}
+          className="block h-full w-full relative"
+        >
         {hasRealImage ? (
           <Image
             src={seoImageUrl}
@@ -130,7 +131,11 @@ export const FixingMaterialCard = React.memo(function FixingMaterialCard({ mater
           </span>
         </div>
 
-        {/* Quick Fullscreen Lightbox Button (only when real image exists) */}
+          {/* Subtle Hover Overlay */}
+          <div className="absolute inset-0 bg-black/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
+        </Link>
+
+        {/* Quick Fullscreen Lightbox Button (sibling of Link so HTML nesting stays valid) */}
         {hasRealImage && (
           <button
             type="button"
@@ -146,10 +151,7 @@ export const FixingMaterialCard = React.memo(function FixingMaterialCard({ mater
             <Maximize2 className="h-3.5 w-3.5" />
           </button>
         )}
-
-        {/* Subtle Hover Overlay */}
-        <div className="absolute inset-0 bg-black/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
-      </Link>
+      </div>
 
       {/* Structured Details and Compact Price below Image */}
       <CardContent className="flex-grow p-4 pt-4 flex flex-col justify-end">
@@ -176,11 +178,11 @@ export const FixingMaterialCard = React.memo(function FixingMaterialCard({ mater
                 <Flame className="h-3 w-3 fill-red-500 text-red-500" /> Sale Price
               </span>
               <span className="text-[10px] text-muted-foreground line-through font-semibold">
-                PKR {material.price.toLocaleString()}
+                PKR {material.price.toLocaleString('en-US')}
               </span>
             </div>
             <div className="font-black text-base text-red-600 dark:text-red-400 whitespace-nowrap">
-              PKR {discountedPrice.toLocaleString()}
+              PKR {discountedPrice.toLocaleString('en-US')}
               <span className="text-xs font-semibold text-muted-foreground"> / {material.unit}</span>
             </div>
           </div>
@@ -188,7 +190,7 @@ export const FixingMaterialCard = React.memo(function FixingMaterialCard({ mater
           <div className="flex items-center justify-between pt-2.5 border-t border-border">
             <span className="text-[11px] text-muted-foreground uppercase tracking-wider font-bold">Pricing</span>
             <div className="font-extrabold text-base text-primary whitespace-nowrap">
-              PKR {material.price.toLocaleString()}
+              PKR {material.price.toLocaleString('en-US')}
               <span className="text-xs font-semibold text-muted-foreground"> / {material.unit}</span>
             </div>
           </div>

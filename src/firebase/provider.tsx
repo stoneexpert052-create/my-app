@@ -43,7 +43,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   return (
     <FirebaseContext.Provider value={services}>
       {children}
-      {typeof window !== 'undefined' && <FirebaseErrorListener />}
+      <FirebaseErrorListener />
     </FirebaseContext.Provider>
   );
 }

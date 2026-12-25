@@ -36,12 +36,9 @@ export function QrDialog({ isOpen, setIsOpen, order }: QrDialogProps) {
     }
   };
 
-  const trackingUrl = typeof window !== 'undefined' 
-    ? `${getPublicOrigin()}/track-order?orderId=${order.id}`
-    : '';
-
   const handleOpenTracking = () => {
-    if (typeof window !== 'undefined' && trackingUrl) {
+    if (typeof window !== 'undefined') {
+      const trackingUrl = `${getPublicOrigin()}/track-order?orderId=${order.id}`;
       window.open(trackingUrl, '_blank');
     }
   };
@@ -90,7 +87,7 @@ export function QrDialog({ isOpen, setIsOpen, order }: QrDialogProps) {
             <div className="flex justify-between">
               <span className="text-muted-foreground font-medium">Order Value:</span>
               <span className="font-bold text-slate-900">
-                PKR {order.totalPrice.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                PKR {order.totalPrice.toLocaleString('en-US', { maximumFractionDigits: 0 })}
               </span>
             </div>
           )}

@@ -1,14 +1,3 @@
-'use client';
-
-// This layout MUST stay a client component: it renders <Header />, whose
-// tree (dynamic ssr:false dialog, Firebase auth) contains a component
-// that is undefined when this layout is rendered as a Server Component.
-// That was the live crash on every SEO price page ("Something went
-// wrong" / prerender "Element type is invalid ... got: undefined").
-// The page itself stays a Server Component and passes serializable
-// price rows in as props.
-
-import { Suspense } from 'react';
 import Link from 'next/link';
 import { Header } from '@/components/header';
 import { Icons } from '@/components/icons';
@@ -46,12 +35,7 @@ export function PricePageLayout({
 }: PricePageProps) {
   return (
     <div className="flex min-h-screen w-full flex-col">
-      {/* Header reads useSearchParams(); without a Suspense boundary the
-          whole price page bails out to the error screen on static/ISR
-          renders ("Something went wrong"). Keep the boundary here. */}
-      <Suspense fallback={<div className="h-16 md:h-28" aria-hidden="true" />}>
-        <Header />
-      </Suspense>
+      <Header />
       <main className="flex-1 bg-background mt-16 md:mt-28">
         <section className="w-full py-10 md:py-16">
           <div className="container px-4 md:px-6 max-w-4xl mx-auto space-y-6">
@@ -69,16 +53,7 @@ export function PricePageLayout({
                 : 'Live rates could not be reached just now, so the rates below are from the saved catalogue. Please check again shortly for the latest live rates.'}
             </p>
 
-            <div className="flex flex-wrap gap-3 pt-2">
-              <Link href="/products" className="inline-flex items-center justify-center rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
-                Calculate My Price
-              </Link>
-              <a href="https://wa.me/923399991052?text=Assalam-o-Alaikum%2C%20I%20want%20a%20free%20site%20measurement%20and%20quotation." target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center rounded-md border px-5 py-2.5 text-sm font-semibold hover:bg-accent">
-                WhatsApp for Free Measurement
-              </a>
-            </div>
-
-            <h2 className="font-headline text-2xl font-bold pt-4">Marble &amp; Granite Rates — Size-wise Price per Sq Ft</h2>
+            <h2 className="font-headline text-2xl font-bold pt-4">Marble &amp; Granite Rates — Starting Price per Sq Ft</h2>
             <p className="text-sm text-muted-foreground">{tableNote}</p>
             <div className="overflow-x-auto rounded-lg border">
               <table className="w-full text-sm">
@@ -86,18 +61,12 @@ export function PricePageLayout({
                   <tr className="bg-muted/60 text-left">
                     <th className="px-3 py-2 font-semibold">Marble / Granite</th>
                     <th className="px-3 py-2 font-semibold">Type</th>
-                    <th className="px-3 py-2 font-semibold">Size-wise Rates (per sq ft)</th>
-                                        <th className="px-3 py-2 font-semibold">Best Use</th>
+                    <th className="px-3 py-2 font-semibold">Starting Price</th>
+                    <th className="px-3 py-2 font-semibold">Size</th>
+                    <th className="px-3 py-2 font-semibold">Best Use</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.length === 0 && (
-                    <tr className="border-t">
-                      <td colSpan={4} className="px-3 py-4 text-muted-foreground">
-                        Rates are being updated. Please ask on WhatsApp {CONTACT.whatsapp} for today&apos;s rate.
-                      </td>
-                    </tr>
-                  )}
                   {rows.map((r) => (
                     <tr key={r.id} className="border-t">
                       <td className="px-3 py-2 font-medium">
@@ -106,16 +75,8 @@ export function PricePageLayout({
                         </Link>
                       </td>
                       <td className="px-3 py-2">{r.kind}</td>
-                      <td className="px-3 py-2">
-                        <ul className="space-y-0.5">
-                          {(r.sizeRates?.length ? r.sizeRates : [{ size: r.sizeLabel, price: r.startingPrice }]).map((sr, i) => (
-                            <li key={i} className="flex items-baseline gap-2 whitespace-nowrap">
-                              <span className="font-bold text-muted-foreground">{sr.size}</span>
-                              <span className="font-semibold">{formatPkr(sr.price)} / sq ft</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </td>
+                      <td className="px-3 py-2 font-semibold">{formatPkr(r.startingPrice)} / sq ft</td>
+                      <td className="px-3 py-2">{r.sizeLabel}</td>
                       <td className="px-3 py-2 text-muted-foreground">{r.bestUse}</td>
                     </tr>
                   ))}
@@ -123,9 +84,10 @@ export function PricePageLayout({
               </table>
             </div>
             <p className="text-xs text-muted-foreground">
-              Every size rate is listed smallest first — 24&quot; on top, then 36&quot;, 48&quot;, 52&quot; and
-              gangsaw below — so always match the rate with your size. Final rate depends on grade,
-              thickness and slab size; confirm before you order.
+              Prices are starting prices per square foot for the size shown. Several prices on one
+              product are different sizes — for example a counter 24&quot;, 36&quot;, 48&quot; or a gangsaw
+              slab — so always confirm the size with your rate. Final rate depends on grade, thickness
+              and slab size; confirm before you order.
             </p>
 
             {sections.map((s) => (
@@ -179,7 +141,7 @@ export function PricePageLayout({
                 {CONTACT.name}, {CONTACT.address}. Phone{' '}
                 <a href="tel:03003634052" className="hover:text-primary underline">{CONTACT.phone}</a>{' '}
                 — WhatsApp{' '}
-                <a href="https://wa.me/923399991052" target="_blank" rel="noopener noreferrer" className="hover:text-primary underline">
+                <a href="https://wa.me/92339991052" target="_blank" rel="noopener noreferrer" className="hover:text-primary underline">
                   {CONTACT.whatsapp}
                 </a>
                 . Visit the factory to see slabs in person, or ask for a rate on WhatsApp.

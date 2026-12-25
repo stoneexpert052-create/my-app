@@ -14,13 +14,11 @@ import {
   addDoc,
   arrayUnion,
   arrayRemove,
-  limit,
-  startAfter
+  limit
 } from 'firebase/firestore';
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { initializeFirebase, handleFirestoreError, OperationType } from '@/firebase/init';
 import { CATALOG_CACHE_VERSION } from './instant-catalog';
-import { applyKnownProductPhoto } from './product-photos';
 import { getAdminIdToken, isCurrentUserAdmin } from './admin-auth';
 import type {
   Order,
@@ -172,7 +170,7 @@ function normalizeMarbleDoc(id: string, data: any): Marble | null {
     console.warn('[Catalog] Skipping marble doc with no usable name:', id);
     return null;
   }
-  return applyKnownProductPhoto({
+  return {
     id,
     ...data,
     name,
@@ -181,7 +179,7 @@ function normalizeMarbleDoc(id: string, data: any): Marble | null {
     origin: asCleanString(data?.origin),
     description: asCleanString(data?.description),
     imageUrl: cleanMarbleImage(data?.imageUrl as string),
-  } as Marble);
+  } as Marble;
 }
 
 function normalizeFixingDoc(id: string, data: any): FixingMaterial | null {
@@ -245,14 +243,14 @@ export function getInstantMarbles(): Marble[] {
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          const cleaned = parsed.map((m: Marble) => applyKnownProductPhoto({ ...m, imageUrl: cleanMarbleImage(m.imageUrl) }));
+          const cleaned = parsed.map((m: Marble) => ({ ...m, imageUrl: cleanMarbleImage(m.imageUrl) }));
           inMemoryCache.marbles = { data: cleaned, timestamp: 0 };
           return cleaned;
         }
       }
     } catch (e) {}
   }
-  return (initialMarbles as Marble[]).map(m => applyKnownProductPhoto({ ...m, imageUrl: cleanMarbleImage(m.imageUrl) }));
+  return (initialMarbles as Marble[]).map(m => ({ ...m, imageUrl: cleanMarbleImage(m.imageUrl) }));
 }
 
 export function getInstantFixingMaterials(): FixingMaterial[] {
@@ -1911,14 +1909,6 @@ export async function updateBusinessContact(data: any) {
 export async function logSearchTerm(term: string, found: boolean = false, source: 'text' | 'voice' = 'text') {
   const db = getDb();
   if (!db || !term || !term.trim()) return;
-  // Guard against double-submit (Enter + click, voice retry) recording
-  // the same search twice within a few seconds.
-  try {
-    const key = `search-logged:${source}:${term.trim().toLowerCase()}`;
-    const last = Number(sessionStorage.getItem(key) || 0);
-    if (Date.now() - last < 5000) return;
-    sessionStorage.setItem(key, String(Date.now()));
-  } catch {}
   try {
     const cleanTerm = term.trim().toLowerCase();
     await addDoc(collection(db, 'searches'), {
@@ -1936,31 +1926,18 @@ export async function logSearchTerm(term: string, found: boolean = false, source
 export async function getSearchLogs(): Promise<Array<{ id: string; term: string; rawTerm?: string; found?: boolean; source?: string; timestamp: string }>> {
   const db = getDb();
   if (!db) return [];
-  // Page through up to 5,000 searches (was: latest 500 with a 4s cap).
-  // The 4s cap was shorter than a cold Firestore read, so the admin
-  // panel could silently fall back / show stale-looking numbers; and
-  // a 500 cap would freeze totals exactly like the visitor counter did.
-  const SEARCH_LOG_LIMIT = 5000;
-  const PAGE = 500;
-  type Row = { id: string; term: string; rawTerm?: string; found?: boolean; source?: string; timestamp: string };
   try {
-    const logs: Row[] = [];
-    let cursor: any = undefined;
-    while (logs.length < SEARCH_LOG_LIMIT) {
-      const pageSize = Math.min(PAGE, SEARCH_LOG_LIMIT - logs.length);
-      const q = cursor
-        ? query(collection(db, 'searches'), orderBy('timestamp', 'desc'), startAfter(cursor), limit(pageSize))
-        : query(collection(db, 'searches'), orderBy('timestamp', 'desc'), limit(pageSize));
-      const snap = await withFastTimeout(getDocs(q), 15000);
-      snap.docs.forEach((d) => logs.push({ id: d.id, ...(d.data() as Omit<Row, 'id'>) }));
-      if (snap.docs.length < pageSize) break;
-      cursor = snap.docs[snap.docs.length - 1];
-    }
-    return logs;
+    const q = query(collection(db, 'searches'), orderBy('timestamp', 'desc'), limit(500));
+    const snap = await withFastTimeout(getDocs(q), 4000);
+    return snap.docs.map(doc => ({
+      id: doc.id,
+      ...(doc.data() as { term: string; rawTerm?: string; found?: boolean; source?: string; timestamp: string })
+    }));
   } catch (e) {
     logFetchError("Error getting search logs", e);
+    // Fallback if index missing or error
     try {
-      const snap = await withFastTimeout(getDocs(collection(db, 'searches')), 15000);
+      const snap = await withFastTimeout(getDocs(collection(db, 'searches')), 3000);
       const list = snap.docs.map(doc => ({
         id: doc.id,
         ...(doc.data() as { term: string; rawTerm?: string; found?: boolean; source?: string; timestamp: string })
@@ -2689,7 +2666,7 @@ export interface Supplier {
   allowedCategories?: string[]; // Restricted category IDs allowed for this supplier
   accessPassword?: string; // Secret access PIN or password for vendor portal
   allowCuttingOptimizer?: boolean; // Whether this supplier / special partner can access Cutting Optimizer Pro in their portal (default: true)
-  sheetVersion?: string; // Official printed rate sheet version e.g. '10-12-2026'
+  sheetVersion?: string; // Official printed rate sheet version e.g. '21-10-2026'
   rates: SupplierRate[];
   createdAt?: string;
   updatedAt?: string;
@@ -2697,7 +2674,7 @@ export interface Supplier {
 
 export function enrichAlMajeedSupplierData(existing: Supplier, forceOfficialRates: boolean = false): { supplier: Supplier; needsSave: boolean } {
   const latestSheetRates = getAlMajeedRates();
-  const isNewSheetVersion = existing.sheetVersion !== '10-12-2026' || forceOfficialRates;
+  const isNewSheetVersion = existing.sheetVersion !== '21-10-2026' || forceOfficialRates;
   let needsSave = isNewSheetVersion;
 
   if (!existing.rates || existing.rates.length === 0 || forceOfficialRates) {
@@ -2752,8 +2729,8 @@ export function enrichAlMajeedSupplierData(existing: Supplier, forceOfficialRate
     existing.accessPassword = '7861';
     needsSave = true;
   }
-  if (existing.sheetVersion !== '10-12-2026') {
-    existing.sheetVersion = '10-12-2026';
+  if (existing.sheetVersion !== '21-10-2026') {
+    existing.sheetVersion = '21-10-2026';
     needsSave = true;
   }
 
@@ -2771,7 +2748,7 @@ function getDefaultAlMajeedSupplier(): Supplier {
     status: 'active',
     materialsSupplied: ['marble', 'granite'],
     accessPassword: '7861',
-    sheetVersion: '10-12-2026',
+    sheetVersion: '21-10-2026',
     rates: getAlMajeedRates()
   };
 }
@@ -2934,23 +2911,23 @@ export function getAlMajeedRates(): SupplierRate[] {
     isHighlighted?: boolean;
   }> = [
     // =========================================================================
-    // 1. Imported Granite (24", 36", 48", 52") - Exact 10-12-2026 Rate Sheet (sent by Sir 2026-12-22)
+    // 1. Imported Granite (24", 36", 48", 52") - Exact 21-10-2026 Rate Sheet
     // =========================================================================
-    // Emerald Pearl New: 24"=1450, 36"=1750, 48"=2000, 52"=2300
+    // Emerald Pearl New: 24"=1450, 36"=1700, 48"=2000, 52"=2300
     { materialId: 'emerald-pearl-new_variant-emerald-pearl-new-1769368266875-0', materialName: 'Emerald Pearl New - 24" (6-Sutar)', rate: 1450, categoryGroup: 'Imported Granite' },
-    { materialId: 'emerald-pearl-new_variant-emerald-pearl-new-1769368266875-1', materialName: 'Emerald Pearl New - 36" (6-Sutar)', rate: 1750, categoryGroup: 'Imported Granite' },
+    { materialId: 'emerald-pearl-new_variant-emerald-pearl-new-1769368266875-1', materialName: 'Emerald Pearl New - 36" (6-Sutar)', rate: 1700, categoryGroup: 'Imported Granite' },
     { materialId: 'emerald-pearl-new_variant-emerald-pearl-new-1769368266875-2', materialName: 'Emerald Pearl New - 48" (6-Sutar)', rate: 2000, categoryGroup: 'Imported Granite' },
     { materialId: 'emerald-pearl-new_variant-emerald-pearl-new-1769368266875-3', materialName: 'Emerald Pearl New - 52" (6-Sutar)', rate: 2300, categoryGroup: 'Imported Granite' },
 
-    // Emerald Pearl Old: 24"=1730, 36"=1950, 48"=2300, 52"=2500
+    // Emerald Pearl Old: 24"=1730, 36"=1900, 48"=2300, 52"=2500
     { materialId: 'emerald-pearl-old_variant-emerald-pearl-old-0', materialName: 'Emerald Pearl Old - 24" (6-Sutar)', rate: 1730, categoryGroup: 'Imported Granite' },
-    { materialId: 'emerald-pearl-old_variant-emerald-pearl-old-1', materialName: 'Emerald Pearl Old - 36" (6-Sutar)', rate: 1950, categoryGroup: 'Imported Granite' },
+    { materialId: 'emerald-pearl-old_variant-emerald-pearl-old-1', materialName: 'Emerald Pearl Old - 36" (6-Sutar)', rate: 1900, categoryGroup: 'Imported Granite' },
     { materialId: 'emerald-pearl-old_variant-emerald-pearl-old-2', materialName: 'Emerald Pearl Old - 48" (6-Sutar)', rate: 2300, categoryGroup: 'Imported Granite' },
     { materialId: 'emerald-pearl-old_variant-emerald-pearl-old-3', materialName: 'Emerald Pearl Old - 52" (6-Sutar)', rate: 2500, categoryGroup: 'Imported Granite' },
 
-    // Blue Pearl: 24"=1550, 36"=1750, 48"=2200
+    // Blue Pearl: 24"=1550, 36"=1700, 48"=2200
     { materialId: 'blue-pearl_variant-blue-pearl-0', materialName: 'Blue Pearl - 24" (6-Sutar)', rate: 1550, categoryGroup: 'Imported Granite' },
-    { materialId: 'blue-pearl_variant-blue-pearl-1', materialName: 'Blue Pearl - 36" (6-Sutar)', rate: 1750, categoryGroup: 'Imported Granite' },
+    { materialId: 'blue-pearl_variant-blue-pearl-1', materialName: 'Blue Pearl - 36" (6-Sutar)', rate: 1700, categoryGroup: 'Imported Granite' },
     { materialId: 'blue-pearl_variant-blue-pearl-2', materialName: 'Blue Pearl - 48" (6-Sutar)', rate: 2200, categoryGroup: 'Imported Granite' },
 
     // Silver Pearl: 24"=1500, 36"=1800, 48"=2300, 52"=2500
@@ -2959,20 +2936,20 @@ export function getAlMajeedRates(): SupplierRate[] {
     { materialId: 'silver-pearl_variant-silver-pearl-2', materialName: 'Silver Pearl - 48" (6-Sutar)', rate: 2300, categoryGroup: 'Imported Granite' },
     { materialId: 'silver-pearl_variant-silver-pearl-3', materialName: 'Silver Pearl - 52" (6-Sutar)', rate: 2500, categoryGroup: 'Imported Granite' },
 
-    // Ten Brown: 24"=1330, 36"=1650, 48"=1800
+    // Ten Brown: 24"=1330, 36"=1600, 48"=1800
     { materialId: 'ten-brown_variant-ten-brown-0', materialName: 'Ten Brown - 24" (6-Sutar)', rate: 1330, categoryGroup: 'Imported Granite' },
-    { materialId: 'tin-brown_variant-tin-brown-0', materialName: 'Ten Brown - 36" (6-Sutar)', rate: 1650, categoryGroup: 'Imported Granite' },
+    { materialId: 'tin-brown_variant-tin-brown-0', materialName: 'Ten Brown - 36" (6-Sutar)', rate: 1600, categoryGroup: 'Imported Granite' },
     { materialId: 'tin-brown_variant-tin-brown-1', materialName: 'Ten Brown - 48" (6-Sutar)', rate: 1800, categoryGroup: 'Imported Granite' },
 
-    // Baltic Brown: 24"=1100, 36"=1400, 48"=1800, 52"=2200
-    { materialId: 'baltic-brown_variant-baltic-brown-1770154597294-0', materialName: 'Baltic Brown - 24" (6-Sutar)', rate: 1100, categoryGroup: 'Imported Granite' },
+    // Baltic Brown: 24"=1060, 36"=1400, 48"=1800, 52"=2200
+    { materialId: 'baltic-brown_variant-baltic-brown-1770154597294-0', materialName: 'Baltic Brown - 24" (6-Sutar)', rate: 1060, categoryGroup: 'Imported Granite' },
     { materialId: 'baltic-brown_variant-baltic-brown-1770154597294-1', materialName: 'Baltic Brown - 36" (6-Sutar)', rate: 1400, categoryGroup: 'Imported Granite' },
     { materialId: 'baltic-brown_variant-baltic-brown-1770154597294-2', materialName: 'Baltic Brown - 48" (6-Sutar)', rate: 1800, categoryGroup: 'Imported Granite' },
     { materialId: 'baltic-brown_variant-baltic-brown-1770154597294-3', materialName: 'Baltic Brown - 52" (6-Sutar)', rate: 2200, categoryGroup: 'Imported Granite' },
 
-    // Ukraine Red: 24"=1500, 36"=1800
+    // Ukraine Red: 24"=1500, 36"=1700
     { materialId: 'ukraine-red_variant-ukraine-red-0', materialName: 'Ukraine Red - 24" (6-Sutar)', rate: 1500, categoryGroup: 'Imported Granite' },
-    { materialId: 'ukraine-red_variant-ukraine-red-1', materialName: 'Ukraine Red - 36" (6-Sutar)', rate: 1800, categoryGroup: 'Imported Granite' },
+    { materialId: 'ukraine-red_variant-ukraine-red-1', materialName: 'Ukraine Red - 36" (6-Sutar)', rate: 1700, categoryGroup: 'Imported Granite' },
 
     // Labrador: 24"=1700, 36"=1900, 48"=2700, 52"=3000
     { materialId: 'labrador_variant-labrador-0', materialName: 'Labrador - 24" (6-Sutar)', rate: 1700, categoryGroup: 'Imported Granite' },
@@ -2985,8 +2962,8 @@ export function getAlMajeedRates(): SupplierRate[] {
     { materialId: 'indian-galaxy_variant-indian-galaxy-1', materialName: 'Indian Galaxy - 36" (6-Sutar)', rate: 1800, categoryGroup: 'Imported Granite' },
     { materialId: 'galaxy_variant-galaxy-0', materialName: 'Indian Galaxy - 48" (6-Sutar)', rate: 2700, categoryGroup: 'Imported Granite' },
 
-    // Egypt Green: 24"=1200, 36"=1500
-    { materialId: 'egypt-green_variant-egypt-green-1761732429704-0', materialName: 'Egypt Green - 24" (6-Sutar)', rate: 1200, categoryGroup: 'Imported Granite' },
+    // Egypt Green: 24"=1100, 36"=1500
+    { materialId: 'egypt-green_variant-egypt-green-1761732429704-0', materialName: 'Egypt Green - 24" (6-Sutar)', rate: 1100, categoryGroup: 'Imported Granite' },
     { materialId: 'egypt-green_variant-egypt-green-1761732429704-1', materialName: 'Egypt Green - 36" (6-Sutar)', rate: 1500, categoryGroup: 'Imported Granite' },
 
     // California Gold: 24"=1950, 48"=2700
@@ -2996,16 +2973,15 @@ export function getAlMajeedRates(): SupplierRate[] {
     // Single-size 24" Imported Granites
     { materialId: 'tiger-skin_variant-tiger-skin-0', materialName: 'Tiger Skin - 24" (6-Sutar)', rate: 1500, categoryGroup: 'Imported Granite' },
     { materialId: 'raw-silk_variant-raw-silk-0', materialName: 'Raw Silk - 24" (6-Sutar)', rate: 1400, categoryGroup: 'Imported Granite' },
-    { materialId: 'uba-tuba_variant-uba-tuba-0', materialName: 'Uba Tuba - 24" (6-Sutar)', rate: 1350, categoryGroup: 'Imported Granite' },
+    { materialId: 'uba-tuba_variant-uba-tuba-0', materialName: 'Uba Tuba - 24" (6-Sutar)', rate: 1300, categoryGroup: 'Imported Granite' },
     { materialId: 'ornamental-brown_variant-ornamental-brown-0', materialName: 'Ornamental Brown - 24" (6-Sutar)', rate: 1700, categoryGroup: 'Imported Granite' },
     { materialId: 'ornamental-white_variant-ornamental-white-0', materialName: 'Ornamental White - 24" (6-Sutar)', rate: 1700, categoryGroup: 'Imported Granite' },
-    { materialId: 'chilli-red_variant-chilli-red-0', materialName: 'Chilli Red - 24" (6-Sutar)', rate: 1350, categoryGroup: 'Imported Granite' },
+    { materialId: 'chilli-red_variant-chilli-red-0', materialName: 'Chilli Red - 24" (6-Sutar)', rate: 1300, categoryGroup: 'Imported Granite' },
     { materialId: 'fantasy-blue_variant-fantasy-blue-0', materialName: 'Fantasy Blue - 24" (6-Sutar)', rate: 1700, categoryGroup: 'Imported Granite' },
     { materialId: 'cherry-brown_variant-cherry-brown-0', materialName: 'Cherry Brown - 24" (6-Sutar)', rate: 1200, categoryGroup: 'Imported Granite' },
     { materialId: 'indian-red-ruby_variant-indian-red-ruby-0', materialName: 'Indian Red Ruby - 24" (6-Sutar)', rate: 1500, categoryGroup: 'Imported Granite' },
     { materialId: 'red-rubby-new_variant-red-rubby-new-0', materialName: 'Indian Red Ruby - 36" (6-Sutar)', rate: 1600, categoryGroup: 'Imported Granite' },
     { materialId: 'imported-paradeso_variant-imported-paradeso-0', materialName: 'Imported Paradiso - 24" (6-Sutar)', rate: 1500, categoryGroup: 'Imported Granite' },
-    { materialId: 'baltic-red_variant-baltic-red-0', materialName: 'Baltic Red - 24" (6-Sutar)', rate: 1200, categoryGroup: 'Imported Granite' },
 
     // =========================================================================
     // 2. Local Granites 24"
@@ -3040,13 +3016,13 @@ export function getAlMajeedRates(): SupplierRate[] {
     // =========================================================================
     // 5. Gangsaw's - Ice White Series
     // =========================================================================
-    { materialId: 'ice-blue_variant-ice-blue-0', materialName: 'Ice Blue - Gangsaws (6-Sutar)', rate: 2500, categoryGroup: 'Ice White Series' },
-    { materialId: 'ice-green_variant-ice-green-0', materialName: 'Ice Green - Gangsaws (6-Sutar)', rate: 2500, categoryGroup: 'Ice White Series' },
-    { materialId: 'ice-pearl-flower_variant-ice-pearl-flower-0', materialName: 'Ice Pearl Flower - Gangsaws (6-Sutar)', rate: 2500, categoryGroup: 'Ice White Series' },
-    { materialId: 'ice-white_variant-ice-white-0', materialName: 'Ice White - Gangsaws (6-Sutar)', rate: 1780, categoryGroup: 'Ice White Series' },
+    { materialId: 'ice-blue_variant-ice-blue-0', materialName: 'Ice Blue - Gangsaws (6-Sutar)', rate: 2700, categoryGroup: 'Ice White Series' },
+    { materialId: 'ice-green_variant-ice-green-0', materialName: 'Ice Green - Gangsaws (6-Sutar)', rate: 2700, categoryGroup: 'Ice White Series' },
+    { materialId: 'ice-pearl-flower_variant-ice-pearl-flower-0', materialName: 'Ice Pearl Flower - Gangsaws (6-Sutar)', rate: 2700, categoryGroup: 'Ice White Series' },
+    { materialId: 'ice-white_variant-ice-white-0', materialName: 'Ice White - Gangsaws (6-Sutar)', rate: 1760, categoryGroup: 'Ice White Series' },
     { materialId: 'ice-white-wave_variant-ice-white-wave-0', materialName: 'Ice White Wave - Gangsaws (6-Sutar)', rate: 2300, categoryGroup: 'Ice White Series' },
-    { materialId: 'kolkata-gold_variant-kolkata-gold-0', materialName: 'Kolkata Gold - Gangsaws (6-Sutar)', rate: 2500, categoryGroup: 'Ice White Series' },
-    { materialId: 'ice-white-golden-line_variant-ice-white-golden-line-0', materialName: 'Ice White Golden Line - Gangsaws (6-Sutar)', rate: 2600, categoryGroup: 'Ice White Series' },
+    { materialId: 'kolkata-gold_variant-kolkata-gold-0', materialName: 'Kolkata Gold - Gangsaws (6-Sutar)', rate: 2700, categoryGroup: 'Ice White Series' },
+    { materialId: 'ice-white-golden-line_variant-ice-white-golden-line-0', materialName: 'Ice White Golden Line - Gangsaws (6-Sutar)', rate: 2700, categoryGroup: 'Ice White Series' },
     { materialId: 'panda-white_variant-panda-white-0', materialName: 'Panda White - Gangsaws (6-Sutar)', rate: 2300, categoryGroup: 'Ice White Series' },
 
     // =========================================================================
@@ -3059,11 +3035,11 @@ export function getAlMajeedRates(): SupplierRate[] {
     { materialId: 'venus-gold_variant-venus-gold-0', materialName: 'Venus Gold - Gangsaws (6-Sutar)', rate: 1250, categoryGroup: "Artificial Marble's" },
     { materialId: 'panda-black-karara_variant-panda-black-karara-0', materialName: 'Panda Black Karara - Gangsaws (6-Sutar)', rate: 1250, categoryGroup: "Artificial Marble's", isHighlighted: true },
     { materialId: 'panda-karara-snow_variant-panda-karara-snow-0', materialName: 'Panda Karara(snow quality) - Gangsaws (6-Sutar)', rate: 1275, categoryGroup: "Artificial Marble's" },
-    { materialId: 'artificial-karara_variant-artificial-karara-0', materialName: 'Artificial Karara - Gangsaws (6-Sutar)', rate: 1150, categoryGroup: "Artificial Marble's" },
-    { materialId: 'artificial-cream_variant-artificial-cream-0', materialName: 'Artificial Cream - Gangsaws (6-Sutar)', rate: 1200, categoryGroup: "Artificial Marble's" },
-    { materialId: 'snow-white_variant-snow-white-0', materialName: 'Snow White - Gangsaws (6-Sutar)', rate: 1050, categoryGroup: "Artificial Marble's" },
-    { materialId: 'supreme-white_variant-supreme-white-0', materialName: 'Supreme White - Gangsaws (6-Sutar)', rate: 1180, categoryGroup: "Artificial Marble's" },
-    { materialId: 'starlet-white_variant-starlet-white-0', materialName: 'Starlet White - Gangsaws (6-Sutar)', rate: 1180, categoryGroup: "Artificial Marble's" },
+    { materialId: 'artificial-karara_variant-artificial-karara-0', materialName: 'Artificial Karara - Gangsaws (6-Sutar)', rate: 1100, categoryGroup: "Artificial Marble's" },
+    { materialId: 'artificial-cream_variant-artificial-cream-0', materialName: 'Artificial Cream - Gangsaws (6-Sutar)', rate: 1150, categoryGroup: "Artificial Marble's" },
+    { materialId: 'snow-white_variant-snow-white-0', materialName: 'Snow White - Gangsaws (6-Sutar)', rate: 1000, categoryGroup: "Artificial Marble's" },
+    { materialId: 'supreme-white_variant-supreme-white-0', materialName: 'Supreme White - Gangsaws (6-Sutar)', rate: 1130, categoryGroup: "Artificial Marble's" },
+    { materialId: 'starlet-white_variant-starlet-white-0', materialName: 'Starlet White - Gangsaws (6-Sutar)', rate: 1150, categoryGroup: "Artificial Marble's" },
     { materialId: 'artificial-red_variant-artificial-red-0', materialName: 'Artificial Red - Gangsaws (6-Sutar)', rate: 1250, categoryGroup: "Artificial Marble's" },
     { materialId: 'artificial-blue_variant-artificial-blue-0', materialName: 'Artificial Blue - Gangsaws (6-Sutar)', rate: 1250, categoryGroup: "Artificial Marble's" },
     { materialId: 'star-gold_variant-star-gold-0', materialName: 'Star Gold - Gangsaws (6-Sutar)', rate: 1400, categoryGroup: "Artificial Marble's" },
@@ -3072,22 +3048,22 @@ export function getAlMajeedRates(): SupplierRate[] {
     // =========================================================================
     // 7. Gangsaw's - Natural Marble's
     // =========================================================================
-    { materialId: 'brown-wood_variant-brown-wood-0', materialName: 'Brown Wood according Size - Gangsaws (6-Sutar)', rate: 2000, categoryGroup: "Natural Marble's" },
-    { materialId: 'white-wood_variant-white-wood-0', materialName: 'White Wood According Size - Gangsaws (6-Sutar)', rate: 2150, categoryGroup: "Natural Marble's" },
+    { materialId: 'brown-wood_variant-brown-wood-0', materialName: 'Brown Wood according Size - Gangsaws (6-Sutar)', rate: 1900, categoryGroup: "Natural Marble's" },
+    { materialId: 'white-wood_variant-white-wood-0', materialName: 'White Wood According Size - Gangsaws (6-Sutar)', rate: 2100, categoryGroup: "Natural Marble's" },
     { materialId: 'sofital-gold_variant-sofital-gold-0', materialName: 'Sofital Gold - Gangsaws (6-Sutar)', rate: 2500, categoryGroup: "Natural Marble's" },
     { materialId: 'vietnam-white_variant-vietnam-white-0', materialName: 'Vietnam White - Gangsaws (6-Sutar)', rate: 3300, categoryGroup: "Natural Marble's" },
     { materialId: 'emprador-light_variant-emprador-light-0', materialName: 'Emprador Light - Gangsaws (6-Sutar)', rate: 1600, categoryGroup: "Natural Marble's" },
     { materialId: 'emprador-dark_variant-emprador-dark-0', materialName: 'Emprador Dark - Gangsaws (6-Sutar)', rate: 1700, categoryGroup: "Natural Marble's" },
-    { materialId: 'indian-green_variant-indian-green-0', materialName: 'Indian Green - Gangsaws (6-Sutar)', rate: 1650, categoryGroup: "Natural Marble's" },
+    { materialId: 'indian-green_variant-indian-green-0', materialName: 'Indian Green - Gangsaws (6-Sutar)', rate: 1600, categoryGroup: "Natural Marble's" },
     { materialId: 'sardinia_variant-sardinia-0', materialName: 'Sardinia - Gangsaws (6-Sutar)', rate: 2000, categoryGroup: "Natural Marble's" },
     { materialId: 'black-marquina_variant-black-marquina-0', materialName: 'Black Marquino - Gangsaws (6-Sutar)', rate: 1500, categoryGroup: "Natural Marble's" },
     { materialId: 'black-forest_variant-black-forest-0', materialName: 'Black Forest - Gangsaws (6-Sutar)', rate: 2100, categoryGroup: "Natural Marble's" },
     { materialId: 'red-tervertine_variant-red-tervertine-0', materialName: 'Red Tervertine - Gangsaws (6-Sutar)', rate: 1450, categoryGroup: "Natural Marble's" },
     { materialId: 'silver-tervertine_variant-silver-tervertine-0', materialName: 'Silver Tervertine - Gangsaws (6-Sutar)', rate: 1600, categoryGroup: "Natural Marble's" },
-    { materialId: 'wave-brown_variant-wave-brown-1763103088686-0', materialName: 'Wave Brown(Natural granite) - Gangsaws (6-Sutar)', rate: 2650, categoryGroup: "Natural Marble's" },
+    { materialId: 'wave-brown_variant-wave-brown-1763103088686-0', materialName: 'Wave Brown(Natural granite) - Gangsaws (6-Sutar)', rate: 2600, categoryGroup: "Natural Marble's" },
     { materialId: 'creama-marfil_variant-creama-marfil-0', materialName: 'Creama Marfil - Gangsaws (6-Sutar)', rate: 2500, categoryGroup: "Natural Marble's", isHighlighted: true },
     { materialId: 'tassus-white_variant-tassus-white-0', materialName: 'Tassus White - Gangsaws (6-Sutar)', rate: 3000, categoryGroup: "Natural Marble's", isHighlighted: true },
-    { materialId: 'karara-white-natural_variant-karara-white-natural-0', materialName: 'Karara white Natural - Gangsaws (6-Sutar)', rate: 2600, categoryGroup: "Natural Marble's", isHighlighted: true }
+    { materialId: 'karara-white-natural_variant-karara-white-natural-0', materialName: 'Karara white Natural - Gangsaws (6-Sutar)', rate: 2500, categoryGroup: "Natural Marble's", isHighlighted: true }
   ];
 
   return rawRates.map((r, idx) => ({
@@ -3104,8 +3080,8 @@ export function getAlMajeedRates(): SupplierRate[] {
 
 export async function applySupplierMarkupToApp(
   supplierId?: string,
-  markupPercentage: number = 20
-): Promise<{ success: boolean; updatedCount: number; skipped: string[]; message: string }> {
+  markupPercentage: number = 15
+): Promise<{ success: boolean; updatedCount: number; message: string }> {
   try {
     const currentMarbles = await getMarbles();
     const suppliers = await getSuppliers();
@@ -3116,61 +3092,20 @@ export async function applySupplierMarkupToApp(
 
     const rates = targetSupplier?.rates || getAlMajeedRates();
     if (!rates || rates.length === 0) {
-      return { success: false, updatedCount: 0, skipped: [], message: "No rates found for supplier." };
+      return { success: false, updatedCount: 0, message: "No rates found for supplier." };
     }
 
     let updatedCount = 0;
-    const skipped: string[] = [];
     const updatedMarblesMap = new Map<string, Marble>();
-
-    // Many live products were recreated in the admin panel with random
-    // document/variant ids, so materialId alone misses them (e.g. Ice Blue,
-    // Baltic Red), and some stones exist twice (old id + recreated copy).
-    // Also match by product name + size from the sheet label
-    // ("Ice Blue - Gangsaws (6-Sutar)", 'Baltic Red - 24" (6-Sutar)') and
-    // update every match so duplicates cannot keep a stale rate.
-    const normName = (x: string) => x.toLowerCase()
-      .replace(/\([^)]*\)/g, '')
-      .replace(/according size/g, '')
-      .replace(/^local /, '')
-      .replace(/[^a-z0-9]/g, '');
-    const normSize = (x: string) => {
-      const t = x.toLowerCase();
-      if (t.includes('gangsaw')) return 'gangsaw';
-      const m = t.match(/(\d+)\s*(?:"|inch)/);
-      return m ? `${m[1]}in` : t.replace(/[^a-z0-9]/g, '');
-    };
 
     for (const r of rates) {
       const [mId, vId] = r.materialId.includes('_') ? r.materialId.split('_') : [r.materialId, r.materialId];
-      const targets: Array<{ marble: Marble; variant: NonNullable<Marble['variants']>[number] }> = [];
-      const seen = new Set<string>();
-      const addTarget = (marble?: Marble, variant?: NonNullable<Marble['variants']>[number]) => {
-        if (!marble || !variant) return;
-        const key = `${marble.id}:${variant.id}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        targets.push({ marble, variant });
-      };
+      const marble = currentMarbles.find(m => m.id === mId || m.id === r.materialId);
+      if (!marble || !marble.variants) continue;
 
-      const byId = currentMarbles.find(m => m.id === mId || m.id === r.materialId);
-      addTarget(byId, byId?.variants?.find(v => v.id === vId || v.id === r.materialId));
-
-      const label = r.materialName || '';
-      const dash = label.lastIndexOf(' - ');
-      const sheetName = dash > -1 ? label.slice(0, dash) : label;
-      const sheetSize = dash > -1 ? label.slice(dash + 3) : '';
-      for (const c of currentMarbles) {
-        if (normName(c.name || '') !== normName(sheetName)) continue;
-        const sized = c.variants?.find(vv => normSize(vv.size || '') === normSize(sheetSize));
-        // Sheet says Gangsaw but several live variants are labelled
-        // "24 inches"; a single-variant product is unambiguous.
-        addTarget(c, sized || (normSize(sheetSize) === 'gangsaw' && c.variants?.length === 1 ? c.variants[0] : undefined));
-      }
-
-      if (targets.length === 0) { skipped.push(r.materialName); continue; }
-      const newPrice = Math.round(r.rate * (1 + markupPercentage / 100));
-      for (const { marble, variant } of targets) {
+      const variant = marble.variants.find(v => v.id === vId || v.id === r.materialId);
+      if (variant) {
+        const newPrice = Math.round(r.rate * (1 + markupPercentage / 100));
         if (variant.price !== newPrice) {
           variant.price = newPrice;
           updatedCount++;
@@ -3206,14 +3141,12 @@ export async function applySupplierMarkupToApp(
     return {
       success: true,
       updatedCount,
-      skipped,
       message: `Successfully applied +${markupPercentage}% markup on ${rates.length} rates from ${targetSupplier?.name || 'Al Majeed'}.`
     };
   } catch (err: any) {
     return {
       success: false,
       updatedCount: 0,
-      skipped: [],
       message: err.message || "Failed to apply supplier markup"
     };
   }
@@ -4173,7 +4106,7 @@ export async function seedDatabase() {
       businessPhoneNumber: config.businessPhoneNumber,
       businessWhatsAppNumber: config.businessWhatsAppNumber,
       googleMapsUrl: config.googleMapsUrl,
-      serviceTypes: config.serviceTypes || ["Marble & Tile Fixing", "Marble Polishing", "Suzuki Delivery"]
+      serviceTypes: config.serviceTypes || ["Marble & Tile Fixing", "Marble Polishing", "suzuki wala"]
     }, { merge: true });
 
     // 5. Seed renovation rates config
@@ -5227,7 +5160,7 @@ export const defaultRepresentatives: Representative[] = [
     id: 'rep-fayyaz-hussain-dha2',
     nameEn: 'Fayyaz Hussain',
     nameUr: 'فیاض حسین',
-    phone: '0303-1512554',
+    phone: '0303-5190554',
     whatsapp: '923035190554',
     regionEn: 'Islamabad DHA Phase 2 & Surrounding Areas',
     regionUr: 'اسلام آباد ڈی ایچ اے ٹو اور اس کے آس پاس کے علاقے',

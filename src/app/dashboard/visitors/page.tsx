@@ -36,8 +36,6 @@ const RANGES: Array<{ key: RangeKey; label: string; days: number }> = [
 
 export default function VisitorsAnalyticsPage() {
   const [visits, setVisits] = useState<VisitLog[]>([]);
-  const [visitsTruncated, setVisitsTruncated] = useState(false);
-  const [visitsLimit, setVisitsLimit] = useState(5000);
   const [searches, setSearches] = useState<SearchLogLike[]>([]);
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState<RangeKey>('7');
@@ -47,9 +45,7 @@ export default function VisitorsAnalyticsPage() {
     setLoading(true);
     try {
       const [v, s] = await Promise.all([getVisitLogs(), getSearchLogs()]);
-      setVisits(v.logs);
-      setVisitsTruncated(v.truncated);
-      setVisitsLimit(v.limit);
+      setVisits(v);
       setSearches(s as SearchLogLike[]);
     } catch (e) {
       console.error('Failed to load visitors analytics', e);
@@ -191,13 +187,9 @@ export default function VisitorsAnalyticsPage() {
               <Skeleton className="h-8 w-20" />
             ) : (
               <>
-                <div className="text-3xl font-extrabold text-amber-600">
-                  {stats.totalVisitors}
-                  {visitsTruncated ? '+' : ''}
-                </div>
+                <div className="text-3xl font-extrabold text-amber-600">{stats.totalVisitors}</div>
                 <p className="text-xs text-amber-700/80 mt-2 font-medium">
-                  {visits.length}
-                  {visitsTruncated ? '+' : ''} کل صفحہ وزٹ •{' '}
+                  {visits.length} کل صفحہ وزٹ •{' '}
                   <span className="inline-flex items-center gap-1">
                     <Smartphone className="h-3 w-3" /> {deviceSplit.mobile} موبائل
                   </span>{' '}
@@ -218,15 +210,8 @@ export default function VisitorsAnalyticsPage() {
       ) : (
         <SearchRankingTable rows={ranking} rangeLabel={rangeLabel} />
       )}
-      {!loading && searches.length > 0 && (
-        <p className="text-[11px] text-muted-foreground -mt-4">
-          آخری ریکارڈ شدہ تلاش: {new Date(searches[0].timestamp).toLocaleString()} — نئی تلاشیں گاہکوں کے سرچ کرنے پر ہی بڑھیں گی۔
-        </p>
-      )}
       <p className="text-[11px] text-muted-foreground -mt-4">
-        نوٹ: وزٹر گنتی حالیہ {visitsLimit} ریکارڈ تک پڑھتی ہے
-        {visitsTruncated ? ' — ریکارڈ اس سے زیادہ ہیں، اس لیے کل تعداد کے ساتھ + لگا ہے' : ''}
-        ؛ تلاش کی رینکنگ حالیہ 5,000 تلاشوں پر مبنی ہے۔
+        نوٹ: ایپ سست نہ ہو اس لیے گنتی حالیہ 500 ریکارڈ پر مبنی ہے (تلاش والے صفحے کی طرح) — پوری کلیکشن ہر بار نہیں پڑھی جاتی، اور رینکنگ کی گنتی صرف اس وقت ہوتی ہے جب یہ ایڈمن صفحہ کھلا ہو۔
       </p>
 
       {/* TOP PAGES + TOP CITIES */}
@@ -294,7 +279,7 @@ export default function VisitorsAnalyticsPage() {
             ) : (
               <div className="divide-y divide-border/60">
                 {stats.topCities.slice(0, 20).map((c, i) => (
-                  <div key={`${c.city}-${c.region}-${c.country}`} className="p-4 flex items-center justify-between gap-3">
+                  <div key={`${c.city}-${c.country}`} className="p-4 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="h-7 w-7 rounded-full bg-muted font-bold flex items-center justify-center text-xs shrink-0">
                         {i + 1}

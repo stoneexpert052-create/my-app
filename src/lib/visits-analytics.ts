@@ -7,7 +7,7 @@
 // Search ranking is a FULL list — rank 1 = most searched, then 2, 3,
 // 4 ... to the end. No Top-10 cut, no limit.
 
-import { collection, getDocs, query, orderBy, addDoc, limit, startAfter, type QueryDocumentSnapshot } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, addDoc, limit } from 'firebase/firestore';
 import { getDb, logFetchError } from './admin-actions';
 
 // ------------------------------------------------------------------
@@ -16,8 +16,6 @@ import { getDb, logFetchError } from './admin-actions';
 export interface VisitLog {
   id: string;
   sessionId: string; // random per-browser-session id (not personal)
-  visitorId?: string; // random per-browser id kept in localStorage, so a
-  // returning person is counted once in "total visitors" (old rows lack it)
   path: string; // page that was opened, e.g. /product-detail/xyz
   city: string; // approximate city, or "Unknown"
   country: string; // country, or "Unknown"
@@ -88,7 +86,6 @@ function dayKey(d: Date): string {
 // ------------------------------------------------------------------
 export async function logVisit(visit: {
   sessionId: string;
-  visitorId?: string;
   path: string;
   city: string;
   country: string;
@@ -100,7 +97,6 @@ export async function logVisit(visit: {
   try {
     await addDoc(collection(db, 'visits'), {
       sessionId: visit.sessionId,
-      visitorId: visit.visitorId || visit.sessionId,
       path: visit.path || '/',
       city: visit.city || 'Unknown',
       country: visit.country || 'Unknown',
@@ -114,56 +110,39 @@ export async function logVisit(visit: {
   }
 }
 
-// How many recent visit records the dashboard reads. This used to be
-// 500, which silently capped "total visitors (all time)": once the
-// shop passed 500 page views, older visitors fell out of the window
-// and the total stopped growing (and could even shrink). Now the
-// dashboard pages through up to VISIT_LOG_LIMIT records and says so
-// honestly if even that is not the whole collection.
-export const VISIT_LOG_LIMIT = 5000;
-const VISIT_PAGE_SIZE = 500;
-
-export interface VisitLogsResult {
-  logs: VisitLog[];
-  truncated: boolean; // true when more records exist beyond the limit
-  limit: number;
-}
-
-export async function getVisitLogs(): Promise<VisitLogsResult> {
+// Performance: only the 500 most recent visits are read — same limit
+// as the searches page. The whole collection is NEVER read at once,
+// and ranking/counting happens only when an admin page is open.
+export async function getVisitLogs(): Promise<VisitLog[]> {
   const db = getDb();
-  if (!db) return { logs: [], truncated: false, limit: VISIT_LOG_LIMIT };
+  if (!db) return [];
   try {
-    const logs: VisitLog[] = [];
-    let cursor: QueryDocumentSnapshot | undefined;
-    let truncated = false;
-    while (logs.length < VISIT_LOG_LIMIT) {
-      const pageSize = Math.min(VISIT_PAGE_SIZE, VISIT_LOG_LIMIT - logs.length);
-      const q = cursor
-        ? query(collection(db, 'visits'), orderBy('timestamp', 'desc'), startAfter(cursor), limit(pageSize))
-        : query(collection(db, 'visits'), orderBy('timestamp', 'desc'), limit(pageSize));
-      const snap = await withTimeout(getDocs(q), 8000);
-      snap.docs.forEach((d) => logs.push({ id: d.id, ...(d.data() as Omit<VisitLog, 'id'>) }));
-      if (snap.docs.length < pageSize) break;
-      cursor = snap.docs[snap.docs.length - 1];
-      if (logs.length >= VISIT_LOG_LIMIT) truncated = true;
-    }
-    return { logs, truncated, limit: VISIT_LOG_LIMIT };
+    const q = query(
+      collection(db, 'visits'),
+      orderBy('timestamp', 'desc'),
+      limit(500),
+    );
+    const snap = await withTimeout(getDocs(q), 5000);
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<VisitLog, 'id'>),
+    }));
   } catch (e) {
     logFetchError('Error getting visit logs', e);
     try {
+      // Fallback also stays limited to 500 — never read the whole collection.
       const snap = await withTimeout(
-        getDocs(query(collection(db, 'visits'), limit(VISIT_PAGE_SIZE))),
+        getDocs(query(collection(db, 'visits'), limit(500))),
         4000,
       );
       const list = snap.docs.map((d) => ({
         id: d.id,
         ...(d.data() as Omit<VisitLog, 'id'>),
       }));
-      list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
-      return { logs: list, truncated: true, limit: VISIT_LOG_LIMIT };
+      return list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
     } catch (err) {
       logFetchError('Fallback error getting visit logs', err);
-      return { logs: [], truncated: false, limit: VISIT_LOG_LIMIT };
+      return [];
     }
   }
 }
@@ -178,13 +157,10 @@ export function buildSearchRanking(
   now: Date = new Date(),
 ): SearchRankRow[] {
   const todayKey = dayKey(now);
-  // Inclusive calendar-day windows: "last 7 days" = today + previous 6
-  // days (the old code counted 8 days, and a 1-day "today" range
-  // wrongly included all of yesterday).
-  const sevenDaysAgo = startOfDay(now);
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
-  const rangeAgo = startOfDay(now);
-  rangeAgo.setDate(rangeAgo.getDate() - (Math.max(1, rangeDays) - 1));
+  const sevenDaysAgo = new Date(now);
+  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+  const rangeAgo = new Date(now);
+  rangeAgo.setDate(rangeAgo.getDate() - rangeDays);
 
   const map: Record<
     string,
@@ -260,14 +236,12 @@ export function buildVisitStats(
   yesterday.setDate(yesterday.getDate() - 1);
   const yesterdayEnd = todayStart;
   const sevenDaysAgo = new Date(todayStart);
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
   const rangeAgo = new Date(todayStart);
-  rangeAgo.setDate(rangeAgo.getDate() - (Math.max(1, rangeDays) - 1));
+  rangeAgo.setDate(rangeAgo.getDate() - rangeDays);
 
-  // Visitors = distinct people (persistent visitorId), falling back to
-  // the session id for rows recorded before visitorId existed.
   const uniqueSessions = (list: VisitLog[]) =>
-    new Set(list.map((v) => v.visitorId || v.sessionId || v.id)).size;
+    new Set(list.map((v) => v.sessionId || v.id)).size;
 
   const todayList = visits.filter((v) => {
     const t = new Date(v.timestamp);

@@ -84,7 +84,7 @@ export default async function BestMarblePriceInIslamabadPage() {
         },
         {
           q: 'Can I get a quotation before I decide?',
-          a: 'Yes. Send your room sizes on WhatsApp (0339-9991052) or use the calculators in the app, and you will get one detailed quotation — marble, labour, delivery and instalments — in the same design every time.',
+          a: 'Yes. Send your room sizes on WhatsApp (0339991052) or use the calculators in the app, and you will get one detailed quotation — marble, labour, delivery and instalments — in the same design every time.',
         },
       ]}
       related={[

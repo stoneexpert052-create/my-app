@@ -135,8 +135,9 @@ export function VanityLayout({
     activeSinkId = null,
     onSelectSink,
 }: VanityLayoutProps) {
-  const patternId = React.useMemo(() => `marble-pattern-vanity-${Math.random().toString(36).substr(2, 9)}`, []);
-  const backsplashPatternId = React.useMemo(() => `backsplash-pattern-vanity-${Math.random().toString(36).substr(2, 9)}`, []);
+  const uid = React.useId().replace(/:/g, '');
+  const patternId = `marble-pattern-vanity-${uid}`;
+  const backsplashPatternId = `backsplash-pattern-vanity-${uid}`;
 
   if (!layout || !dimensions) {
     return <p className="text-muted-foreground text-center">Layout preview will appear here.</p>;

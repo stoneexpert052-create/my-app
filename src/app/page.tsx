@@ -3,7 +3,6 @@
 import { Header } from '@/components/header';
 import { motion } from 'framer-motion';
 import { MarbleCard, matchesProductSearch, getProductDetailHref, formatVariantLabel } from '@/components/marble-card';
-import { groupCatalogForDisplay, photoFirst, SIZE_FILTERS, matchesSizeFilter } from '@/lib/size-rates';
 import { useFullscreenImage, buildProductGallery } from '@/context/fullscreen-image-context';
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
@@ -47,7 +46,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import config from '@/lib/config.json';
 import initialHomepageContent from '@/lib/homepage-content.json';
 import { RepresentativesSection } from '@/components/representatives-section';
-import { useSearchLogger } from '@/hooks/use-search-logger';
 import { getHomepageContent, getMarbles, getFixingMaterials, getHomepageConfig, getServiceProviders, getPartnerCompanies, getDailyRates, getCatalogSource, subscribeToAppUpdates, deduplicateCategories, type PartnerCompany } from '@/lib/admin-actions';
 import { getBundledMarbles, getBundledFixingMaterials, getBundledServiceProviders, getClientInstantMarbles, getClientInstantFixingMaterials, isSeedPlaceholderImageUrl } from '@/lib/instant-catalog';
 import { doc, getDoc } from 'firebase/firestore';
@@ -339,7 +337,7 @@ export default function Home() {
   const [viewAllCategory, setViewAllCategory] = useState<string | null>(null);
 
   const searchParams = useSearchParams();
-  const [marbles, setMarbles] = useState<Marble[]>(() => photoFirst(groupCatalogForDisplay(getBundledMarbles())));
+  const [marbles, setMarbles] = useState<Marble[]>(() => getBundledMarbles());
   const [fixingMaterials, setFixingMaterials] = useState<FixingMaterial[]>(() => getBundledFixingMaterials());
   const [serviceProviders, setServiceProviders] = useState<ServiceProvider[]>(() =>
     getBundledServiceProviders().filter(p => p.status === 'active')
@@ -384,7 +382,7 @@ export default function Home() {
 
     const cachedMarbles = getClientInstantMarbles();
     if (cachedMarbles.length > 0) {
-      setMarbles(photoFirst(groupCatalogForDisplay(cachedMarbles)));
+      setMarbles(cachedMarbles);
     }
     const cachedFixing = getClientInstantFixingMaterials();
     if (cachedFixing.length > 0) {
@@ -403,7 +401,7 @@ export default function Home() {
           getHomepageContent().catch(err => { console.error("getHomepageContent failed", err); return { success: false, content: null }; }),
           getHomepageConfig().catch(err => { console.error("getHomepageConfig failed", err); return null; }),
         ]);
-        if (marbs.length > 0) setMarbles(photoFirst(groupCatalogForDisplay(marbs)));
+        if (marbs.length > 0) setMarbles(marbs);
         if (fixMats.length > 0) setFixingMaterials(fixMats);
         if (hpContent && hpContent.success && hpContent.content) {
           setHomepageContent(hpContent.content);
@@ -864,13 +862,6 @@ export default function Home() {
     return [...saleMarbles, ...saleFixing];
   }, [marbles, fixingMaterials]);
 
-  // Record settled sale-popup searches for admin Search Analytics.
-  useSearchLogger(
-    saleSearchQuery,
-    allSaleProducts.some(p => (p.name || '').toLowerCase().includes(saleSearchQuery.trim().toLowerCase())),
-    allSaleProducts.length > 0,
-  );
-
   // Unified items for the Hero Carousel
   // Products on sale with heroHighlightOnSale enabled are showcased prominently first!
   const carouselItems = useMemo(() => {
@@ -1023,20 +1014,18 @@ export default function Home() {
       dbHeroContent.heading.includes("Rawalpindi") || 
       dbHeroContent.heading.includes("راولپنڈی") ||
       dbHeroContent.heading === "Discover Marble and Construction Material Rawalpindi Islamabad" ||
-      dbHeroContent.heading === "Discover Marble & Construction Material Rawalpindi Islamabad" ||
-      dbHeroContent.heading === "Discover Marble & Construction Solutions" ||
-      dbHeroContent.heading === "ڈسکور ماربل اینڈ کنسٹرکشن سلوشنز";
+      dbHeroContent.heading === "Discover Marble & Construction Material Rawalpindi Islamabad";
       
     if (isOldHeading) {
       if (language === 'ur') {
         return {
-          heading: "اسلام آباد–راولپنڈی میں ماربل اور گرینائٹ، لائیو قیمتوں کے ساتھ",
-          subheading: "فی مربع فٹ لائیو ریٹ دیکھیں، فرش، کچن، سیڑھی یا وینیٹی کی قیمت خود گنیں، اور خریدنے سے پہلے مکمل کوٹیشن حاصل کریں۔"
+          heading: "ڈسکور ماربل اینڈ کنسٹرکشن سلوشنز",
+          subheading: "پاکستان کا پہلا مکمل کوٹیشن فراہم کرنے والا ادارہ، جو آپ کے لیے آسان جگہ پر واقع ہے، جہاں آپ خود کوٹیشن بنا سکتے ہیں اور دوسرے مواد کے ساتھ ان کا موازنہ کر سکتے ہیں۔"
         };
       }
       return {
-        heading: "Marble & Granite in Islamabad–Rawalpindi, with Live Prices",
-        subheading: "See live rates per sq ft, calculate your floor, kitchen, stairs or vanity cost, and get a full quotation before you buy."
+        heading: "Discover Marble & Construction Solutions",
+        subheading: "Pakistan's first fully quoting institution, located conveniently for you, where you can create quotes yourself and compare them with other materials."
       };
     }
     return {
@@ -1232,7 +1221,7 @@ export default function Home() {
                         <span className="text-xs sm:text-sm font-bold text-white/95">
                           {language === 'ur'
                             ? 'ماربل، گرینائٹ اور فکسنگ ٹولز پر روپوں اور فیصد میں خصوصی رعایت — تمام سیل پروڈکٹس دیکھنے کے لیے کلک کریں'
-                            : 'Discounts on selected marble, granite and fixing items — click to view all sale deals'}
+                            : 'Exclusive price discounts in PKR & % across all categories — Click to view all sale deals'}
                         </span>
                       </div>
                     </div>
@@ -1240,7 +1229,7 @@ export default function Home() {
 
                   <div className="flex items-center gap-2 shrink-0 flex-wrap justify-center">
                     <span className="px-3 py-1 rounded-full bg-black/40 backdrop-blur-sm text-xs font-black text-amber-300 border border-amber-400/40 shadow-sm tabular-nums">
-                      {allSaleProducts.length} {language === 'ur' ? 'سیل پروڈکٹس' : allSaleProducts.length === 1 ? 'Product on Sale' : 'Products on Sale'}
+                      {allSaleProducts.length} {language === 'ur' ? 'سیل پروڈکٹس' : 'Products on Sale'}
                     </span>
                     <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-red-700 text-xs font-black shadow-md group-hover:bg-amber-100 transition-colors">
                       <span>{language === 'ur' ? 'تمام سیل پروڈکٹس دیکھیں' : 'View All Sale Items'}</span>
@@ -1356,17 +1345,17 @@ export default function Home() {
                                        {Boolean(item.originalPrice && item.originalPrice > item.price) ? (
                                          <div className="flex flex-col items-end leading-tight">
                                            <span className="text-[11px] text-zinc-400 line-through font-semibold">
-                                             PKR {item.originalPrice?.toLocaleString()}
+                                             PKR {item.originalPrice?.toLocaleString('en-US')}
                                            </span>
                                            <span className="text-base sm:text-xl font-black text-amber-300 drop-shadow">
-                                             PKR {item.price.toLocaleString()}
+                                             PKR {item.price.toLocaleString('en-US')}
                                              <span className="text-[10px] text-zinc-300 font-normal ml-1">/{item.unit}</span>
                                              {item.sizeLabel ? <span className="text-[10px] text-zinc-300 font-normal ml-1">· {item.sizeLabel}</span> : null}
                                            </span>
                                          </div>
                                        ) : item.price > 0 ? (
                                          <span className="text-base sm:text-lg font-black text-white">
-                                           PKR {item.price.toLocaleString()}
+                                           PKR {item.price.toLocaleString('en-US')}
                                            <span className="text-[10px] text-zinc-300 font-normal ml-1">/{item.unit}</span>
                                            {item.sizeLabel ? <span className="text-[10px] text-zinc-300 font-normal ml-1">· {item.sizeLabel}</span> : null}
                                          </span>
@@ -1397,20 +1386,6 @@ export default function Home() {
                    <p className="max-w-[600px] text-foreground/80 text-sm md:text-lg">
                      {heroContent.subheading || t('home_subheading')}
                    </p>
-                   <div className="flex flex-wrap justify-center lg:justify-start gap-3 pt-2">
-                     <Button asChild size="lg" className="font-bold">
-                       <Link href="/products">{language === 'ur' ? 'میری قیمت گنیں' : 'Calculate My Price'}</Link>
-                     </Button>
-                     <Button asChild size="lg" variant="outline" className="font-bold">
-                       <a
-                         href={`https://wa.me/${businessContact.whatsappNumber}?text=${encodeURIComponent(language === 'ur' ? 'السلام علیکم، مجھے مفت سائٹ پیمائش اور کوٹیشن چاہیے۔' : 'Assalam-o-Alaikum, I want a free site measurement and quotation.')}`}
-                         target="_blank"
-                         rel="noopener noreferrer"
-                       >
-                         {language === 'ur' ? 'مفت پیمائش کے لیے واٹس ایپ' : 'WhatsApp for Free Measurement'}
-                       </a>
-                     </Button>
-                   </div>
                 </div>
             </div>
           </section>
@@ -1572,33 +1547,6 @@ export default function Home() {
                       <ChevronRight className="h-4 w-4" />
                     </button>
                   )}
-                </div>
-              </div>
-
-              {/* Size filter (Sir, 2026-12-23): tap a size, see every
-                  related material (local + imported) on Products. */}
-              <div className="mt-4 space-y-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  {language === 'ur' ? 'سائز کے حساب سے تلاش کریں:' : 'Search by Size:'}
-                </h3>
-                <div className="flex items-stretch gap-2 overflow-x-auto pb-2 no-scrollbar">
-                  {SIZE_FILTERS.filter(f => f.id !== 'all').map((f) => (
-                    <Link
-                      key={f.id}
-                      href={`/products?size=${f.id}`}
-                      className="shrink-0 rounded-2xl border border-border/80 bg-background px-4 py-2.5 shadow-sm transition-all hover:border-primary/40"
-                    >
-                      <span className="flex items-center gap-2 text-sm font-extrabold whitespace-nowrap">
-                        {language === 'ur' ? f.labelUr : f.labelEn}
-                        <span className="rounded-full bg-primary/10 text-primary px-2 py-0.5 text-[11px] font-bold">
-                          {marbles.filter(m => !m.isHidden && matchesSizeFilter(m, f.id)).length}
-                        </span>
-                      </span>
-                      <span className="block text-[11px] font-medium text-muted-foreground whitespace-nowrap mt-0.5">
-                        {language === 'ur' ? f.hintUr : f.hintEn}
-                      </span>
-                    </Link>
-                  ))}
                 </div>
               </div>
 
@@ -2170,7 +2118,7 @@ export default function Home() {
                                             <div className="flex items-start justify-between gap-1 flex-col">
                                                 <p className="text-sm font-bold truncate w-full leading-tight">{marble.name}</p>
                                                 <p className="text-xs font-bold text-primary">
-                                                    {(() => { const vs = (marble.variants || []).filter(v => typeof v.price === 'number' && v.price > 0).sort((a, b) => a.price - b.price); const mv = vs[0]; if (!mv) return 'Coming Soon'; const label = `${(mv.size || '').split('(')[0].trim()}${mv.thickness ? ` ${mv.thickness}` : ''}`.trim(); const unit = ['Vanity', 'Inlay', 'Antique'].includes(marble.materialType) ? '/pc' : '/sqft'; return `PKR ${mv.price.toLocaleString()}${unit}${label ? ` · ${label}` : ''}`; })()}
+                                                    {(() => { const vs = (marble.variants || []).filter(v => typeof v.price === 'number' && v.price > 0).sort((a, b) => a.price - b.price); const mv = vs[0]; if (!mv) return 'Coming Soon'; const label = `${(mv.size || '').split('(')[0].trim()}${mv.thickness ? ` ${mv.thickness}` : ''}`.trim(); const unit = ['Vanity', 'Inlay', 'Antique'].includes(marble.materialType) ? '/pc' : '/sqft'; return `PKR ${mv.price.toLocaleString('en-US')}${unit}${label ? ` · ${label}` : ''}`; })()}
                                                 </p>
                                             </div>
                                         </div>
@@ -2196,7 +2144,7 @@ export default function Home() {
                                         <div className="p-3 bg-background border-t">
                                             <div className="flex items-start justify-between gap-1 flex-col">
                                                 <p className="text-sm font-bold truncate w-full leading-tight">{material.name}</p>
-                                                <p className="text-xs font-bold text-primary">PKR {(typeof material.price === 'number' ? material.price : 0).toLocaleString()} / {material.unit}</p>
+                                                <p className="text-xs font-bold text-primary">PKR {(typeof material.price === 'number' ? material.price : 0).toLocaleString('en-US')} / {material.unit}</p>
                                             </div>
                                         </div>
                                     </div>
@@ -2425,16 +2373,16 @@ export default function Home() {
                               {product.originalPrice && product.originalPrice > product.price ? (
                                 <div className="flex flex-col">
                                   <span className="text-[11px] text-muted-foreground line-through font-medium">
-                                    PKR {product.originalPrice.toLocaleString()}
+                                    PKR {product.originalPrice.toLocaleString('en-US')}
                                   </span>
                                   <span className="text-base font-black text-red-600 dark:text-red-400">
-                                    PKR {product.price.toLocaleString()}
+                                    PKR {product.price.toLocaleString('en-US')}
                                     {product.sizeLabel ? <span className="text-xs font-semibold text-muted-foreground ml-1">· {product.sizeLabel}</span> : null}
                                   </span>
                                 </div>
                               ) : (
                                 <span className="text-base font-black text-foreground">
-                                  PKR {product.price.toLocaleString()}
+                                  PKR {product.price.toLocaleString('en-US')}
                                   {product.sizeLabel ? <span className="text-xs font-semibold text-muted-foreground ml-1">· {product.sizeLabel}</span> : null}
                                 </span>
                               )}
@@ -2618,7 +2566,7 @@ export default function Home() {
                                                     <TableCell className="py-2 text-xs sm:text-sm font-medium">{variant.size.split('(')[0].trim()}</TableCell>
                                                     <TableCell className="py-2 text-[10px] sm:text-xs">{variant.thickness}</TableCell>
                                                     <TableCell className="py-2 text-right font-bold text-primary text-xs sm:text-sm">
-                                                        {variant.price ? `PKR ${variant.price.toLocaleString()}` : <span className="text-destructive">N/A</span>}
+                                                        {variant.price ? `PKR ${variant.price.toLocaleString('en-US')}` : <span className="text-destructive">N/A</span>}
                                                     </TableCell>
                                                     </TableRow>
                                                 ))}
@@ -2706,7 +2654,7 @@ export default function Home() {
                   <div className="space-y-4">
                       <p className="text-sm text-muted-foreground">{selectedFixingMaterial.description}</p>
                       <div className="font-bold text-lg text-primary">
-                        PKR {(typeof selectedFixingMaterial.price === 'number' ? selectedFixingMaterial.price : 0).toLocaleString()}
+                        PKR {(typeof selectedFixingMaterial.price === 'number' ? selectedFixingMaterial.price : 0).toLocaleString('en-US')}
                         <span className="text-sm font-medium text-muted-foreground"> / {selectedFixingMaterial.unit}</span>
                       </div>
                       {selectedFixingMaterial.dataSheetUrl && (
