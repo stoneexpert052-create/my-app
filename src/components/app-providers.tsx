@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { Mic, Loader2 } from 'lucide-react';
 import { FirebaseClientProvider } from '@/firebase/provider';
@@ -44,6 +44,24 @@ function makeVoiceWidget() {
 }
 
 const InitialVoiceWidget = makeVoiceWidget();
+
+// Once per page load, at browser idle, ping /api/warm so the App Hosting
+// instance is awake before anyone taps the voice button (a cold instance
+// took 153s to mint a token on 2026-12-31). Fire-and-forget: no UI, errors
+// ignored, and idle scheduling keeps it off the first-paint path.
+let warmPingSent = false;
+function pingWarmEndpointAtIdle() {
+  if (warmPingSent || typeof window === 'undefined') return;
+  warmPingSent = true;
+  const ping = () => {
+    fetch('/api/warm', { method: 'GET', cache: 'no-store' }).catch(() => {});
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(ping, { timeout: 5000 });
+  } else {
+    window.setTimeout(ping, 2000);
+  }
+}
 
 // VOICE FALLBACK PILL (2026-12-07): the live voice assistant vanished
 // from the site with no trace. The cause in code: the widget is loaded
@@ -97,6 +115,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   // dynamic() call is the only thing that makes React.lazy re-run a
   // failed import. A key bump alone cannot do it (see makeVoiceWidget).
   const [VoiceWidget, setVoiceWidget] = useState(() => InitialVoiceWidget);
+  useEffect(() => {
+    if (!isInternalPortal) pingWarmEndpointAtIdle();
+  }, [isInternalPortal]);
   const retryVoiceWidget = useCallback(() => {
     setVoiceWidget(() => makeVoiceWidget());
     setVoiceMountKey((k) => k + 1);
