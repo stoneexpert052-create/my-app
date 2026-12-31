@@ -464,6 +464,11 @@ export function GeminiLiveConcierge() {
   const connectGenRef = useRef(0);
   const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectTimedOutRef = useRef(false);
+  // Token prefetched on clear intent signals only (hover / pointerdown /
+  // touchstart on the voice entry buttons) — never on page load. The token
+  // is single-use and may only start a session within 60s of minting, so a
+  // prefetch older than ~45s is discarded and refetched at connect time.
+  const prefetchedTokenRef = useRef<{ promise: Promise<string>; startedAt: number } | null>(null);
   // Logs the first realtime-input send failure only, so a mic regression
   // can never again fail silently for weeks.
   const realtimeSendErrorLoggedRef = useRef(false);
@@ -1181,7 +1186,15 @@ export function GeminiLiveConcierge() {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch('/api/live-token', { method: 'POST', signal: controller.signal });
+      // A body is required: a body-less POST sends no Content-Length and
+      // Google's frontend (Firebase App Hosting) rejects it with
+      // 411 Length Required before it ever reaches the route.
+      const res = await fetch('/api/live-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: controller.signal,
+      });
       if (!res.ok) {
         const err: any = new Error(`token_http_${res.status}`);
         err.kind = 'token';
@@ -1205,6 +1218,22 @@ export function GeminiLiveConcierge() {
       window.clearTimeout(timer);
     }
   }, []);
+
+  // Begin minting a token ahead of the click when the visitor shows clear
+  // intent (hover/press on a voice entry button). Reuses a fresh in-flight
+  // or completed prefetch; a failed prefetch clears itself so the real
+  // connect attempt mints a new token and surfaces its own error code.
+  const prefetchLiveToken = useCallback(() => {
+    const existing = prefetchedTokenRef.current;
+    if (existing && Date.now() - existing.startedAt <= 45000) return;
+    const promise = fetchLiveToken(45000);
+    prefetchedTokenRef.current = { promise, startedAt: Date.now() };
+    promise.catch(() => {
+      if (prefetchedTokenRef.current?.promise === promise) {
+        prefetchedTokenRef.current = null;
+      }
+    });
+  }, [fetchLiveToken]);
 
   // Executes one Gemini function call client-side (the old server relay did
   // this in server.ts). UI effects run directly here; the result object is
@@ -2186,7 +2215,7 @@ export function GeminiLiveConcierge() {
             : 'Live Voice is taking too long to connect. Please try again.'
         );
         setStatus('error');
-      }, 25000);
+      }, 60000); // mic + token phase: cold token alone measured ~15s, budget 45s
 
       if (!background) {
         setIsDrawerOpen(true);
@@ -2226,7 +2255,23 @@ export function GeminiLiveConcierge() {
         inputAudioCtxRef.current = inCtx;
         nextStartTimeRef.current = 0;
 
-        // STEP 1 — Microphone FIRST, fully resolved before the Live session
+        // Start minting the ephemeral token NOW, in parallel with the
+        // microphone request below, instead of waiting for the mic first.
+        // A cold token endpoint measured ~14-15s (2026-12-29); running it
+        // beside the mic prompt removes that wait from the critical path.
+        // 45s budget: a cold App Hosting instance took 30s to mint a token
+        // in production (2026-12-21). The catch guard only prevents an
+        // unhandled rejection if we bail out before STEP 2; awaiting the
+        // promise there still surfaces the original error and its code.
+        const prefetched = prefetchedTokenRef.current;
+        prefetchedTokenRef.current = null;
+        const tokenPromise =
+          prefetched && Date.now() - prefetched.startedAt <= 45000
+            ? prefetched.promise
+            : fetchLiveToken(45000);
+        tokenPromise.catch(() => {});
+
+        // STEP 1 — Microphone, fully resolved before the Live session
         // starts. This fixes the old race: a slow/denied mic used to leave
         // the session connected with no way to speak. A dead stream from a
         // previous attempt is dropped and re-requested on every retry.
@@ -2290,11 +2335,11 @@ export function GeminiLiveConcierge() {
           return;
         }
 
-        // STEP 2 — Ephemeral token (10s timeout, distinct key-failure
-        // message) + live catalog snapshot, in parallel so the wait stays short.
+        // STEP 2 — Ephemeral token (started in parallel with the mic
+        // above) + live catalog snapshot, in parallel so the wait stays short.
         setConnectPhase('token');
         const [token, snapshot] = await Promise.all([
-          fetchLiveToken(10000),
+          tokenPromise,
           fetchLiveAppSnapshot().catch(() => null),
         ]);
         if (gen !== connectGenRef.current || connectTimedOutRef.current || userEndedRef.current) {
@@ -2451,8 +2496,13 @@ export function GeminiLiveConcierge() {
           status: err?.status,
           message: err?.message || String(err),
         });
+        // Show the failure code on screen too (not only in DevTools), so a
+        // screenshot from a customer phone identifies the exact stage:
+        // token/411 = old cached code, token/500 = missing server key,
+        // connect/... = Live websocket rejected the session.
+        const detail = ` (${kind ?? 'connect'}${err?.status ? `/${err.status}` : ''}: ${String(err?.message || err).slice(0, 80)})`;
         setErrorMessage(
-          kind === 'token' && err?.status === 500
+          (kind === 'token' && err?.status === 500
             ? languageRef.current === 'ur'
               ? 'وائس کی سرور پر سیٹ نہیں ہے (GEMINI_API_KEY)۔ براہ کرم بعد میں دوبارہ کوشش کریں۔'
               : 'Voice key (GEMINI_API_KEY) is not set on the server. Please try again later.'
@@ -2466,7 +2516,7 @@ export function GeminiLiveConcierge() {
                 : 'Could not reach the voice service. Check your connection and try again.'
               : languageRef.current === 'ur'
                 ? 'لائیو وائس کنکشن قائم نہ ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔'
-                : 'Could not connect to Live Voice server. Please try again.'
+                : 'Could not connect to Live Voice server. Please try again.') + detail
         );
         setStatus('error');
       }
@@ -2698,6 +2748,9 @@ export function GeminiLiveConcierge() {
             <Button
               type="button"
               onClick={() => startLiveSession()}
+              onPointerDown={prefetchLiveToken}
+              onMouseEnter={prefetchLiveToken}
+              onTouchStart={prefetchLiveToken}
               disabled={status === 'connecting'}
               className="mt-3 w-full h-10 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-extrabold text-xs gap-2 rounded-xl shadow-lg shadow-amber-500/20 cursor-pointer disabled:opacity-70"
             >
@@ -2725,6 +2778,9 @@ export function GeminiLiveConcierge() {
         <div className="fixed bottom-4 left-4 z-50">
           <Button
             type="button"
+            onPointerDown={prefetchLiveToken}
+            onMouseEnter={prefetchLiveToken}
+            onTouchStart={prefetchLiveToken}
             onClick={() => {
               if (status === 'idle' || status === 'error') {
                 startLiveSession();
